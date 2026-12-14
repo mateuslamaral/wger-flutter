@@ -1,0 +1,41 @@
+# Upstream tests that fail BY DESIGN on the patched (Freya) tree. test.sh requires the failing set to EQUAL this list.
+# Each entry must also pass on clean upstream (test.sh verify-known).
+#
+# 00_identity server-default: our server is not 'wger.de' for the bug-report category
+test/powersync/sync_diagnostics_test.dart::serverCategory maps the known servers and hides self-hosted URLs
+#
+# 00_identity server-default: the login now targets https://health.lamaral.org, the mocks stub https://wger.de;
+# name-login: header 'Freya'; newToWger: 'New to Freya?'; the sheet's default option is titled with our host
+test/features/auth/screens/auth_screen_test.dart::Login mode Login smoke test
+test/features/auth/screens/auth_screen_test.dart::Login mode Login - with username & password - happy path
+test/features/auth/screens/auth_screen_test.dart::Login mode Login - short password is accepted (no min-length block)
+test/features/auth/screens/auth_screen_test.dart::Login mode Login - a 2FA challenge opens the code screen
+test/features/auth/screens/auth_screen_test.dart::Login mode Login - wrong username & password
+test/features/auth/screens/auth_screen_test.dart::Login mode Login - server unreachable shows a friendly message
+test/features/auth/screens/auth_screen_test.dart::Login mode Login stays possible while the status says offline
+test/features/auth/screens/auth_screen_test.dart::Login mode Login - with refresh token - happy path
+test/features/auth/screens/auth_screen_test.dart::Login mode Login - with refresh token - server rejects it
+test/features/auth/screens/auth_screen_test.dart::Login mode Login - server misconfiguration shows a warning dialog
+test/features/auth/screens/auth_screen_test.dart::Login mode Sheet round-trip: Self-hosted → default server
+test/features/auth/screens/auth_screen_test.dart::Login mode Self-hosted exposes the self-signed-cert toggle and persists it
+test/features/auth/screens/auth_screen_test.dart::Login mode Web handoff link launches app-auth URL with state in prefs
+test/features/auth/screens/auth_screen_test.dart::Login mode Advanced footer shows indicator suffix for custom server
+#
+# 00_identity register-link: the register switch (Key 'toggleActionButton') is hidden
+test/features/auth/screens/auth_screen_test.dart::Registration mode Registration smoke test
+test/features/auth/screens/auth_screen_test.dart::Registration mode Registration - happy path
+test/features/auth/screens/auth_screen_test.dart::Registration mode Registration - short password is rejected
+test/features/auth/screens/auth_screen_test.dart::Registration mode Registration - password problems
+test/features/auth/screens/auth_screen_test.dart::Registration mode Registration - mismatched confirm password is rejected
+test/features/auth/screens/auth_screen_test.dart::Registration mode Registration - empty form blocks submit
+test/features/auth/screens/auth_screen_test.dart::Registration mode Registration - invalid email is rejected
+test/features/auth/screens/auth_screen_test.dart::Registration mode Mode switch round-trip: login → register → login
+#
+# 10_l10n_fixes (identity ARB port, app_en.arb): the tests find the upstream English text naming "wger".
+# Build 05 hid these: its `flutter test` ran on stale generated l10n (risk R8); test.sh runs gen-l10n first.
+# healthSyncNoData → "… that Freya is allowed …"
+test/features/account/widgets/settings/health_sync_test.dart::points at the platform settings when nothing was imported
+# calculationEntryInfo → "… calculated by Freya …"
+test/features/measurements/widgets/entries_test.dart::A calculated category is marked and its entries are read-only
+# calculationUnknown → "… newer version of Freya …"
+test/features/measurements/widgets/forms/category_test.dart::MeasurementCategoryForm calculations a calculation from a newer server is shown but not editable
