@@ -42,13 +42,37 @@ import 'package:wger/lamaral/reminders/strings.dart';
 /// FreyaFeatures.reminders, overridable in tests.
 final remindersFeatureOnProvider = Provider<bool>((ref) => FreyaFeatures.reminders);
 
-/// The language of the reminder texts: the app's locale override, else the system locale.
-final reminderLangProvider = Provider<ReminderLang>(
-  (ref) => reminderLang(
+/// The language of the reminder texts: the app's locale override, else the system locale (re-read when the system
+/// locales change).
+final reminderLangProvider = Provider<ReminderLang>((ref) {
+  final binding = _bindingOrNull();
+  if (binding != null) {
+    final observer = _LocaleObserver(ref.invalidateSelf);
+    binding.addObserver(observer);
+    ref.onDispose(() => binding.removeObserver(observer));
+  }
+  return reminderLang(
     ref.watch(appSettingsProvider.select((s) => s.value?.userLocale)),
-    PlatformDispatcher.instance.locale,
-  ),
-);
+    (binding?.platformDispatcher ?? PlatformDispatcher.instance).locale,
+  );
+});
+
+WidgetsBinding? _bindingOrNull() {
+  try {
+    return WidgetsBinding.instance;
+  } on FlutterError {
+    return null; // plain Dart tests without a binding
+  }
+}
+
+class _LocaleObserver with WidgetsBindingObserver {
+  _LocaleObserver(this._changed);
+
+  final void Function() _changed;
+
+  @override
+  void didChangeLocales(List<Locale>? locales) => _changed();
+}
 
 /// How long the app must have been in the background for a resume to count as a new open.
 const kFreyaNewOpenAfter = Duration(minutes: 30);

@@ -118,7 +118,7 @@ void main() {
             return routine(r + 1, s, addDays(s, rnd.nextInt(15)));
           }(),
       ];
-      final since = addDays(ws, -7 * rnd.nextInt(3));
+      final since = addDays(ws, rnd.nextInt(21) - 14); // any day, mid-week included (F7)
       final report = buildWeekReport(
         weekStart: ws,
         today: addDays(ws, rnd.nextInt(10)),
@@ -132,6 +132,7 @@ void main() {
               weekStart: ws,
               weekdays: weekdays,
               routines: routineSpans(routines),
+              since: since,
             );
       expect(report.expected, expected);
       expect(report.days.where((d) => d.expected).length, expected);

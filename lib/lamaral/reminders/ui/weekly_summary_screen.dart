@@ -107,7 +107,16 @@ class _FreyaWeeklySummaryScreenState extends ConsumerState<FreyaWeeklySummaryScr
           md: md,
           theme: theme,
         ),
-        AsyncError() => Center(child: Text(weekStatus(l, DayStatus.none))),
+        AsyncError() => Center(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Text(
+              weekLoadError(l),
+              key: const ValueKey('freya-week-error'),
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
         _ => const Center(child: CircularProgressIndicator()),
       },
     );
@@ -129,8 +138,10 @@ class _WeekBody extends ConsumerWidget {
   final DateFormat md;
   final ThemeData theme;
 
+  bool _waiting(DayReport d) => d.status == DayStatus.missed && !synced;
+
   String _status(DayReport d) {
-    if (d.status == DayStatus.missed && !synced) {
+    if (_waiting(d)) {
       return weekStatus(lang, DayStatus.none);
     }
     if (d.status == DayStatus.extra && !report.missedLogicOn) {
@@ -140,6 +151,16 @@ class _WeekBody extends ConsumerWidget {
       return '${weekStatus(lang, DayStatus.trained)} ✓';
     }
     return weekStatus(lang, d.status);
+  }
+
+  String _semantics(DayReport d) {
+    if (_waiting(d)) {
+      return weekWaitingSyncShort(lang);
+    }
+    if (d.status == DayStatus.extra && !report.missedLogicOn) {
+      return weekStatusWorkout(lang);
+    }
+    return weekStatusSemantics(lang, d.status);
   }
 
   Routine? _programOfWeek(List<Routine> routines) {
@@ -183,7 +204,7 @@ class _WeekBody extends ConsumerWidget {
                   style: theme.textTheme.titleLarge,
                 ),
                 if (!synced) Text(weekWaitingSync(l), style: theme.textTheme.bodySmall),
-                if (!report.missedLogicOn) ...[
+                if (!report.trainingDaysSet) ...[
                   const SizedBox(height: 8),
                   Text(weekSetDaysHint(l)),
                   const SizedBox(height: 8),
@@ -203,7 +224,10 @@ class _WeekBody extends ConsumerWidget {
             key: ValueKey('freya-week-day-${d.day.weekday}'),
             leading: Text(weekdayShort(l, d.day.weekday)),
             title: Text(md.format(d.day)),
-            trailing: Chip(label: Text(_status(d))),
+            trailing: Semantics(
+              label: _semantics(d),
+              child: ExcludeSemantics(child: Chip(label: Text(_status(d)))),
+            ),
           ),
         Padding(
           padding: const EdgeInsets.all(16),

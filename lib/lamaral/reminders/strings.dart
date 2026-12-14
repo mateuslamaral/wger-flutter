@@ -148,8 +148,8 @@ String trainingDaysNone(ReminderLang l) => _t(
 );
 String trainingDaysSince(ReminderLang l) => _t(
   l,
-  'Dias perdidos contam a partir desta semana.',
-  'Missed days count from this week on.',
+  'Dias perdidos contam a partir do dia da última alteração.',
+  'Missed days count from the day of your last change.',
 );
 String trainingDaysClear(ReminderLang l) => _t(l, 'Limpar', 'Clear');
 
@@ -179,7 +179,7 @@ String weekHeadline(ReminderLang l, int done, int expected) => _t(
   '$done of $expected training days done',
 );
 String weekHeadlineNoDays(ReminderLang l, int n) =>
-    _t(l, '$n treino(s) nesta semana', '$n workout(s) this week');
+    _t(l, '$n treino(s) na semana', '$n workout(s) in the week');
 
 String weekStatus(ReminderLang l, DayStatus status) => switch (status) {
   DayStatus.trained => _t(l, 'Feito', 'Done'),
@@ -190,6 +190,21 @@ String weekStatus(ReminderLang l, DayStatus status) => switch (status) {
   DayStatus.none => '—',
 };
 String weekStatusWorkout(ReminderLang l) => _t(l, 'Treino', 'Workout');
+
+/// What VoiceOver reads for a day chip whose text is a symbol or carries one.
+String weekStatusSemantics(ReminderLang l, DayStatus status) => switch (status) {
+  DayStatus.trained => _t(l, 'feito', 'done'),
+  DayStatus.missed => _t(l, 'perdido', 'missed'),
+  DayStatus.none => _t(l, 'sem treino planejado', 'no training planned'),
+  _ => weekStatus(l, status),
+};
+String weekWaitingSyncShort(ReminderLang l) =>
+    _t(l, 'aguardando sincronização', 'waiting for sync');
+String weekLoadError(ReminderLang l) => _t(
+  l,
+  'Não foi possível carregar o resumo da semana.',
+  "The weekly summary couldn't be loaded.",
+);
 String weekSetDaysHint(ReminderLang l) => _t(
   l,
   'Defina seus dias de treino para ver os dias perdidos.',

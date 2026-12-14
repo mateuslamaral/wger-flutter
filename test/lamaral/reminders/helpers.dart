@@ -18,6 +18,7 @@
 
 // Freya (lamaral fork) — see tool/lamaral and health runbooks/freya-*.md
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -95,6 +96,22 @@ class StubRoutines extends RoutinesRiverpod {
   void set(List<Routine> routines) => state = AsyncData(RoutinesState(routines: routines));
 }
 
+/// Routines that never arrive until set (AsyncLoading).
+class LoadingRoutines extends StubRoutines {
+  LoadingRoutines() : super(const []);
+
+  @override
+  Stream<RoutinesState> build() => StreamController<RoutinesState>().stream;
+}
+
+/// Routines that fail to load (AsyncError without a value).
+class ErrorRoutines extends StubRoutines {
+  ErrorRoutines() : super(const []);
+
+  @override
+  Stream<RoutinesState> build() => Stream.error(StateError('routines failed'));
+}
+
 /// Records every call: 'ready', 'permission', 'request', 'open', 'pending', 'schedule(id)', 'cancel(id)'.
 class FakeReminderScheduler implements ReminderScheduler {
   FakeReminderScheduler({Map<int, String?>? pending, this.permission = true})
@@ -104,6 +121,9 @@ class FakeReminderScheduler implements ReminderScheduler {
   final scheduled = <PlannedReminder>[];
   final Map<int, String?> pendingMap;
   bool? permission;
+
+  /// When set, pending() waits for it (a replan stuck in the queue).
+  Completer<void>? gate;
   int requests = 0;
   int opens = 0;
 
@@ -135,6 +155,7 @@ class FakeReminderScheduler implements ReminderScheduler {
   @override
   Future<List<PendingReminder>> pending() async {
     ops.add('pending');
+    await gate?.future;
     return [for (final e in pendingMap.entries) PendingReminder(e.key, e.value)];
   }
 

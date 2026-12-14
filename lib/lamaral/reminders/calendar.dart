@@ -112,6 +112,7 @@ class WeekReport {
     required this.missedLogicOn,
     required this.anyProgram,
     required this.expected,
+    required this.trainingDaysSet,
   });
 
   final DateTime weekStart;
@@ -124,6 +125,9 @@ class WeekReport {
   /// expectedTrainingDays(...) when missedLogicOn, else 0.
   final int expected;
 
+  /// The user has chosen training days (missedLogicOn can still be false: a week that ended before `since`).
+  final bool trainingDaysSet;
+
   int get trained => days.where((d) => d.status == DayStatus.trained).length;
 
   int get missed => days.where((d) => d.status == DayStatus.missed).length;
@@ -131,7 +135,8 @@ class WeekReport {
   int get sessions => days.fold(0, (sum, d) => sum + d.sessions);
 }
 
-/// Missed days are judged against the training weekdays only from the week of `since` on (since is a Monday).
+/// Missed days are judged against the training weekdays only from the day `since` on (the day of the last change):
+/// earlier days of that week never count as expected or missed.
 WeekReport buildWeekReport({
   required DateTime weekStart,
   required DateTime today,
@@ -146,12 +151,14 @@ WeekReport buildWeekReport({
   final t = dateOnly(today);
   final spans = routineSpans(routines);
   final since = trainingDays.since;
-  final logicOn = !trainingDays.isEmpty && since != null && !ws.isBefore(dateOnly(since));
+  final from = since == null ? null : dateOnly(since);
+  final logicOn = !trainingDays.isEmpty && from != null && !addDays(ws, 6).isBefore(from);
   final days = <DayReport>[];
   for (var i = 0; i < DateTime.daysPerWeek; i++) {
     final d = addDays(ws, i);
     final n = sessionsPerDay[d] ?? 0;
-    final expected = logicOn && isExpectedTrainingDay(d, trainingDays.weekdays, spans);
+    final expected =
+        logicOn && !d.isBefore(from) && isExpectedTrainingDay(d, trainingDays.weekdays, spans);
     final DayStatus status;
     if (n > 0) {
       status = expected ? DayStatus.trained : DayStatus.extra;
@@ -169,7 +176,7 @@ WeekReport buildWeekReport({
           weekStart: ws,
           weekdays: trainingDays.weekdays,
           routines: spans,
-          since: since,
+          since: from,
         )
       : 0;
   assert(
@@ -182,5 +189,6 @@ WeekReport buildWeekReport({
     missedLogicOn: logicOn,
     anyProgram: days.any((d) => spans.any((s) => !s.start.isAfter(d.day) && !d.day.isAfter(s.end))),
     expected: expectedCount,
+    trainingDaysSet: !trainingDays.isEmpty,
   );
 }

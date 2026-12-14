@@ -41,16 +41,21 @@ class FreyaMissedDayBanner extends ConsumerWidget {
       return child;
     }
     final l = reminderLangOf(context);
+    final scheme = Theme.of(context).colorScheme;
+    final onColor = scheme.onErrorContainer;
+    final buttonStyle = TextButton.styleFrom(foregroundColor: onColor);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Card(
           key: const ValueKey('freya-banner'),
-          color: Theme.of(context).colorScheme.errorContainer,
+          color: scheme.errorContainer,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               ListTile(
+                iconColor: onColor,
+                textColor: onColor,
                 leading: const Icon(Icons.event_busy),
                 title: Text(bannerMissed(l, banner.missed)),
               ),
@@ -59,6 +64,7 @@ class FreyaMissedDayBanner extends ConsumerWidget {
                 children: [
                   TextButton(
                     key: const ValueKey('freya-banner-view'),
+                    style: buttonStyle,
                     onPressed: () => unawaited(
                       Navigator.of(context).push(
                         FreyaWeeklySummaryScreen.route(weekStart: banner.weekStart),
@@ -68,6 +74,7 @@ class FreyaMissedDayBanner extends ConsumerWidget {
                   ),
                   TextButton(
                     key: const ValueKey('freya-banner-dismiss'),
+                    style: buttonStyle,
                     onPressed: () => unawaited(
                       ref
                           .read(bannerDismissalProvider.notifier)

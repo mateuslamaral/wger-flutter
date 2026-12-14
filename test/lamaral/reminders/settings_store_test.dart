@@ -82,7 +82,7 @@ void main() {
     expect((await store.load()).r8Enabled, isTrue);
   });
 
-  test('S5 weekdays set since monday', () async {
+  test('S5 weekdays set since today (F7)', () async {
     final container = ProviderContainer.test(
       overrides: [ownerTimeZoneProvider.overrideWithValue('America/Sao_Paulo')],
     );
@@ -93,12 +93,26 @@ void main() {
     });
     var s = await store.load();
     expect(s.trainingDays.weekdays, {1, 3});
-    expect(s.trainingDays.since, DateTime.utc(2026, 12, 14));
+    expect(s.trainingDays.since, DateTime.utc(2026, 12, 17));
     await container.read(reminderSettingsProvider.notifier).setTrainingWeekdays({});
     s = await store.load();
     expect(s.trainingDays.isEmpty, isTrue);
     expect(s.trainingDays.since, isNull);
     expect(await prefs.getString(kPrefDaysSince), isNull);
+  });
+
+  test('S8 test mode off resets the 2-min delay (F5)', () async {
+    final container = ProviderContainer.test();
+    final n = container.read(reminderSettingsProvider.notifier);
+    await container.read(reminderSettingsProvider.future);
+    await n.change((s) => s.copyWith(testMode: true, r1Enabled: true, r1Delay: R1Delay.test2));
+    expect((await store.load()).r1Delay, R1Delay.test2);
+    await n.change((s) => s.copyWith(testMode: false));
+    expect(container.read(reminderSettingsProvider).value!.r1Delay, R1Delay.m60);
+    expect(await prefs.getInt(kPrefR1Delay), 60);
+    // a stored test2 without test mode (older build) loads as 1 h
+    await prefs.setInt(kPrefR1Delay, 2);
+    expect((await store.load()).r1Delay, R1Delay.m60);
   });
 
   test('S6 corrupt weekdays ignored', () async {

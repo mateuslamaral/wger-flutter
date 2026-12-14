@@ -103,7 +103,7 @@ PlannedReminder? planR1({
   if (!open.validUntil.isAfter(now)) {
     return null;
   }
-  var at = hiddenAt.add(settings.r1Delay.duration);
+  var at = hiddenAt.add(settings.r1Delay.effective(testMode: settings.testMode).duration);
   final latest = open.validUntil.subtract(const Duration(minutes: 5));
   if (at.isAfter(latest)) {
     at = latest;

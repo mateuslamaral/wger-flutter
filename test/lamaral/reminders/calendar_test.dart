@@ -72,6 +72,31 @@ void main() {
     expect(r.missed, 0);
   });
 
+  test('W10 since mid-week: earlier days never missed (F7)', () {
+    // days set on Wednesday; today Friday; Monday had no session
+    final wed = addDays(mon, 2);
+    final r = report(days: {1, 3, 5}, since: wed, today: addDays(mon, 4));
+    expect(r.missedLogicOn, isTrue);
+    expect(r.days[0].expected, isFalse);
+    expect(r.days[0].status, DayStatus.none);
+    expect(r.days[2].status, DayStatus.missed);
+    expect(r.days[4].status, DayStatus.today);
+    expect((r.expected, r.missed), (2, 1));
+    expect(
+      r.expected,
+      expectedTrainingDays(
+        weekStart: mon,
+        weekdays: {1, 3, 5},
+        routines: [(start: addDays(mon, -30), end: addDays(mon, 60))],
+        since: wed,
+      ),
+    );
+    // the week that ended before since: off, but days are set
+    final prev = report(days: {1, 3, 5}, since: wed, weekStart: addDays(mon, -7));
+    expect((prev.missedLogicOn, prev.trainingDaysSet), (false, true));
+    expect(report().trainingDaysSet, isFalse);
+  });
+
   test('W4 routine coverage', () {
     final r = report(days: {1, 3, 5}, routines: [routine(1, addDays(mon, -30), addDays(mon, 1))]);
     expect(r.days[2].expected, isFalse);

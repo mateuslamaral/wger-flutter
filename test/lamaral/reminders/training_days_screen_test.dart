@@ -60,7 +60,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(await tester.runAsync(() => SharedPreferencesAsync().getString(kPrefDays)), '1,3');
     final since = await tester.runAsync(() => SharedPreferencesAsync().getString(kPrefDaysSince));
-    expect(DateTime.parse(since!).weekday, DateTime.monday);
+    // the day of the change in the owner zone, not the Monday of its week (F7)
+    expect(since, ownerToday('America/Sao_Paulo').toIso8601String().substring(0, 10));
     expect(find.text('Seg, Qua · ${trainingDaysSince(ReminderLang.ptBr)}'), findsOneWidget);
   });
 

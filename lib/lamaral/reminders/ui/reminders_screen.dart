@@ -148,7 +148,10 @@ class _FreyaRemindersScreenState extends ConsumerState<FreyaRemindersScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(remindersPermissionDenied(l)),
+                    Text(
+                      remindersPermissionDenied(l),
+                      style: TextStyle(color: theme.colorScheme.onErrorContainer),
+                    ),
                     const SizedBox(height: 8),
                     FilledButton(
                       key: const ValueKey('freya-open-settings'),

@@ -51,6 +51,7 @@ enum ReplanReason {
   resumed,
   dataChanged,
   pendingEdge,
+  pendingBaseline,
   settingsChanged,
   authChanged,
   localeChanged,
@@ -67,7 +68,8 @@ const _settingsDebounce = Duration(milliseconds: 300);
 
 /// Schedules the reminders (freya-reminders-PLAN.md §10): foreground replans re-add every planned id and cancel
 /// only stale ones; a hide touches only id 1001; nothing happens before the first foreground of the process.
-/// All operations run one after the other through a single queue.
+/// Foreground operations run one after the other through a single queue; the hide's R1 bypasses it (it must reach
+/// the plugin before iOS suspends the app, even while a replan is still running).
 class RemindersEngine {
   RemindersEngine(
     this._ref, {
@@ -87,9 +89,9 @@ class RemindersEngine {
     _foregroundSeen = _lifecycle() == AppLifecycleState.resumed;
     if (listenLifecycle) {
       _listener = AppLifecycleListener(
-        onHide: _handleHide,
-        onPause: _handlePause,
-        onResume: _handleResume,
+        onHide: handleHide,
+        onPause: handlePause,
+        onResume: handleResume,
       );
     }
     _listen();
@@ -112,9 +114,13 @@ class RemindersEngine {
   bool _disposed = false;
   final _timers = <String, Timer>{};
 
-  /// Pending-upload state: null until the first emission (the baseline).
+  /// Pending-upload state: null until the first emission (the baseline). While null, R6 is unknown: its id is kept.
   bool? _lastNonEmpty;
   int _latestCount = 0;
+
+  /// The owner (server|user) the routines in routinesRiverpodProvider belong to: set by the first replan that sees
+  /// routines, then by each routines emission. After a user switch the old user's routines are not used.
+  String? _routinesOwner;
 
   /// Cached by the last foreground replan for the hide path (no plugin/prefs/zone call at hide).
   ResolvedZone? _lastZone;
@@ -146,7 +152,10 @@ class RemindersEngine {
     _ref.listen(reminderLangProvider, (_, _) {
       _request(ReplanReason.localeChanged, _settingsDebounce);
     });
-    _ref.listen(routinesRiverpodProvider, (_, _) {
+    _ref.listen(routinesRiverpodProvider, (_, next) {
+      if (next.hasValue && !next.isLoading) {
+        _routinesOwner = _ownerKeyOf(_ref.read(authProvider).value);
+      }
       _request(ReplanReason.dataChanged, _dataDebounce);
     });
     _ref.listen<AsyncValue<int>>(pendingUploadCountProvider, (_, next) {
@@ -201,14 +210,14 @@ class RemindersEngine {
           await store.setR6Episode(R6Episode(pendingSince: clock.now().toUtc()));
         } else if (!nonEmpty && (e.pendingSince != null || e.firesAt != null)) {
           await store.setR6Episode(const R6Episode());
-        } else if (previous == null) {
-          return; // baseline matches what is stored: the started replan covers it
+        } else if (previous == null && nonEmpty && e.scheduledForThisEpisode) {
+          return; // baseline matches an episode already scheduled: the replans kept its id
         }
         if (!_foregroundSeen || _inBackground) {
           _dirty = true;
           return;
         }
-        await _replan(ReplanReason.pendingEdge);
+        await _replan(previous == null ? ReplanReason.pendingBaseline : ReplanReason.pendingEdge);
       }),
     );
   }
@@ -238,22 +247,30 @@ class RemindersEngine {
       return;
     }
     final a = auth.value!;
-    if (a.status != AuthStatus.loggedIn) {
+    if (a.status == AuthStatus.loggedOut) {
       await _cancelRange();
       _dirty = false;
       return;
     }
+    if (a.status != AuthStatus.loggedIn) {
+      _dirty = true; // unreachable / update required: still the same user, keep what is scheduled
+      return;
+    }
+    final owner = _ownerKeyOf(a)!;
     final store = _ref.read(reminderSettingsStoreProvider);
-    if (await store.ensureOwner('${a.serverUrl ?? ''}|${a.credential?.userId ?? ''}')) {
+    if (await store.ensureOwner(owner)) {
       _logger.info('reminders: another user logged in, settings reset');
       _ref.invalidate(reminderSettingsProvider);
       await _cancelRange();
     }
     final routines = _ref.read(routinesRiverpodProvider);
-    if (!routines.hasValue) {
-      _dirty = true; // unknown routines must never cancel R5/R8; the routines listener replans
-      return;
+    if (routines.hasValue && _routinesOwner == null) {
+      _routinesOwner = owner;
     }
+    // Unknown routines (loading, error without data, or still the previous user's) must never cancel R5/R8.
+    final routinesKnown = routines.hasValue && _routinesOwner == owner;
+    // Before the first pending-count emission R6 is unknown: never cancel it either.
+    final pendingKnown = _lastNonEmpty != null;
     final settings = await _ref.read(reminderSettingsProvider.future);
     replans.add(reason);
     if (!settings.anyPushEnabled) {
@@ -273,17 +290,28 @@ class RemindersEngine {
     _lastLang = lang;
     var r6 = await store.r6Episode();
     final now = clock.now();
-    final plan = planForeground(
-      PlanInput(
-        now: now,
-        zone: zone,
-        settings: settings,
-        routines: routines.value!.routines,
-        pendingUploads: _latestCount,
-        r6: r6,
-        texts: ReminderTexts.of(lang),
-      ),
+    final input = PlanInput(
+      now: now,
+      zone: zone,
+      settings: settings,
+      routines: routinesKnown ? routines.value!.routines : const [],
+      pendingUploads: _latestCount,
+      r6: r6,
+      texts: ReminderTexts.of(lang),
     );
+    final plan = routinesKnown && pendingKnown
+        ? planForeground(input)
+        : [
+            if (routinesKnown) ...planR5(input),
+            if (pendingKnown) ...planR6(input),
+            if (routinesKnown) ...planR8(input),
+          ];
+    // Ids of enabled rules whose input is unknown yet: kept as they are (a disabled rule's id is still cancelled).
+    final unknown = {
+      if (!routinesKnown && settings.r5Enabled) ...[kReminderIdR5Week, kReminderIdR5Day],
+      if (!routinesKnown && settings.r8Enabled) kReminderIdR8,
+      if (!pendingKnown && settings.r6Enabled) kReminderIdR6,
+    };
     final before = (await _scheduler.pending()).map((p) => p.id).where(isReminderId).toSet();
     for (final p in plan) {
       try {
@@ -301,38 +329,59 @@ class RemindersEngine {
         await store.setR6Episode(r6);
       }
     }
-    final keep = {...plan.map((p) => p.id), if (settings.testMode) ...kReminderTestIds};
+    final keep = {
+      ...plan.map((p) => p.id),
+      ...unknown,
+      kReminderIdR1, // written at hide, taken back only by resume's cancel (or a full cancel)
+      if (settings.testMode) ...kReminderTestIds,
+    };
     for (final id in before.difference(keep)) {
       await _scheduler.cancel(id);
     }
     await store.saveLastPlan(zone.location.name, zone.fallback, now, [for (final p in plan) p.id]);
-    _dirty = false;
+    // routines unknown → the routines listener replans; pending unknown → the first emission does
+    _dirty = !routinesKnown || !pendingKnown;
   }
+
+  static String? _ownerKeyOf(AuthState? a) => a == null || a.status != AuthStatus.loggedIn
+      ? null
+      : '${a.serverUrl ?? ''}|${a.credential?.userId ?? ''}';
 
   Future<ResolvedZone> _deviceZone() =>
       resolveDeviceZone(ownerZone: _ref.read(ownerTimeZoneProvider));
 
-  void _handleHide() {
+  @visibleForTesting
+  void handleHide() {
     _hideHandled = true;
     unawaited(onHidden());
   }
 
-  void _handlePause() {
+  @visibleForTesting
+  void handlePause() {
     if (!_hideHandled) {
       _hideHandled = true;
       unawaited(onHidden());
     }
   }
 
-  void _handleResume() {
+  /// inactive → resumed without a hide (Control Center, a system sheet) is not a return to the app: no replan.
+  /// The first foreground of the process always counts (a background launch never saw a hide).
+  @visibleForTesting
+  void handleResume() {
+    final wasHidden = _hideHandled;
     _hideHandled = false;
-    unawaited(onResumed());
+    if (wasHidden || !_foregroundSeen) {
+      unawaited(onResumed());
+    }
   }
 
   /// Touches only 1001: at most one zonedSchedule; no pending(), no cancel, no permission call. Reads the gym state
-  /// synchronously, in the hide callback.
+  /// synchronously, in the hide callback, and calls the plugin directly (not behind the queue).
   Future<void> onHidden() {
     if (_disposed || !_platformSupported || !_foregroundSeen) {
+      return Future.value();
+    }
+    if (_ref.read(authProvider).value?.status != AuthStatus.loggedIn) {
       return Future.value();
     }
     final settings = _ref.read(reminderSettingsProvider).value;
@@ -353,7 +402,9 @@ class RemindersEngine {
     if (r == null) {
       return Future.value();
     }
-    return _enqueue(() => _scheduler.schedule(r));
+    return _scheduler.schedule(r).catchError((Object e, StackTrace st) {
+      _logger.warning('reminder ${r.id} not scheduled at hide', e, st);
+    });
   }
 
   /// cancel(1001) first, then a full replan.

@@ -70,6 +70,19 @@ void main() {
   final today = DateTime.utc(2026, 12, 14);
 
   group('R1', () {
+    test('R1j test delay ignored outside test mode (F5)', () {
+      final until = monNoon.add(const Duration(hours: 4));
+      const on = ReminderSettings(r1Enabled: true, r1Delay: R1Delay.test2, testMode: true);
+      expect(
+        r1(now: monNoon, validUntil: until, settings: on)!.at.toUtc(),
+        monNoon.add(const Duration(minutes: 2)),
+      );
+      expect(
+        r1(now: monNoon, validUntil: until, settings: on.copyWith(testMode: false))!.at.toUtc(),
+        monNoon.add(const Duration(hours: 1)),
+      );
+    });
+
     test('R1f expired', () {
       expect(r1(now: monNoon, validUntil: monNoon.subtract(const Duration(minutes: 1))), isNull);
     });

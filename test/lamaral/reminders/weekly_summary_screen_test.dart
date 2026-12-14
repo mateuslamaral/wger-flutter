@@ -40,6 +40,7 @@ Future<void> pumpSummary(
   Set<int> days = const {},
   List<WorkoutSession>? sessions,
   bool synced = true,
+  StubRoutines? routines,
 }) async {
   await tester.runAsync(
     () => seedSettings(
@@ -56,7 +57,7 @@ Future<void> pumpSummary(
     overrides: [
       ownerTimeZoneProvider.overrideWithValue('America/Sao_Paulo'),
       routinesRiverpodProvider.overrideWith(
-        () => StubRoutines([routine(1, addDays(mon, -30), addDays(mon, 30))]),
+        () => routines ?? StubRoutines([routine(1, addDays(mon, -30), addDays(mon, 30))]),
       ),
       sessionsFrom(Stream.value(sessions ?? [sessionOn(mon)])),
       freyaTodayProvider.overrideWith(() => FixedToday(thu)),
@@ -70,6 +71,10 @@ Finder dayChip(int weekday, String text) => find.descendant(
   of: find.byKey(ValueKey('freya-week-day-$weekday')),
   matching: find.text(text),
 );
+
+/// The (merged) VoiceOver label of a day row.
+String daySemantics(WidgetTester tester, int weekday) =>
+    tester.getSemantics(find.byKey(ValueKey('freya-week-day-$weekday'))).label;
 
 bool enabled(WidgetTester tester, String key) =>
     tester.widget<IconButton>(find.byKey(ValueKey(key))).onPressed != null;
@@ -101,6 +106,10 @@ void main() {
   testWidgets('T11 summary no days', (tester) async {
     await pumpSummary(tester);
     expect(find.text(weekHeadlineNoDays(pt, 1)), findsOneWidget);
+    expect(
+      find.text('1 treino(s) na semana'),
+      findsOneWidget,
+    ); // F6: no "nesta semana" on past weeks
     expect(find.text(weekSetDaysHint(pt)), findsOneWidget);
     expect(dayChip(1, weekStatusWorkout(pt)), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('freya-week-set-days')));
@@ -115,8 +124,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('freya-week-prev')));
     await tester.pumpAndSettle();
     expect(enabled(tester, 'freya-week-next'), isTrue);
-    // previous week is before `since`: no missed logic there
-    expect(find.text(weekSetDaysHint(pt)), findsOneWidget);
+    // previous week is before `since`: no missed logic there, but days are set → no "Definir dias" (F6)
+    expect(find.text(weekHeadlineNoDays(pt, 0)), findsOneWidget);
+    expect(find.text(weekSetDaysHint(pt)), findsNothing);
+    expect(find.byKey(const ValueKey('freya-week-set-days')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('freya-week-next')));
     await tester.pumpAndSettle();
     expect(enabled(tester, 'freya-week-next'), isFalse);
@@ -128,6 +139,34 @@ void main() {
     expect(find.text(weekWaitingSync(pt)), findsOneWidget);
     expect(dayChip(3, '—'), findsOneWidget);
     expect(find.text('Perdido'), findsNothing);
+  });
+
+  testWidgets('T19 summary chip semantics (F8)', (tester) async {
+    final handle = tester.ensureSemantics();
+    await pumpSummary(tester, days: {1, 3, 5});
+    expect(daySemantics(tester, 1), contains('feito'));
+    expect(daySemantics(tester, 1), isNot(contains('✓')));
+    expect(daySemantics(tester, 3), contains('perdido'));
+    // Tue, Thu (today, not a training day), Sat, Sun
+    for (final wd in [2, 4, 6, 7]) {
+      expect(daySemantics(tester, wd), contains('sem treino planejado'));
+      expect(daySemantics(tester, wd), isNot(contains('—')));
+    }
+    handle.dispose();
+  });
+
+  testWidgets('T20 summary chip semantics before sync (F8)', (tester) async {
+    final handle = tester.ensureSemantics();
+    await pumpSummary(tester, days: {1, 3, 5}, synced: false);
+    expect(daySemantics(tester, 3), contains('aguardando sincronização'));
+    expect(daySemantics(tester, 3), isNot(contains('perdido')));
+    handle.dispose();
+  });
+
+  testWidgets('T21 summary error is readable (F8)', (tester) async {
+    await pumpSummary(tester, days: {1, 3, 5}, routines: ErrorRoutines());
+    expect(find.byKey(const ValueKey('freya-week-error')), findsOneWidget);
+    expect(find.text(weekLoadError(pt)), findsOneWidget);
   });
 
   test('default week is the previous one on Monday', () {

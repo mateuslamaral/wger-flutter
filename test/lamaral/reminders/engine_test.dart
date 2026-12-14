@@ -104,12 +104,14 @@ class Harness {
     this.life = AppLifecycleState.resumed,
     GymModeState? gym,
     bool startModule = false,
+    StubRoutines Function()? routinesStub,
   }) : fake = FakeReminderScheduler(pending: pending) {
     c = ProviderContainer.test(
       overrides: [
         authProvider.overrideWith(() => SettableAuth(auth ?? loggedIn())),
         routinesRiverpodProvider.overrideWith(
-          () => StubRoutines(routines ?? [routine(1, addDays(today, -30), addDays(today, 10))]),
+          routinesStub ??
+              () => StubRoutines(routines ?? [routine(1, addDays(today, -30), addDays(today, 10))]),
         ),
         pendingUploadCountProvider.overrideWith((ref) => counts.stream),
         reminderSchedulerProvider.overrideWithValue(fake),
@@ -173,7 +175,28 @@ class Harness {
   }
 
   List<ReplanReason> get replans => engine.replans;
+
+  StubRoutines get stub => c.read(routinesRiverpodProvider.notifier) as StubRoutines;
+
+  void setAuth(AuthState a) {
+    (c.read(authProvider.notifier) as SettableAuth).set(a);
+    settle();
+  }
+
+  R6Episode episode() {
+    R6Episode? e;
+    unawaited(c.read(reminderSettingsStoreProvider).r6Episode().then((x) => e = x));
+    async.flushMicrotasks();
+    return e!;
+  }
 }
+
+Future<void> Function(FakeAsync) seededWithEpisode(ReminderSettings s, R6Episode e) => (fa) async {
+  await seeded(s)(fa);
+  await ReminderSettingsStore(SharedPreferencesAsync()).setR6Episode(e);
+};
+
+AuthState withStatus(AuthStatus status) => loggedIn().copyWith(status: status);
 
 void engineTest(
   String name,
@@ -318,26 +341,65 @@ void main() {
   });
 
   final ep = t0.subtract(const Duration(hours: 30));
+  // scheduled for this episode, still in the future (e.g. a 24 h threshold pushed past a 15-min floor)
+  final firesAt = t0.add(const Duration(hours: 2));
+  final scheduledEpisode = R6Episode(pendingSince: ep, lastFiredFor: ep, firesAt: firesAt);
   engineTest(
     'E11 r6 once per episode',
-    (fa) async {
-      await seeded(const ReminderSettings(r6Enabled: true))(fa);
-      await ReminderSettingsStore(SharedPreferencesAsync()).setR6Episode(
-        R6Episode(pendingSince: ep, lastFiredFor: ep, firesAt: ep.add(const Duration(hours: 24))),
-      );
-    },
+    seededWithEpisode(const ReminderSettings(r6Enabled: true), scheduledEpisode),
     (async) {
-      final h = Harness(async);
+      final h = Harness(async, pending: {kReminderIdR6: 'freya:v1:sync'});
       h.emit(2);
       h.settle();
       for (var i = 0; i < 3; i++) {
         h.run(h.engine.onResumed);
       }
+      // re-added under the same id at the same instant (replaces itself), never a new time
+      final r6s = h.fake.scheduled.where((r) => r.id == kReminderIdR6).toList();
+      expect(r6s, hasLength(3));
+      expect(r6s.every((r) => r.at.isAtSameMomentAs(firesAt)), isTrue);
+      expect(h.fake.ops, isNot(contains('cancel(1061)')));
+      final e = h.episode();
+      expect((e.lastFiredFor, e.firesAt), (ep, firesAt));
+    },
+  );
+
+  engineTest(
+    'E21 cold start keeps r6 until the pending count is known (F1)',
+    seededWithEpisode(const ReminderSettings(r6Enabled: true), scheduledEpisode),
+    (async) {
+      final h = Harness(async, pending: {kReminderIdR6: 'freya:v1:sync'});
+      expect(h.replans, isNotEmpty); // the started replan ran, before any emission
+      expect(h.fake.ops, isNot(contains('cancel(1061)')));
+      expect(h.fake.pendingMap.keys, contains(kReminderIdR6));
+      h.emit(2);
+      h.settle();
+      expect(h.fake.ops, isNot(contains('cancel(1061)')));
+      expect(h.fake.pendingMap.keys, contains(kReminderIdR6));
+      expect(h.fake.pendingMap[kReminderIdR6], 'freya:v1:sync');
+    },
+  );
+
+  engineTest(
+    'E21b baseline with an episode never scheduled schedules r6 (F1)',
+    seededWithEpisode(const ReminderSettings(r6Enabled: true), R6Episode(pendingSince: ep)),
+    (async) {
+      final h = Harness(async);
       expect(h.fake.ops, isNot(contains('schedule(1061)')));
-      R6Episode? e;
-      unawaited(h.c.read(reminderSettingsStoreProvider).r6Episode().then((x) => e = x));
-      async.flushMicrotasks();
-      expect(e!.lastFiredFor, ep);
+      h.emit(2);
+      h.settle();
+      expect(h.fake.pendingMap.keys, contains(kReminderIdR6));
+      expect(h.episode().lastFiredFor, ep);
+      expect(h.replans.last, ReplanReason.pendingBaseline);
+    },
+  );
+
+  engineTest(
+    'E21c r6 switched off before the count is known is cancelled (F1)',
+    seededWithEpisode(const ReminderSettings(r8Enabled: true), scheduledEpisode),
+    (async) {
+      final h = Harness(async, pending: {kReminderIdR6: 'freya:v1:sync'});
+      expect(h.fake.ops, contains('cancel(1061)'));
     },
   );
 
@@ -459,6 +521,152 @@ void main() {
     expect(h.fake.ops.where((o) => o.startsWith('cancel(109')), isEmpty);
     expect(h.fake.pendingMap.keys, containsAll(kReminderTestIds));
   });
+
+  engineTest(
+    'E22 hide schedules r1 at once, not behind a running replan (F2)',
+    seeded(const ReminderSettings(r1Enabled: true, r8Enabled: true)),
+    (async) {
+      final h = Harness(async, gym: openGym());
+      h.c.read(gymModeVisibleProvider.notifier).set(true);
+      h
+        ..reset()
+        ..fake.gate = Completer<void>();
+      unawaited(h.engine.replan(ReplanReason.dataChanged)); // stuck in pending()
+      async.flushMicrotasks();
+      expect(h.fake.ops.last, 'pending');
+      h.life = AppLifecycleState.hidden;
+      unawaited(h.engine.onHidden());
+      async.flushMicrotasks();
+      expect(h.fake.ops, contains('schedule(1001)'));
+      h.fake.gate!.complete();
+      h.settle();
+      // the replan that was in flight does not take R1 back: only a resume cancels 1001
+      expect(h.fake.ops, isNot(contains('cancel(1001)')));
+      expect(h.fake.pendingMap.keys, contains(kReminderIdR1));
+    },
+  );
+
+  engineTest(
+    'E23 cold start with routines loading keeps r5/r8 (F3)',
+    seeded(r5r8),
+    (async) {
+      final h = Harness(
+        async,
+        pending: {1051: 'freya:v1:routine/1', 1081: 'freya:v1:week'},
+        routinesStub: LoadingRoutines.new,
+      );
+      h.emit(0);
+      h.settle();
+      expect(h.c.read(routinesRiverpodProvider).isLoading, isTrue);
+      expect(h.fake.mutations.where((o) => o.startsWith('cancel')), isEmpty);
+      expect(h.fake.pendingMap.keys, containsAll([1051, 1081]));
+      h.stub.set([routine(1, addDays(today, -30), addDays(today, 10))]);
+      h.settle();
+      expect(h.fake.mutations, containsAll(['schedule(1051)', 'schedule(1052)', 'schedule(1081)']));
+      expect(h.fake.ops, isNot(contains('cancel(1051)')));
+    },
+  );
+
+  engineTest(
+    'E24 routines in error: r6 still planned, a rule switched off still cancelled (F3)',
+    seededWithEpisode(
+      const ReminderSettings(r6Enabled: true, r8Enabled: true),
+      R6Episode(pendingSince: ep),
+    ),
+    (async) {
+      final h = Harness(async, pending: {1081: 'freya:v1:week'}, routinesStub: ErrorRoutines.new);
+      h.emit(2);
+      h.settle();
+      final routines = h.c.read(routinesRiverpodProvider);
+      expect((routines.hasError, routines.hasValue), (true, false));
+      expect(h.fake.pendingMap.keys, containsAll([kReminderIdR6, kReminderIdR8]));
+      expect(h.fake.ops, isNot(contains('cancel(1081)')));
+      unawaited(h.change((s) => s.copyWith(r8Enabled: false)));
+      h.settle();
+      expect(h.fake.ops, contains('cancel(1081)'));
+      expect(h.fake.pendingMap.keys, [kReminderIdR6]);
+    },
+  );
+
+  for (final status in [
+    AuthStatus.powerSyncUnreachable,
+    AuthStatus.appUpdateRequired,
+    AuthStatus.serverUpdateRequired,
+  ]) {
+    engineTest('E25 ${status.name} keeps the reminders (F4)', seeded(r8), (async) {
+      final h = Harness(async)..reset();
+      expect(h.fake.pendingMap.keys, [kReminderIdR8]);
+      h.setAuth(withStatus(status));
+      h.run(() => h.engine.replan(ReplanReason.resumed));
+      expect(h.fake.mutations, isEmpty);
+      expect(h.engine.dirty, isTrue);
+      h.setAuth(loggedOut);
+      expect(h.fake.ops, contains('cancel(1081)'));
+    });
+  }
+
+  engineTest('E26 resume without a hide does not replan (F8)', seeded(r8), (async) {
+    final h = Harness(async)..reset();
+    final before = h.replans.length;
+    h.engine.handleResume(); // inactive → resumed (Control Center)
+    h.settle();
+    expect(h.fake.ops, isEmpty);
+    expect(h.replans.length, before);
+    h.life = AppLifecycleState.hidden;
+    h.engine.handleHide();
+    h.life = AppLifecycleState.resumed;
+    h.engine.handleResume();
+    h.settle();
+    expect(h.fake.ops.first, 'cancel(1001)');
+    expect(h.replans.sublist(before), [ReplanReason.resumed]);
+  });
+
+  engineTest(
+    'E26b first foreground after a background launch replans without a hide (F8)',
+    seeded(r8),
+    (async) {
+      final h = Harness(async, life: AppLifecycleState.hidden);
+      expect(h.replans, isEmpty);
+      h.life = AppLifecycleState.resumed;
+      h.engine.handleResume();
+      h.settle();
+      expect(h.replans, [ReplanReason.resumed]);
+      expect(h.fake.pendingMap.keys, [kReminderIdR8]);
+    },
+  );
+
+  engineTest(
+    'E27 hide while not logged in schedules nothing (F8)',
+    seeded(const ReminderSettings(r1Enabled: true)),
+    (async) {
+      final h = Harness(async, gym: openGym());
+      h.c.read(gymModeVisibleProvider.notifier).set(true);
+      h.setAuth(withStatus(AuthStatus.powerSyncUnreachable));
+      h
+        ..reset()
+        ..life = AppLifecycleState.hidden;
+      h.run(h.engine.onHidden);
+      expect(h.fake.ops, isEmpty);
+    },
+  );
+
+  engineTest(
+    "E28 user switch waits for the new user's routines (F8)",
+    seeded(r8),
+    (async) {
+      final h = Harness(async);
+      h.setAuth(loggedIn(user: '2')); // settings reset for user 2
+      h.reset();
+      unawaited(h.change((s) => s.copyWith(r5Enabled: true)));
+      h.settle();
+      // user 1's routine ends in 10 days: R5 must not be planned from it
+      expect(h.fake.ops, isNot(contains('schedule(1051)')));
+      h.stub.set([routine(9, addDays(today, -3), addDays(today, 20))]);
+      h.settle();
+      expect(h.fake.ops, contains('schedule(1051)'));
+      expect(h.fake.scheduled.last.payload, 'freya:v1:routine/9');
+    },
+  );
 
   engineTest('Z9 zone change re-adds r8', seeded(r8), (async) {
     final h = Harness(async);

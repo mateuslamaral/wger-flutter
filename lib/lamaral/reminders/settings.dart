@@ -65,6 +65,9 @@ enum R1Delay {
 
   Duration get duration => Duration(minutes: minutes);
 
+  /// test2 counts only in test mode; outside it the default (1 h) applies.
+  R1Delay effective({required bool testMode}) => this == test2 && !testMode ? m60 : this;
+
   static R1Delay fromMinutes(int? m) =>
       R1Delay.values.firstWhere((d) => d.minutes == m, orElse: () => R1Delay.m60);
 }
@@ -76,7 +79,8 @@ class TrainingDays {
   /// ISO weekdays: 1 = Monday … 7 = Sunday (DateTime.weekday).
   final Set<int> weekdays;
 
-  /// Date-only UTC midnight: the Monday of the week of the last change; null when empty.
+  /// Date-only UTC midnight: the day of the last change (owner zone); null when empty. Days before it never count
+  /// as missed.
   final DateTime? since;
 
   bool get isEmpty => weekdays.isEmpty;
@@ -221,9 +225,12 @@ class ReminderSettingsStore {
 
   Future<ReminderSettings> load() async {
     final days = parseWeekdays(await _prefs.getString(kPrefDays));
+    final testMode = await _prefs.getBool(kPrefTestMode) ?? false;
     return ReminderSettings(
       r1Enabled: await _prefs.getBool(kPrefR1Enabled) ?? false,
-      r1Delay: R1Delay.fromMinutes(await _prefs.getInt(kPrefR1Delay)),
+      r1Delay: R1Delay.fromMinutes(
+        await _prefs.getInt(kPrefR1Delay),
+      ).effective(testMode: testMode),
       r5Enabled: await _prefs.getBool(kPrefR5Enabled) ?? false,
       r5MinuteOfDay: _minute(await _prefs.getInt(kPrefR5Minute), 600),
       r6Enabled: await _prefs.getBool(kPrefR6Enabled) ?? false,
@@ -234,7 +241,7 @@ class ReminderSettingsStore {
         weekdays: days,
         since: days.isEmpty ? null : _parseYmd(await _prefs.getString(kPrefDaysSince)),
       ),
-      testMode: await _prefs.getBool(kPrefTestMode) ?? false,
+      testMode: testMode,
     );
   }
 
@@ -347,17 +354,21 @@ class ReminderSettingsNotifier extends AsyncNotifier<ReminderSettings> {
   @override
   Future<ReminderSettings> build() => ref.read(reminderSettingsStoreProvider).load();
 
+  /// Turning test mode off also resets the 2-min test delay to 1 h (persisted).
   Future<void> change(ReminderSettings Function(ReminderSettings) update) async {
     final current = state.value ?? await future;
-    final next = update(current);
+    var next = update(current);
+    if (!next.testMode && next.r1Delay == R1Delay.test2) {
+      next = next.copyWith(r1Delay: R1Delay.m60);
+    }
     state = AsyncData(next);
     await ref.read(reminderSettingsStoreProvider).save(next);
   }
 
-  /// since = the Monday of this week (owner zone), or null when the set is empty.
+  /// since = today (owner zone), or null when the set is empty.
   Future<void> setTrainingWeekdays(Set<int> weekdays) {
     final days = {...weekdays.where((w) => w >= 1 && w <= 7)};
-    final since = days.isEmpty ? null : weekStartOf(ownerToday(ref.read(ownerTimeZoneProvider)));
+    final since = days.isEmpty ? null : ownerToday(ref.read(ownerTimeZoneProvider));
     return change(
       (s) => s.copyWith(
         trainingDays: TrainingDays(weekdays: days, since: since),

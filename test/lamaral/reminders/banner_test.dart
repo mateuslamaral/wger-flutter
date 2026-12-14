@@ -140,6 +140,39 @@ void main() {
     expect(find.text(bannerMissed(pt, 2)), findsOneWidget);
   });
 
+  testWidgets('T22 banner text on errorContainer uses onErrorContainer (F8)', (tester) async {
+    await seedDays(tester, {1, 3});
+    final container = ProviderContainer.test(
+      overrides: bannerOverrides(sessions: Stream.value([sessionOn(mon)])),
+    );
+    container.read(_synced.notifier).set(DateTime.utc(2026, 12, 17, 13));
+    await pumpApp(tester, const FreyaMissedDayBanner(child: card), container: container);
+    final banner = find.byKey(const ValueKey('freya-banner'));
+    expect(banner, findsOneWidget);
+    final on = Theme.of(tester.element(banner)).colorScheme.onErrorContainer;
+    final tile = tester.widget<ListTile>(
+      find.descendant(of: banner, matching: find.byType(ListTile)),
+    );
+    expect((tile.textColor, tile.iconColor), (on, on));
+    for (final key in ['freya-banner-view', 'freya-banner-dismiss']) {
+      final b = tester.widget<TextButton>(find.byKey(ValueKey(key)));
+      expect(b.style!.foregroundColor!.resolve({}), on);
+    }
+  });
+
+  testWidgets('T23 reminder language follows a system locale change (F8)', (tester) async {
+    tester.platformDispatcher.localeTestValue = const Locale('en', 'US');
+    final c = ProviderContainer.test();
+    c.listen(reminderLangProvider, (_, _) {});
+    expect(c.read(reminderLangProvider), ReminderLang.en);
+    tester.platformDispatcher.localeTestValue = const Locale('pt', 'BR');
+    await tester.pump();
+    expect(c.read(reminderLangProvider), ReminderLang.ptBr);
+    c.dispose();
+    tester.platformDispatcher.clearLocaleTestValue();
+    await tester.pump();
+  });
+
   testWidgets('T16 banner inert without days', (tester) async {
     await pumpApp(
       tester,
