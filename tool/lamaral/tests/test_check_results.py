@@ -22,6 +22,10 @@ F_AUTH = "test/features/auth/screens/auth_screen_test.dart::Login mode Login smo
 F_LOAD = "test/zz_scratch_broken_test.dart::loading test/zz_scratch_broken_test.dart"
 P_AUTH = ("test/features/auth/screens/auth_screen_test.dart::"
           "Login mode Login - custom server URL is used and trailing slash trimmed")
+E = "::expect="
+K_SYNC = F_SYNC + E + "Actual: 'self-hosted'"
+K_AUTH = F_AUTH + E + "The test description was: Login smoke test"
+K_LOAD = F_LOAD + E + "'broken' isn't a type"
 
 
 class CheckResults(unittest.TestCase):
@@ -36,19 +40,19 @@ class CheckResults(unittest.TestCase):
         return rc, buf.getvalue()
 
     def test_equal_sets_ok(self):
-        rc, out = self.run_main([F_SYNC, F_AUTH, F_LOAD])
+        rc, out = self.run_main([K_SYNC, K_AUTH, K_LOAD])
         self.assertEqual(rc, 0, out)
         self.assertIn("passed 3  failed 3  skipped 1", out)
         self.assertIn("known-failures OK (3)", out)
 
     def test_unexpected_failure(self):
-        rc, out = self.run_main([F_SYNC, F_LOAD])
+        rc, out = self.run_main([K_SYNC, K_LOAD])
         self.assertEqual(rc, 1)
         self.assertIn("UNEXPECTED", out)
         self.assertIn(F_AUTH, out)
 
     def test_stale_entry(self):
-        rc, out = self.run_main([F_SYNC, F_AUTH, F_LOAD, P_AUTH])
+        rc, out = self.run_main([K_SYNC, K_AUTH, K_LOAD, P_AUTH + E + "x"])
         self.assertEqual(rc, 1)
         self.assertIn("STALE", out)
         self.assertIn(P_AUTH, out)
@@ -69,9 +73,32 @@ class CheckResults(unittest.TestCase):
         self.assertFalse(any("Login mode Login mode" in f for f in failing))
 
     def test_min_passed_floor(self):
-        rc, out = self.run_main([F_SYNC, F_AUTH, F_LOAD], "--min-passed", "4")
+        rc, out = self.run_main([K_SYNC, K_AUTH, K_LOAD], "--min-passed", "4")
         self.assertEqual(rc, 1)
         self.assertIn("PASS FLOOR", out)
+
+    def test_max_skipped_ceiling(self):
+        rc, out = self.run_main([K_SYNC, K_AUTH, K_LOAD], "--max-skipped", "0")
+        self.assertEqual(rc, 1)
+        self.assertIn("SKIP CEILING", out)
+        rc, out = self.run_main([K_SYNC, K_AUTH, K_LOAD], "--max-skipped", "1")
+        self.assertEqual(rc, 0, out)
+
+    def test_expect_matches_across_line_breaks(self):
+        # the error text has "type.\nvoid main()"; both sides are whitespace-collapsed
+        rc, out = self.run_main([K_SYNC, K_AUTH, F_LOAD + E + "Error: 'broken' isn't a type. void main()"])
+        self.assertEqual(rc, 0, out)
+
+    def test_wrong_reason(self):
+        rc, out = self.run_main([F_SYNC + E + "Actual: 'wger.de'", K_AUTH, K_LOAD])
+        self.assertEqual(rc, 1)
+        self.assertIn("WRONG REASON", out)
+        self.assertIn(F_SYNC, out)
+
+    def test_missing_expect_rejected(self):
+        rc, out = self.run_main([F_SYNC, K_AUTH, K_LOAD])
+        self.assertEqual(rc, 1)
+        self.assertIn("MISSING ::expect=", out)
 
 
 if __name__ == "__main__":

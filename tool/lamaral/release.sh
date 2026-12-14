@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Freya (lamaral fork) — one command from a committed `lamaral` HEAD to a TestFlight build with a matching tag.
 # Plan: health runbooks/freya-groundwork-PLAN.md G7 (convention 9).
-# Order: apply + tests → leak/strict guard → build → archive checks → tag locally → upload → push.
-# The tag exists before the upload; an EXIT trap removes it if anything fails before the upload has succeeded.
+# Order: apply + tests (test.sh all, incl. verify-known + swift) → strict guard → manifest hash → build (drift
+# re-checked right before and after) → archive checks → tag locally → upload → atomic push of branch + tag.
+# The tag exists before the upload; an EXIT trap removes it on failure, but only until the export/upload starts:
+# from then on a failed run may still have delivered the build, so the tag is kept and must be resolved by hand.
 #
 # usage: tool/lamaral/release.sh <build-number> [--dry-run]   # build-number = YYYYMMDDnn, e.g. 2026121406
 #        tool/lamaral/release.sh <build-number> --push-only   # resume: push branch + existing tag, nothing else
@@ -42,8 +44,8 @@ features_line() { grep -v '^#' tool/lamaral/features.conf | grep -v '^[[:space:]
 # Steps 7 + 8, shared by a full release and --push-only.
 push_and_summary() {
   if [ "$MODE" = dry ]; then
-    echo "dry run: would push: git push origin lamaral $TAG"
-  elif ! git push origin lamaral "$TAG"; then
+    echo "dry run: would push: git push --atomic origin lamaral $TAG"
+  elif ! git push --atomic origin lamaral "$TAG"; then
     echo "uploaded OK; push failed — run: tool/lamaral/release.sh $B --push-only" >&2
     exit 1
   fi
@@ -67,6 +69,11 @@ fi
 fv=$("$FLUTTER" --version 2>/dev/null || true)
 [[ "$fv" == *'Flutter 3.47.9'* ]] || die "$FLUTTER is not Flutter 3.47.9"
 [ -z "$(git status --porcelain -- tool lib/lamaral test/lamaral)" ] || die "commit our code first (tool/, lib/lamaral, test/lamaral are dirty)"
+# Untracked files are never shipped silently: anything not gitignored must be committed or removed first.
+untracked=$(git status --porcelain --untracked-files=all | grep '^??' | cut -c4- || true)
+[ -z "$untracked" ] || die "untracked files (commit, delete or gitignore them):
+$untracked"
+git fetch -q --tags origin || die "git fetch --tags origin failed"
 ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || die "tag $TAG already exists"
 highest=$(git tag -l 'lamaral-20*' | sed 's/^lamaral-//' | grep -E '^[0-9]{10}$' | sort -n | tail -1 || true)
 [ -z "$highest" ] || [ "$B" -gt "$highest" ] || die "build $B is not greater than the highest tag (lamaral-$highest)"
@@ -88,9 +95,17 @@ stray=$(git status --porcelain --untracked-files=no | cut -c4- \
 [ -z "$stray" ] || die "tracked changes outside the patch manifest:
 $stray"
 echo "strict guard OK"
+# Drift guard (B2): hash every manifest file now; the tree that is built must be exactly the tree that was tested.
+python3 tool/lamaral/manifest.py arb-check || die "ARB edits missing after tests"
+HASHES="build/lamaral/release-$B-manifest.sha256"
+python3 tool/lamaral/manifest.py hash > "$HASHES"
+cmp -s "$HASHES" build/lamaral/manifest.sha256 || die "manifest changed between apply and the end of the tests"
+drift_check() { python3 tool/lamaral/manifest.py check "$HASHES" || die "patched tree drifted $1 (see list above)"; }
 
 # --- 3. Build ---------------------------------------------------------------------------------------------------------
+drift_check "before flutter build ipa"
 "$FLUTTER" build ipa --release --build-number="$B"
+drift_check "during flutter build ipa"
 
 # --- 4. Archive checks ------------------------------------------------------------------------------------------------
 PB=/usr/libexec/PlistBuddy
@@ -112,13 +127,20 @@ check "$APP" NSSupportsLiveActivities true
 echo "archive checks OK"
 
 # --- 5. Tag locally (before upload) -----------------------------------------------------------------------------------
-git tag -a "$TAG" -m "Freya build $B · features: $(features_line) · base 0c0ff53d + #1409 08b19250/0b262c4f · HEAD $(git rev-parse --short HEAD)"
+UPSTREAM_REF=${FREYA_UPSTREAM_REF:-upstream/master}
+base=$(git merge-base HEAD "$UPSTREAM_REF") || die "no merge-base with $UPSTREAM_REF"
+git tag -a "$TAG" -m "Freya build $B · features: $(features_line) · base ${base:0:8} ($UPSTREAM_REF) · HEAD $(git rev-parse --short HEAD)"
 # EXIT (not ERR): also covers `exit` from die and failures inside functions.
 untag_on_failure() {
   local rc=$?
-  if [ "$rc" != 0 ] && [ "$TAG_KEEP" = 0 ]; then
+  [ "$rc" != 0 ] || return 0
+  if [ "$TAG_KEEP" = 0 ]; then
     git tag -d "$TAG" >/dev/null 2>&1 || true
-    echo "release FAILED before upload completed: local tag $TAG removed" >&2
+    echo "release FAILED before the upload started: local tag $TAG removed" >&2
+  else
+    echo "release FAILED after the upload started: build $B may already be on App Store Connect." >&2
+    echo "  Verify in App Store Connect (TestFlight → builds). Delivered → tool/lamaral/release.sh $B --push-only" >&2
+    echo "  Not delivered → git tag -d $TAG, fix, and release again with a NEW build number." >&2
   fi
 }
 TAG_KEEP=0
@@ -151,11 +173,11 @@ cat > "$WORK/ExportOptions.plist" <<'EOF'
 </dict></plist>
 EOF
 plutil -lint "$WORK/ExportOptions.plist" >/dev/null
+TAG_KEEP=1                     # export/upload starts now: a failure from here on may still have delivered the build
 xcodebuild -exportArchive -archivePath build/ios/archive/Runner.xcarchive \
   -exportOptionsPlist "$WORK/ExportOptions.plist" -exportPath "$WORK/export" -allowProvisioningUpdates \
   2>&1 | tee "build/lamaral/upload-$B.log"
-grep -q '\*\* EXPORT SUCCEEDED \*\*' "build/lamaral/upload-$B.log"
-TAG_KEEP=1                     # the build is on App Store Connect: from here on the tag must stay
+grep -q '\*\* EXPORT SUCCEEDED \*\*' "build/lamaral/upload-$B.log" || die "export/upload did not report EXPORT SUCCEEDED (log: build/lamaral/upload-$B.log)"
 echo "uploaded build $B"
 
 # --- 7 + 8. Push, summary ---------------------------------------------------------------------------------------------

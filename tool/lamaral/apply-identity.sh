@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Re-brand the upstream wger app as Mateus's private build "Freya" (Norse goddess; App Store Connect app 6847155372)
-# and apply the Freya patches. Output is never committed; re-run after every rebase or patch edit.
+# Re-brand the upstream wger app as the private build "Freya" (Norse goddess) and apply the Freya patches.
+# Output is never committed; re-run after every rebase or patch edit.
 # Plans: health repo runbooks/wger-app-fork-PLAN.md §2, freya-groundwork-PLAN.md §G2 (decision E3), contract v3.
 #
 # usage: apply-identity.sh [--restore-only] [--only <patch,…>]
@@ -39,8 +39,12 @@ while IFS= read -r l; do PY_TARGETS+=("$l"); done < <(python3 tool/lamaral/patch
 [ "${#PY_TARGETS[@]}" -gt 0 ] || { echo "patchlib.py targets returned nothing" >&2; exit 1; }
 MANIFEST=("${SHELL_TARGETS[@]}" "${PY_TARGETS[@]}")
 mkdir -p build/lamaral
-git diff --binary -- "${MANIFEST[@]}" > "build/lamaral/pre-apply-$(date +%Y%m%d-%H%M%S).diff"
-restore() { git restore --source=HEAD --worktree -- "${MANIFEST[@]}"; }
+# Backup of what the restore discards. Icons excluded (regenerated from tool/lamaral/icon-1024.png on every apply,
+# and ~1.7 MB of binary per backup); only the last 10 backups are kept.
+git diff --binary -- "${MANIFEST[@]}" ":(exclude)$ICON_DIR" > "build/lamaral/pre-apply-$(date +%Y%m%d-%H%M%S).diff"
+{ ls -1t build/lamaral/pre-apply-*.diff 2>/dev/null || true; } | tail -n +11 | while IFS= read -r old; do rm -f "$old"; done
+# A restored tree has no valid drift baseline until the next successful apply.
+restore() { rm -f build/lamaral/manifest.sha256; git restore --source=HEAD --worktree -- "${MANIFEST[@]}"; }
 restore
 # Guard: no other tracked change in upstream code (warning here, failure in release.sh).
 stray=$(git status --porcelain --untracked-files=no -- ios lib ':!lib/lamaral' \
@@ -48,8 +52,16 @@ stray=$(git status --porcelain --untracked-files=no -- ios lib ':!lib/lamaral' \
 [ -z "$stray" ] || { echo "WARNING upstream files changed outside the patch manifest:"; echo "$stray"; }
 if [ "$RESTORE_ONLY" = 1 ]; then echo "restored clean upstream"; exit 0; fi
 
-# From here on, any failure puts the manifest back to HEAD: never a half-patched tree (DG2).
-trap 'restore; echo "apply-identity FAILED: manifest restored to HEAD" >&2' ERR
+# From here on until the asserts pass, any failure or interrupt puts the manifest back to HEAD: never a half-patched
+# tree (DG2).
+on_fail() { trap - ERR INT TERM; restore; echo "apply-identity FAILED: manifest restored to HEAD" >&2; exit 1; }
+trap on_fail ERR INT TERM
+
+# The icon master must be a real 1024 PNG before anything is written.
+ICON_SRC=tool/lamaral/icon-1024.png
+[ -s "$ICON_SRC" ] || { echo "$ICON_SRC missing or empty" >&2; on_fail; }
+[ "$(sips -g format "$ICON_SRC" 2>/dev/null | awk '/format/{print $2}')" = png ] || { echo "$ICON_SRC is not a PNG" >&2; on_fail; }
+[ "$(sips -g pixelWidth "$ICON_SRC" 2>/dev/null | awk '/pixelWidth/{print $2}')" = 1024 ] || { echo "$ICON_SRC is not 1024 px wide" >&2; on_fail; }
 
 # --- 1. Patches: one transaction (edits + lib/lamaral/feature_roster.dart + .arb_applied) ----------------------------
 python3 tool/lamaral/patchlib.py run ${ONLY:+--only "$ONLY"}
@@ -72,15 +84,26 @@ plutil -lint "$PLIST" >/dev/null
 if [ -f ios/fastlane/Appfile ]; then sed -i '' "s/de\.wger\.flutter\.community/${APP_ID}/" ios/fastlane/Appfile; fi
 
 # App icon: every file in the iOS icon set is named <pixels>.png; regenerate each from our 1024 master (RGB, no alpha).
-ICON_SRC=tool/lamaral/icon-1024.png
-for f in "$ICON_DIR"/*.png; do
+ICONS=("$ICON_DIR"/*.png)
+[ -e "${ICONS[0]}" ] || { echo "no PNGs in $ICON_DIR" >&2; on_fail; }
+for f in "${ICONS[@]}"; do
   px=$(basename "$f" .png)
   sips -s format png -z "$px" "$px" "$ICON_SRC" --out "$f" >/dev/null
 done
 
-# --- 3. Asserts (ERR traps don't fire in conditions: explicit fail flag + restore) -----------------------------------
-trap - ERR
+# --- 3. Asserts (ERR traps don't fire in conditions: explicit fail flag; the ERR/INT/TERM trap stays armed) ---------
 fail=0
+# Icons really patched: every PNG differs from HEAD and equals a fresh render (a Google-Drive sync once wrote the old
+# copies back right after the restore, silently shipping upstream's icon).
+RENDER=$(mktemp -d -t freya-icons)
+for f in "${ICONS[@]}"; do
+  px=$(basename "$f" .png)
+  sips -s format png -z "$px" "$px" "$ICON_SRC" --out "$RENDER/$px.png" >/dev/null
+  now=$(md5 -q "$f")
+  [ "$now" = "$(md5 -q "$RENDER/$px.png")" ] || { echo "icon $f does not match a fresh render"; fail=1; }
+  [ "$now" != "$(git show "HEAD:$f" | md5 -q)" ] || { echo "icon $f is still upstream's (HEAD) copy"; fail=1; }
+done
+rm -rf "$RENDER"
 [ "$(sips -g hasAlpha "$ICON_DIR/1024.png" | awk '/hasAlpha/{print $2}')" = no ] || { echo "icon has alpha (App Store rejects it)"; fail=1; }
 [ "$(sips -g pixelWidth "$ICON_DIR/1024.png" | awk '/pixelWidth/{print $2}')" = 1024 ] || { echo "1024 icon has wrong size"; fail=1; }
 n_app=$(grep -c "PRODUCT_BUNDLE_IDENTIFIER = ${APP_ID};" "$PBX" || true)
@@ -99,7 +122,13 @@ actual=$(grep -rhoE 'lamaral:(identity|l10n|hooks|reminders|live_activity|widget
 if [ "$expected" != "$actual" ]; then
   echo "marker mismatch (expected < > actual):"; diff <(echo "$expected") <(echo "$actual") || true; fail=1
 fi
-if [ "$fail" != 0 ]; then restore; echo "apply-identity FAILED: manifest restored to HEAD" >&2; exit 1; fi
+# Every recorded ARB edit is present (differs from HEAD in its file).
+python3 tool/lamaral/manifest.py arb-check || fail=1
+if [ "$fail" != 0 ]; then on_fail; fi
+trap - ERR INT TERM
+
+# Drift guard baseline: hash of every manifest file as applied (test.sh / release.sh re-check it).
+python3 tool/lamaral/manifest.py hash > build/lamaral/manifest.sha256
 
 feats=$(grep -vE '^[[:space:]]*(#|$)' tool/lamaral/features.conf | paste -sd' ' -)
 echo "identity OK: ${APP_ID} / ${REST_ID} / team ${TEAM} / '${DISPLAY_NAME}'; patches OK (features: ${feats})"

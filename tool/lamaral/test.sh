@@ -1,22 +1,28 @@
 #!/usr/bin/env bash
 # Freya test harness (health repo runbooks/freya-groundwork-PLAN.md §G3, contract v3 convention 8).
-# usage: tool/lamaral/test.sh [all|py|apply|analyze|leak|core|swift [<feature>]|suite|verify-known|reminders|live_activity|widget]
-#        (default: all = py → apply → analyze → leak → suite)
+# usage: tool/lamaral/test.sh [all|py|apply|analyze|leak|drift|core|swift [<feature>]|suite|verify-known|reminders|live_activity|widget]
+#        (default: all = py → verify-known → apply → analyze → leak → swift → suite → drift)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 FLUTTER=${FLUTTER:-$HOME/sdk/flutter-3.47.9/bin/flutter}
 DART=${DART:-$(dirname "$FLUTTER")/dart}
-# Pass floor. Plan §G3 said 2592 (build 05's 2580 + 12 hidden passes). As built: 2615 upstream passes
-# - 4 golden tests (--exclude-tags golden; build 05 ran them) - 26 by-design failures = 2585. The 3 extra known
-# failures (en ARB identity port) passed in build 05 only because its l10n was stale (R8). Update with the reason
-# when upstream adds/removes tests (rebase runbook §6.1).
-MIN_PASSED=2585
+# Pass floor = the full suite's pass count INCLUDING our own test/lamaral tests (G final: 2694), and a skip
+# ceiling (upstream's 7 skipped tests). A run below the floor or above the ceiling fails even when the failing set
+# equals known_failures.txt (a test file that silently stops loading, or new skips, would otherwise pass).
+# How to bump: after a rebase or after adding/removing tests, run `tool/lamaral/test.sh suite`, read the
+# "passed N  failed F  skipped S" line, check that every difference is explained (tests added/removed upstream or
+# by us; never a file that stopped loading), then set MIN_PASSED=N / MAX_SKIPPED=S here in the same commit as the
+# test change, with the reason in the commit message (rebase runbook §6.1).
+MIN_PASSED=2694
+MAX_SKIPPED=7
 FEATURES=(reminders live_activity widget)
 
 die() { echo "FAILED: $*" >&2; exit 1; }
 need_flutter() {
-  "$FLUTTER" --version 2>/dev/null | head -1 | grep -q 'Flutter 3\.47\.9' || die "$FLUTTER is not Flutter 3.47.9"
+  local v
+  v=$("$FLUTTER" --version 2>/dev/null || true)   # captured: `cmd | head | grep -q` can SIGPIPE under pipefail
+  [[ "$v" == *'Flutter 3.47.9'* ]] || die "$FLUTTER is not Flutter 3.47.9"
 }
 
 mode_py() {
@@ -43,12 +49,30 @@ mode_analyze() {
   echo "== analyze OK"
 }
 
+# Upstream base = merge-base with upstream's branch (tag messages, AppIcon leak check).
+UPSTREAM_REF=${FREYA_UPSTREAM_REF:-upstream/master}
+
 mode_leak() {
-  # No patched output in the COMMITTED tree (contract: leak guard).
+  # No patched output in the COMMITTED tree (contract: leak guard): no markers, no identity, no icon.
   if git grep -n -E 'lamaral(-end)?:(identity|l10n|hooks|reminders|live_activity|widget):' HEAD -- lib ios ':!lib/lamaral'; then
     die "patched output committed in HEAD (above)"
   fi
+  if git grep -n -E 'org\.lamaral\.wger|HG522KG7YY|<string>Freya</string>' HEAD -- ios; then
+    die "Freya identity committed in HEAD under ios/ (above)"
+  fi
+  local base
+  base=$(git merge-base HEAD "$UPSTREAM_REF") || die "no merge-base with $UPSTREAM_REF (git fetch upstream?)"
+  git diff --quiet "$base" HEAD -- ios/Runner/Assets.xcassets/AppIcon.appiconset \
+    || die "AppIcon set in HEAD differs from the upstream base ${base:0:8} (icons are build output, never committed)"
   echo "== leak OK"
+}
+
+mode_drift() {
+  # The manifest as applied must still be on disk (Drive sync, editors, stray tools): B2 drift guard.
+  [ -f build/lamaral/manifest.sha256 ] || die "no build/lamaral/manifest.sha256 (run apply first)"
+  python3 tool/lamaral/manifest.py check build/lamaral/manifest.sha256 || die "patched tree drifted after apply"
+  python3 tool/lamaral/manifest.py arb-check || die "ARB edits missing"
+  echo "== drift OK"
 }
 
 mode_core() {
@@ -105,7 +129,7 @@ mode_suite() {
     --file-reporter json:build/lamaral/test-results.json >build/lamaral/test-suite.log 2>&1 || true
   tail -1 build/lamaral/test-suite.log
   python3 tool/lamaral/check_results.py build/lamaral/test-results.json tool/lamaral/known_failures.txt \
-    --root . --min-passed "$MIN_PASSED" || die "suite results differ from known_failures.txt (log: build/lamaral/test-suite.log)"
+    --root . --min-passed "$MIN_PASSED" --max-skipped "$MAX_SKIPPED" || die "suite results differ from known_failures.txt (log: build/lamaral/test-suite.log)"
   echo "== suite OK"
 }
 
@@ -135,15 +159,17 @@ mode_feature() {
 
 cmd=${1:-all}
 case "$cmd" in
-  all) mode_py; mode_apply; mode_analyze; mode_leak; mode_suite; echo "== all OK" ;;
+  all) mode_py; mode_verify_known; mode_apply; mode_analyze; mode_leak; mode_swift; mode_suite; mode_drift
+       echo "== all OK" ;;
   py) mode_py ;;
   apply) mode_apply ;;
   analyze) mode_analyze ;;
   leak) mode_leak ;;
+  drift) mode_drift ;;
   core) mode_core ;;
   swift) mode_swift "${2:-}" ;;
   suite) mode_suite ;;
   verify-known) mode_verify_known ;;
   reminders|live_activity|widget) mode_feature "$cmd" ;;
-  *) echo "usage: $0 [all|py|apply|analyze|leak|core|swift [<feature>]|suite|verify-known|reminders|live_activity|widget]" >&2; exit 2 ;;
+  *) echo "usage: $0 [all|py|apply|analyze|leak|drift|core|swift [<feature>]|suite|verify-known|reminders|live_activity|widget]" >&2; exit 2 ;;
 esac
