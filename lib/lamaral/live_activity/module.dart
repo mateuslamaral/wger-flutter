@@ -40,8 +40,12 @@ class LiveActivityModule extends FreyaFeatureModule {
   @override
   bool get enabled => FreyaFeatures.liveActivity;
 
+  /// When the activity starts owning #1409's rest activity (or stops), the controller re-runs so #1409 ends (or
+  /// resumes) at once. Read through the container: [ref] is the controller provider's own Ref.
   @override
-  FreyaWorkoutSurface? createWorkoutSurface(Ref ref) => FreyaWorkoutActivity();
+  FreyaWorkoutSurface? createWorkoutSurface(Ref ref) => FreyaWorkoutActivity(
+    onOwnershipChanged: () => ref.container.read(workoutNotificationControllerProvider).update(),
+  );
 
   /// Overrides G's default `gym` handler (modules register after the defaults).
   @override

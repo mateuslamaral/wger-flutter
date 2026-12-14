@@ -54,14 +54,23 @@ class _Op {
 
 /// Whole-workout Live Activity surface (LiveActivityModule.createWorkoutSurface).
 class FreyaWorkoutActivity extends FreyaWorkoutSurface {
-  FreyaWorkoutActivity({MethodChannel? channel, DateTime Function()? now, bool? isIOS})
-    : _channel = channel ?? const MethodChannel(kLaChannel),
-      _now = now ?? (() => clock.now()),
-      _isIOSOverride = isIOS;
+  FreyaWorkoutActivity({
+    MethodChannel? channel,
+    DateTime Function()? now,
+    bool? isIOS,
+    void Function()? onOwnershipChanged,
+  }) : _channel = channel ?? const MethodChannel(kLaChannel),
+       _now = now ?? (() => clock.now()),
+       _isIOSOverride = isIOS,
+       _onOwnershipChanged = onOwnershipChanged;
 
   final MethodChannel _channel;
   final DateTime Function() _now;
   final bool? _isIOSOverride;
+
+  /// Called (in a microtask) when ownsRestActivity flips, so the controller re-runs and #1409's visibility follows
+  /// (LiveActivityModule wires it to WorkoutNotificationController.update).
+  final void Function()? _onOwnershipChanged;
 
   bool get _isIOS => _isIOSOverride ?? (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS);
 
@@ -73,6 +82,9 @@ class FreyaWorkoutActivity extends FreyaWorkoutSurface {
 
   /// The latest content built for the running session (sent or not); null when no session is running.
   FreyaActivityContent? _session;
+
+  /// The plugin answered started/updated for this session (ownsRestActivity).
+  bool _shownThisSession = false;
 
   /// The content of the last sync the plugin answered started/updated.
   FreyaActivityContent? _lastSent;
@@ -110,10 +122,27 @@ class FreyaWorkoutActivity extends FreyaWorkoutSurface {
   @visibleForTesting
   String? get lastStatus => _lastStatus;
 
-  /// G-REQ-2 / v3.1 errata: true only while this surface can actually run (iOS, plugin present = iOS ≥ 16.2,
-  /// activities not reported disabled). Then #1409 gets visible:false and its first such call ends its activity.
+  /// G-REQ-2 / v3.1 errata, implementation review fix 5: true only once the plugin answered started/updated for
+  /// this session (and the plugin is present). Then #1409 gets visible:false and its first such call ends its
+  /// activity; until then (and when disabled / not started) #1409 runs as upstream.
   @override
-  bool get ownsRestActivity => _isIOS && !_unavailable && _lastStatus != kLaStatusDisabled;
+  bool get ownsRestActivity => _isIOS && !_unavailable && _shownThisSession;
+
+  /// Runs [change], then tells the controller if ownsRestActivity flipped.
+  void _watchOwnership(void Function() change) {
+    final before = ownsRestActivity;
+    change();
+    final notify = _onOwnershipChanged;
+    if (ownsRestActivity != before && notify != null) {
+      scheduleMicrotask(() {
+        try {
+          notify();
+        } catch (e, st) {
+          _logger.warning('Live Activity ownership callback failed', e, st);
+        }
+      });
+    }
+  }
 
   @override
   void onState(FreyaGymSnapshot s) {
@@ -226,6 +255,7 @@ class FreyaWorkoutActivity extends FreyaWorkoutSurface {
   }
 
   void _resetSessionState() {
+    _watchOwnership(() => _shownThisSession = false);
     _firedDue = null;
     _lastSent = null;
     _lastSentAt = null;
@@ -288,7 +318,7 @@ class FreyaWorkoutActivity extends FreyaWorkoutSurface {
         await _channel.invokeMethod<void>(kLaMethodEnd, op.end);
       }
     } on MissingPluginException {
-      _unavailable = true;
+      _watchOwnership(() => _unavailable = true);
       _pending.clear();
       _cancelTimer();
       _logger.fine('Live Activity plugin absent (iOS < 16.2 or feature not built)');
@@ -317,6 +347,7 @@ class FreyaWorkoutActivity extends FreyaWorkoutSurface {
     _lastStatus = status;
     switch (status) {
       case kLaStatusStarted || kLaStatusUpdated:
+        _watchOwnership(() => _shownThisSession = true);
         _outcome = _Outcome.shown;
         _lastSent = content;
         _lastSentAt = _now();

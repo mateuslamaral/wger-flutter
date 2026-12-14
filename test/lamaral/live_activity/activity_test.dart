@@ -424,7 +424,7 @@ void main() {
       final f = LaFixture();
       respond = (c) async => c.method == kLaMethodSync ? {'status': kLaStatusDisabled} : null;
       final a = FreyaWorkoutActivity(isIOS: true);
-      expect(a.ownsRestActivity, isTrue);
+      expect(a.ownsRestActivity, isFalse);
       a.onState(f.snap());
       async.flushMicrotasks();
       expect(a.ownsRestActivity, isFalse);
@@ -441,6 +441,38 @@ void main() {
       async.flushMicrotasks();
     });
   });
+
+  test(
+    'B29 ownsRestActivity only after started/updated this session; flips notify (review fix 5)',
+    () {
+      fa((async) {
+        final f = LaFixture();
+        var flips = 0;
+        respond = (c) async => c.method == kLaMethodSync ? {'status': kLaStatusNotStarted} : null;
+        final a = FreyaWorkoutActivity(isIOS: true, onOwnershipChanged: () => flips++);
+        expect(a.ownsRestActivity, isFalse);
+        a.onState(f.snap());
+        async.flushMicrotasks();
+        expect(a.ownsRestActivity, isFalse, reason: 'notStarted');
+        expect(flips, 0);
+        respond = (c) async => c.method == kLaMethodSync ? {'status': kLaStatusUpdated} : null;
+        a.onState(f.snap(inForeground: false, resumed: false));
+        a.onState(f.snap());
+        async.flushMicrotasks();
+        expect(a.ownsRestActivity, isTrue);
+        expect(flips, 1);
+        f.onPage(f.logs[1]);
+        a.onState(f.snap());
+        async.flushMicrotasks();
+        expect(flips, 1, reason: 'no flip, no call');
+        // the session ends → #1409 is upstream's again
+        a.onState(f.snap(visible: false));
+        async.flushMicrotasks();
+        expect(a.ownsRestActivity, isFalse);
+        expect(flips, 2);
+      });
+    },
+  );
 
   test("B16 BAD_ARGS isn't retried for the same content", () {
     fa((async) {

@@ -271,10 +271,77 @@ void main() {
     expect(argsOf(laEnds().single)['reason'], kLaReasonCleanup);
   }, skip: skip);
 
-  test('restVisible: the LA surface owns #1409 only on iOS', () {
-    start(); // the controller's first update (cleanUpWhenIdle) builds the surfaces
+  test(
+    'restVisible: the LA surface owns #1409 only once its activity is shown (review fix 5)',
+    () async {
+      start(); // the controller's first update (cleanUpWhenIdle) builds the surfaces
+      final surfaces = FreyaWorkoutSurfaces.debugLastCreated!;
+      expect(surfaces.length, 1);
+      expect(surfaces.restVisible(true), isTrue, reason: 'nothing shown yet');
+      await startRestInBackground();
+      expect(surfaces.restVisible(true), isFalse);
+    },
+    skip: skip,
+  );
+
+  /// Gym mode opened in the foreground straight onto the first rest (a cold resume mid-rest).
+  Future<void> openOnRest() async {
+    final routine = getTestRoutine();
+    gymState.initData(routine, routine.days.first.id!, 1);
+    final timer = gymState.state.pages
+        .expand((p) => p.slotPages)
+        .firstWhere((p) => p.type == SlotPageType.timer);
+    gymState.setCurrentPage(timer.pageIndex - 1);
+    gymState.setCurrentPage(timer.pageIndex);
+    container.read(gymModeVisibleProvider.notifier).set(true);
+  }
+
+  test(
+    'H-8 ownership flip re-runs the controller: #1409 ends once the activity is shown (review fix 5)',
+    () async {
+      final gate = Completer<void>();
+      laRespond = (c) async {
+        await gate.future;
+        return started(c);
+      };
+      start();
+      await openOnRest();
+      await pumpEventQueue();
+      // before the plugin answers, #1409 runs as upstream
+      expect(restCalls.where((m) => m == 'sync'), isNotEmpty);
+      gate.complete();
+      await pumpEventQueue();
+      expect(restCalls.last, 'end', reason: 'the flip re-ran update() → #1409 visible:false → end');
+      final n = restCalls.length;
+      final rest = gymState.state.currentPage;
+      gymState.setCurrentPage(rest + 1);
+      gymState.setCurrentPage(rest + 2);
+      await pumpEventQueue();
+      expect(restCalls.skip(n).where((m) => m == 'sync'), isEmpty);
+    },
+    skip: skip,
+  );
+
+  test(
+    'H-9 Live Activities disabled: #1409 keeps its rest activity via the real controller (review fix 5)',
+    () async {
+      laRespond = (c) async => c.method == kLaMethodSync ? {'status': kLaStatusDisabled} : null;
+      start();
+      await startRestInBackground();
+      expect(laSyncs(), isNotEmpty);
+      expect(restCalls.where((m) => m == 'sync'), isNotEmpty);
+      expect(FreyaWorkoutSurfaces.debugLastCreated!.restVisible(true), isTrue);
+    },
+    skip: skip,
+  );
+
+  test('H-10 Android: no channel calls, restVisible is a passthrough (review fix 5)', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    start();
+    await startRestInBackground();
+    expect(laCalls, isEmpty);
     final surfaces = FreyaWorkoutSurfaces.debugLastCreated!;
-    expect(surfaces.length, 1);
-    expect(surfaces.restVisible(true), isFalse);
+    expect(surfaces.restVisible(true), isTrue);
+    expect(surfaces.restVisible(false), isFalse);
   }, skip: skip);
 }
