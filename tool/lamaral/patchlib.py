@@ -45,7 +45,7 @@ ROSTER_PATH = "lib/lamaral/feature_roster.dart"
 ARB_APPLIED_PATH = "tool/lamaral/.arb_applied"
 HOST_IMPORTS = {
     "ios/RestActivity/RestAttributes.swift": {"ActivityKit", "Foundation", "AppIntents"},
-    "ios/RestActivity/RestWidget.swift": {"ActivityKit", "SwiftUI", "WidgetKit", "AppIntents"},
+    "ios/RestActivity/RestWidget.swift": {"ActivityKit", "SwiftUI", "WidgetKit", "AppIntents", "Foundation"},
     "ios/RestActivity/RestActivityPlugin.swift": {"ActivityKit", "Flutter", "UIKit", "WidgetKit"},
 }
 TAG_RE = re.compile(r"//\s*@feature\(([A-Za-z_0-9]*)\)\s*$")

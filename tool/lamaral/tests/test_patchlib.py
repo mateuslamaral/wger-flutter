@@ -228,6 +228,10 @@ class AppendFile(Base):
     def test_append_import_allow_list(self):
         s = self.append("import AppIntents\nenum A {}\n")
         self.assertEqual(s.results[0].status, "applied")
+        # Foundation: the widget logic snippet compiles standalone (watch-plan contract delta, 2026-12-14)
+        s1 = self.append("import Foundation\nenum A {}\n")
+        self.assertEqual(s1.results[0].status, "applied")
+        self.assertIn("Foundation", patchlib.HOST_IMPORTS["ios/RestActivity/RestWidget.swift"])
         s2 = self.append("import Foo\nenum A {}\n")
         self.assertEqual(s2.results[0].status, "broken")
         self.assertIn("not allowed in RestWidget.swift", s2.results[0].detail)
