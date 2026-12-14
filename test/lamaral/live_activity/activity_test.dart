@@ -534,6 +534,27 @@ void main() {
     });
   });
 
+  test('B25 count-up in the foreground: the refresh timer never loops (review fix 1)', () {
+    fa((async) {
+      final f = LaFixture(routine: laRoutine(restA: null));
+      f.onPage(f.timers[0], restStartedAt: t0);
+      final a = FreyaWorkoutActivity(isIOS: true);
+      a.onState(f.snap());
+      async.flushMicrotasks();
+      expect(stateOf(syncs().single)['phase'], 'countUp');
+      async.elapse(const Duration(minutes: 20));
+      expect(syncs().length, lessThanOrEqualTo(3));
+      // each refresh moves staleDate forward
+      final stales = syncs().map((c) => argsOf(c)['staleDate']! as double).toList();
+      for (var i = 1; i < stales.length; i++) {
+        expect(stales[i], greaterThan(stales[i - 1]));
+      }
+      expect(a.refreshTimerActive, isTrue);
+      a.onState(f.snap(visible: false));
+      async.flushMicrotasks();
+    });
+  });
+
   group('FakeActivityHost (Swift rules)', () {
     late FakeActivityHost host;
 

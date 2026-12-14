@@ -93,6 +93,11 @@ class FreyaWorkoutActivity extends FreyaWorkoutSurface {
   Future<void>? _inFlight;
   Timer? _timer;
 
+  /// Due time of the armed timer, and of the last one that fired: a timer is never re-armed to a due time not
+  /// after the one that just fired (a refresh that cannot move the date forward must not loop).
+  DateTime? _armedDue;
+  DateTime? _firedDue;
+
   @visibleForTesting
   FreyaActivityContent? get lastSent => _lastSent;
 
@@ -221,6 +226,7 @@ class FreyaWorkoutActivity extends FreyaWorkoutSurface {
   }
 
   void _resetSessionState() {
+    _firedDue = null;
     _lastSent = null;
     _lastSentAt = null;
     _lastQueued = null;
@@ -381,6 +387,11 @@ class FreyaWorkoutActivity extends FreyaWorkoutSurface {
     } else {
       return;
     }
+    final fired = _firedDue;
+    if (fired != null && !due.isAfter(fired)) {
+      return;
+    }
+    _armedDue = due;
     var delay = due.difference(_now());
     if (delay < const Duration(seconds: 1)) {
       delay = const Duration(seconds: 1);
@@ -390,6 +401,7 @@ class FreyaWorkoutActivity extends FreyaWorkoutSurface {
 
   void _onTimer() {
     _timer = null;
+    _firedDue = _armedDue;
     final s = _snapshot;
     if (s == null || !s.inForeground || _unavailable) {
       return;

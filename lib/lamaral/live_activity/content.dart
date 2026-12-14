@@ -437,8 +437,12 @@ FreyaActivityContent? buildFreyaActivityContent(
       final countUp = restEnd == null;
       final DateTime staleDate;
       if (countUp) {
+        // The planned date only while the refresh timer (staleDate − margin) is still ahead; once it is due, the
+        // refresh moves the date forward from now (else every refresh would re-send the same date, a 1 s loop).
         final planned = restStart.add(kCountUpStale);
-        staleDate = planned.isAfter(now) ? planned : now.add(kCountUpStale);
+        staleDate = planned.subtract(kStaleRefreshMargin).isAfter(now)
+            ? planned
+            : now.add(kCountUpStale);
       } else {
         staleDate = restEnd;
       }

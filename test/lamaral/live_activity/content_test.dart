@@ -162,6 +162,16 @@ void main() {
     expect(build(now: now)!.staleDate, now.add(const Duration(minutes: 15)));
   });
 
+  test('C5b count-up refresh due (planned − margin reached) → stale from now (review fix 1)', () {
+    f.dispose();
+    f = LaFixture(routine: laRoutine(restA: null));
+    f.onPage(f.timers[0], restStartedAt: t0);
+    final due = t0.add(kCountUpStale - kStaleRefreshMargin);
+    expect(build(now: due)!.staleDate, due.add(kCountUpStale));
+    final before = due.subtract(const Duration(seconds: 1));
+    expect(build(now: before)!.staleDate, t0.add(kCountUpStale));
+  });
+
   test('C6 rest over while the app runs', () {
     f.onPage(f.timers[0], restStartedAt: t0);
     final now = t0.add(const Duration(seconds: 120));
