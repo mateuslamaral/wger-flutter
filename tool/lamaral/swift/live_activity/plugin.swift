@@ -87,6 +87,22 @@ final class FreyaWorkoutActivityPlugin: NSObject, FlutterPlugin {
     return TimeInterval(tv.tv_sec) + TimeInterval(tv.tv_usec) / 1_000_000
   }
 
+  static func requestError(_ e: ActivityAuthorizationError) -> FreyaLaRequestError {
+    switch e {
+    case .attributesTooLarge: return .attributesTooLarge
+    case .malformedActivityIdentifier: return .malformedActivityIdentifier
+    case .denied: return .denied
+    case .unsupported: return .unsupported
+    case .unsupportedTarget: return .unsupportedTarget
+    case .unentitled: return .unentitled
+    case .visibility: return .visibility
+    case .globalMaximumExceeded: return .globalMaximumExceeded
+    case .targetMaximumExceeded: return .targetMaximumExceeded
+    case .persistenceFailure: return .persistenceFailure
+    default: return .other
+    }
+  }
+
   @MainActor private func isAppActive() -> Bool { UIApplication.shared.applicationState == .active }
 
   @MainActor private func sync(_ args: [String: Any]) async -> Any {
@@ -138,9 +154,11 @@ final class FreyaWorkoutActivityPlugin: NSObject, FlutterPlugin {
       Self.persistStarted(fixed.sessionKey)
       observe(activity)
       return ["status": "started"]
-    } catch is ActivityAuthorizationError {
-      // e.g. .visibility from a lifecycle race or .globalMaximumExceeded: retried at the next foreground
-      return ["status": "notStarted"]
+    } catch let e as ActivityAuthorizationError {
+      switch FreyaLaRequestOutcome.of(Self.requestError(e)) {
+      case .badArgs: return Self.badArgs("request refused: \(e)")
+      case .status(let status): return ["status": status]
+      }
     } catch {
       return FlutterError(code: "START_FAILED", message: "request failed", details: error.localizedDescription)
     }

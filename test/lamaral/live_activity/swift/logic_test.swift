@@ -133,6 +133,18 @@ struct LogicTest {
     expect(FreyaLaDismissalTracker.isFinal(.dismissed) && !FreyaLaDismissalTracker.isFinal(.ended),
       "the stream ends at .dismissed only")
 
+    // review fix 4: request errors
+    typealias E = FreyaLaRequestError
+    for e in [E.attributesTooLarge, .malformedActivityIdentifier] {
+      expect(FreyaLaRequestOutcome.of(e) == .badArgs, "\(e) → BAD_ARGS (Dart caches the bad content)")
+    }
+    for e in [E.denied, .unsupported, .unsupportedTarget, .unentitled] {
+      expect(FreyaLaRequestOutcome.of(e) == .status("disabled"), "\(e) → disabled")
+    }
+    for e in [E.visibility, .globalMaximumExceeded, .targetMaximumExceeded, .persistenceFailure, .other] {
+      expect(FreyaLaRequestOutcome.of(e) == .status("notStarted"), "\(e) → notStarted")
+    }
+
     // codec
     do {
       let s = try FreyaLaCodec.decodeState(stateMap())

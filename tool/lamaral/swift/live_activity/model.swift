@@ -198,6 +198,32 @@ enum FreyaLaRules {
   }
 }
 
+/// ActivityKit's `ActivityAuthorizationError` cases (Xcode 27.2 SDK swiftinterface) as the rules see them.
+enum FreyaLaRequestError: Equatable {
+  case attributesTooLarge, malformedActivityIdentifier
+  case denied, unsupported, unsupportedTarget, unentitled
+  case visibility, globalMaximumExceeded, targetMaximumExceeded, persistenceFailure
+  /// missingProcessIdentifier, reconnectNotPermitted and any future case
+  case other
+}
+
+/// What a failed `Activity.request` answers Dart.
+enum FreyaLaRequestOutcome: Equatable {
+  /// BAD_ARGS: Dart never re-sends this content.
+  case badArgs
+  /// A sync status ("disabled" / "notStarted"): Dart retries at the next foreground transition.
+  case status(String)
+
+  static func of(_ e: FreyaLaRequestError) -> FreyaLaRequestOutcome {
+    switch e {
+    case .attributesTooLarge, .malformedActivityIdentifier: return .badArgs
+    case .denied, .unsupported, .unsupportedTarget, .unentitled: return .status("disabled")
+    case .visibility, .globalMaximumExceeded, .targetMaximumExceeded, .persistenceFailure, .other:
+      return .status("notStarted")
+    }
+  }
+}
+
 /// ActivityKit's `ActivityState` as the rules see it (`pending`: iOS 26, requested but not shown yet).
 enum FreyaLaActivityState: Equatable {
   case pending, active, stale, ended, dismissed
