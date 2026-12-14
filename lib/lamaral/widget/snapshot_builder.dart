@@ -185,6 +185,46 @@ int? freyaWidgetWeekTarget({
   return planned;
 }
 
+/// The session days that count as N in "N/M treinos" for the week starting at [weekStart] (decision 2026-12-14,
+/// Mateus): the same days as the weekly summary's `WeekReport.trained`.
+/// - Training weekdays set and the week not before [since] (the summary's `missedLogicOn`): only days ≥ [since] on a
+///   training weekday inside a (non-template) routine span that have a session — a session on a rest/extra day
+///   raises neither N nor M.
+/// - Otherwise (weekdays unset, no since, or a week that ends before since; M is then the planned-days fallback or
+///   none): every distinct session day of the week.
+/// Days are cut in [zone] like the summary's sessionsPerDayOf; sorted "YYYY-MM-DD" keys.
+List<String> freyaWidgetSessionDates({
+  required DateTime weekStart,
+  required String zone,
+  required List<WorkoutSession> sessions,
+  required Set<int>? weekdays,
+  required DateTime? since,
+  required List<Routine> routines,
+}) {
+  final ws = _d(weekStart);
+  final weekEnd = _add(ws, 6);
+  final spans = [
+    for (final r in routines)
+      if (!r.isTemplate) (start: _d(r.start), end: _d(r.end)),
+  ];
+  bool counts(DateTime d) {
+    if (weekdays == null || since == null || weekEnd.isBefore(_d(since))) {
+      return true;
+    }
+    return !d.isBefore(_d(since)) &&
+        weekdays.contains(d.weekday) &&
+        spans.any((s) => !d.isBefore(s.start) && !d.isAfter(s.end));
+  }
+
+  return {
+    for (final s in sessions)
+      if (!freyaDayIn(s.datetimeStart, zone).isBefore(ws) &&
+          !freyaDayIn(s.datetimeStart, zone).isAfter(weekEnd) &&
+          counts(freyaDayIn(s.datetimeStart, zone)))
+        freyaYmd(freyaDayIn(s.datetimeStart, zone)),
+  }.toList()..sort();
+}
+
 /// The latest weight entry for the widget: in the profile's unit, one decimal, dated in [zone].
 FreyaWidgetWeight? freyaWidgetWeightOf(
   MeasurementEntry? entry, {
@@ -295,13 +335,14 @@ FreyaWidgetSnapshot buildFreyaWidgetSnapshot(FreyaWidgetInputs i) {
     }
   }
 
-  final weekEnd = _add(weekStart, 6);
-  final sessionDates = {
-    for (final s in i.sessions)
-      if (!freyaDayIn(s.datetimeStart, i.zone).isBefore(weekStart) &&
-          !freyaDayIn(s.datetimeStart, i.zone).isAfter(weekEnd))
-        freyaYmd(freyaDayIn(s.datetimeStart, i.zone)),
-  }.toList()..sort();
+  final sessionDates = freyaWidgetSessionDates(
+    weekStart: weekStart,
+    zone: i.zone,
+    sessions: i.sessions,
+    weekdays: i.trainingWeekdays,
+    since: i.trainingDaysSince,
+    routines: i.routines,
+  );
 
   return FreyaWidgetSnapshot(
     writtenAt: i.now.millisecondsSinceEpoch ~/ 1000,
