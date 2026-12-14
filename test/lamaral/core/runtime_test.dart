@@ -377,9 +377,16 @@ void main() {
     expect(identical(c.read(freyaProvider), runtime), isTrue);
   });
 
-  test('RT5 modules.dart ships empty', () {
-    expect(freyaModules, isEmpty);
-    expect(runningFreyaModules, isEmpty);
+  test('RT5 modules.dart lists each landed feature once, unconditionally', () {
+    // Reminders landed in build 07 (freya-reminders-PLAN.md §4.2); live_activity and widget follow.
+    expect(freyaModules.map((m) => m.name), ['reminders']);
+    for (final m in freyaModules) {
+      expect(m.enabled, FreyaFeatures.byName[m.name], reason: m.name);
+    }
+    expect(runningFreyaModules.map((m) => m.name), [
+      for (final m in freyaModules)
+        if (FreyaFeatures.byName[m.name]!) m.name,
+    ]);
   });
 
   test('S1 training weekdays null while nobody sets them', () {

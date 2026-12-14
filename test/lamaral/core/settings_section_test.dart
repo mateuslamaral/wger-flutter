@@ -28,6 +28,9 @@ void main() {
   tearDown(() => debugFreyaModules = null);
 
   testWidgets('renders nothing with all features off', (tester) async {
+    debugFreyaModules = [
+      RecordingModule('reminders', enabled: false, tiles: const [Text('r')]),
+    ];
     await tester.pumpWidget(const MaterialApp(home: Scaffold(body: FreyaSettingsSection())));
     expect(
       find.descendant(of: find.byType(FreyaSettingsSection), matching: find.byType(SizedBox)),
