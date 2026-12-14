@@ -73,6 +73,9 @@ class _ThrowingRoutines extends StubRoutines {
 const card = Text('card');
 
 List<Override> bannerOverrides({required Stream<List<WorkoutSession>> sessions}) => [
+  remindersFeatureOnProvider.overrideWithValue(
+    true,
+  ), // banner behaviour, whatever features.conf says (T17: off)
   ownerTimeZoneProvider.overrideWithValue('America/Sao_Paulo'),
   routinesRiverpodProvider.overrideWith(
     () => StubRoutines([routine(1, addDays(mon, -30), addDays(mon, 30))]),
