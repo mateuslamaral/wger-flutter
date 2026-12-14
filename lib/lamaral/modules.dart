@@ -20,6 +20,7 @@
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:wger/lamaral/live_activity/module.dart';
 import 'package:wger/lamaral/reminders/module.dart';
 import 'package:wger/lamaral/router.dart';
 import 'package:wger/lamaral/surfaces.dart';
@@ -77,6 +78,7 @@ abstract class FreyaFeatureModule {
 List<FreyaFeatureModule> get freyaModules => [
   // Feature module lines go here.
   const RemindersModule(),
+  const LiveActivityModule(),
 ];
 
 /// Tests override the module list here; tearDown resets it to null.

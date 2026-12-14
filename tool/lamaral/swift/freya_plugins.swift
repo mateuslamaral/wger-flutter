@@ -4,5 +4,6 @@
 enum FreyaPlugins {
   static func register(with registry: FlutterPluginRegistry) {
     // Feature lines go here, one per line, each ending in `// @feature(<name>)`.
+    if #available(iOS 16.2, *), let r = registry.registrar(forPlugin: "FreyaWorkoutActivityPlugin") { FreyaWorkoutActivityPlugin.register(with: r) } // @feature(live_activity)
   }
 }
