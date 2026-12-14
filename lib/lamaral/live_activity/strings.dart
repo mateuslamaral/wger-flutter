@@ -33,6 +33,9 @@ String laReps(String languageCode, num n) => _pt(languageCode) ? '$n rep.' : '$n
 String laRepsRange(String languageCode, num a, num b) =>
     _pt(languageCode) ? '$a–$b rep.' : '$a–$b reps';
 
+/// A warm-up set's label, in place of "Série X de Y" (owner decision 2026-12-14): "Aquecimento" / "Warm-up"
+String laWarmUp(String languageCode) => _pt(languageCode) ? 'Aquecimento' : 'Warm-up';
+
 /// "até a falha" / "to failure"
 String laTillFailure(String languageCode) => _pt(languageCode) ? 'até a falha' : 'to failure';
 

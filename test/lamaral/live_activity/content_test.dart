@@ -29,6 +29,7 @@ import 'package:wger/lamaral/live_activity/live_activity.dart';
 import 'package:wger/lamaral/privacy.dart';
 import 'package:wger/lamaral/router.dart';
 
+import '../../../test_data/routines.dart' show makeSlotData;
 import 'helpers.dart';
 
 void main() {
@@ -399,10 +400,79 @@ void main() {
     );
   });
 
+  group('C22 warm-ups (owner decision 2026-12-14, review fix 8)', () {
+    List<String> setLines(Locale locale) => [
+      for (final p in f.logs) freyaSetLine(p, f.state, i18nOf(locale), locale.languageCode),
+    ];
+
+    test("Mateus's shape: a warm-up, then 3 working sets", () {
+      f.dispose();
+      f = LaFixture(
+        routine: laRoutineOf([
+          makeSlotData(
+            setConfigs: [
+              laSet(exerciseA, warmUp: true, reps: 12),
+              laSet(exerciseA),
+              laSet(exerciseA),
+              laSet(exerciseA),
+            ],
+          ),
+        ]),
+      );
+      expect(setLines(ptBR), [
+        'Aquecimento · 12 rep.',
+        'Série 1 de 3 · 10 rep.',
+        'Série 2 de 3 · 10 rep.',
+        'Série 3 de 3 · 10 rep.',
+      ]);
+      expect(setLines(en).first, 'Warm-up · 12 reps');
+      expect(setLines(en)[1], 'Set 1 of 3 · 10 reps');
+      f.onPage(f.logs[0]);
+      final warm = build()!.state;
+      expect([warm.setLine, warm.setNo, warm.setCount], ['Aquecimento · 12 rep.', null, null]);
+      f.onPage(f.logs[1]);
+      final first = build()!.state;
+      expect([first.setNo, first.setCount], [1, 3]);
+      // the rest after the warm-up announces the first working set
+      f.onPage(f.timers[0], restStartedAt: t0);
+      final rest = build(now: t0.add(const Duration(seconds: 5)))!.state;
+      expect(rest.nextLine, 'A seguir: Bench press · Série 1 de 3 · 10 rep.');
+      expect([rest.setNo, rest.setCount], [1, 3]);
+    });
+
+    test('superset pair with a warm-up each', () {
+      f.dispose();
+      f = LaFixture(
+        routine: laRoutineOf([
+          makeSlotData(
+            isSuperset: true,
+            setConfigs: [
+              laSet(exerciseA, warmUp: true),
+              laSet(exerciseB, warmUp: true),
+              for (var i = 0; i < 3; i++) ...[laSet(exerciseA), laSet(exerciseB, reps: 12)],
+            ],
+          ),
+        ]),
+      );
+      expect(setLines(ptBR), [
+        'Aquecimento · 10 rep.',
+        'Aquecimento · 10 rep.',
+        'Série 1 de 3 · 10 rep.',
+        'Série 1 de 3 · 12 rep.',
+        'Série 2 de 3 · 10 rep.',
+        'Série 2 de 3 · 12 rep.',
+        'Série 3 de 3 · 10 rep.',
+        'Série 3 de 3 · 12 rep.',
+      ]);
+    });
+  });
+
   test('strings are PT-BR for any pt locale and never machine-shaped', () {
     expect(laReps('pt', 10), '10 rep.');
     expect(laRepsRange('pt', 8, 10), '8–10 rep.');
     expect(laTillFailure('pt'), 'até a falha');
+    expect(laWarmUp('pt'), 'Aquecimento');
+    expect(laWarmUp('en'), 'Warm-up');
     expect(laProgress('pt', 7, 18), '7/18 séries');
     expect(laNoUpdate('pt', 45), 'Sem atualização há 45 min');
     expect(laReps('en', 10), '10 reps');

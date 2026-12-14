@@ -30,6 +30,7 @@ import 'package:flutter/widgets.dart';
 import 'package:wger/core/consts.dart';
 import 'package:wger/core/misc.dart';
 import 'package:wger/features/routines/models/set_config_data.dart';
+import 'package:wger/features/routines/models/slot_entry.dart';
 import 'package:wger/features/routines/providers/gym_state.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/lamaral/live_activity/protocol.dart';
@@ -286,21 +287,29 @@ String? freyaRepsText(SetConfigData c, String languageCode) {
   }
 }
 
-/// The set's position within its exercise inside the page entry (like upstream's setOf), 1-based.
+bool _isWarmUp(SlotPageEntry page) => page.setConfigData?.type == SlotEntryType.warmup;
+
+/// The set's position among the WORKING sets of its exercise inside the page entry (like upstream's setOf, but
+/// warm-ups don't count: owner decision 2026-12-14), 1-based; null for a warm-up set.
 ({int no, int count})? _setOf(SlotPageEntry page, GymModeState s) {
   final config = page.setConfigData;
   final entry = s.getPageByIndex(page.pageIndex);
-  if (config == null || entry == null) {
+  if (config == null || entry == null || _isWarmUp(page)) {
     return null;
   }
   final same = entry.slotPages
-      .where((p) => p.type == SlotPageType.log && p.setConfigData?.exerciseId == config.exerciseId)
+      .where(
+        (p) =>
+            p.type == SlotPageType.log &&
+            !_isWarmUp(p) &&
+            p.setConfigData?.exerciseId == config.exerciseId,
+      )
       .toList();
   final i = same.indexOf(page);
   return i < 0 ? null : (no: i + 1, count: same.length);
 }
 
-/// "Série 2 de 4 · 10 rep." — Set X of Y + reps, NEVER the weight.
+/// "Série 2 de 4 · 10 rep." (a warm-up: "Aquecimento · 10 rep.") — Set X of Y + reps, NEVER the weight.
 String freyaSetLine(
   SlotPageEntry page,
   GymModeState s,
@@ -309,7 +318,12 @@ String freyaSetLine(
 ) {
   final pos = _setOf(page, s);
   final reps = page.setConfigData == null ? null : freyaRepsText(page.setConfigData!, languageCode);
-  final parts = [?(pos == null ? null : i18n.workoutNotificationSetOf(pos.no, pos.count)), ?reps];
+  final label = _isWarmUp(page)
+      ? laWarmUp(languageCode)
+      : pos == null
+      ? null
+      : i18n.workoutNotificationSetOf(pos.no, pos.count);
+  final parts = [?label, ?reps];
   return parts.join(' · ');
 }
 

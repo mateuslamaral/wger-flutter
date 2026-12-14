@@ -29,6 +29,8 @@ import 'package:wger/features/routines/models/day_data.dart';
 import 'package:wger/features/routines/models/page_progress.dart';
 import 'package:wger/features/routines/models/routine.dart';
 import 'package:wger/features/routines/models/set_config_data.dart';
+import 'package:wger/features/routines/models/slot_data.dart';
+import 'package:wger/features/routines/models/slot_entry.dart';
 import 'package:wger/features/routines/providers/gym_state.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
@@ -93,6 +95,28 @@ Routine laRoutine({
     ],
   );
 }
+
+/// A gym day of the given slots (each a list of set configs, in order); see [laSet].
+Routine laRoutineOf(List<SlotData> slots) {
+  final base = getTestRoutine();
+  final first = base.dayDataGym.first;
+  return base.copyWith(
+    dayDataGym: [
+      DayData(iteration: first.iteration, date: first.date, day: first.day, slots: slots),
+      ...base.dayDataGym.skip(1),
+    ],
+  );
+}
+
+/// One set of [exercise] (10 reps, 60 kg, 90 s rest), a warm-up when [warmUp].
+SetConfigData laSet(Exercise exercise, {bool warmUp = false, num reps = 10}) => makeSetConfig(
+  exercise: exercise,
+  type: warmUp ? SlotEntryType.warmup : SlotEntryType.normal,
+  repetitions: reps,
+  weight: 60,
+  restTime: 90,
+  textRepr: '$reps × 60 kg',
+).copyWith(textReprShort: '$reps × 60 kg', repetitionsUnitId: REP_UNIT_REPETITIONS_ID);
 
 /// A gym state built through the real notifier (initData → calculatePages).
 class LaFixture {
