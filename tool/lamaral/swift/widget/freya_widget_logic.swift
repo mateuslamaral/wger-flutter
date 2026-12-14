@@ -135,6 +135,15 @@ struct FreyaTodayModel: Equatable {
   let strings: FreyaTodayStrings
 }
 
+/// What a view may draw (plan §4.2, §8; review C1 = security F1). Where the system removes the container background
+/// (StandBy and similar: `showsWidgetContainerBackground == false`) the day name, the exercises and the weight are
+/// hidden outright, whatever the redaction; the header, state texts and week count stay.
+struct FreyaTodayVisibility: Equatable {
+  let dayName: Bool
+  let exercises: Bool
+  let weight: Bool
+}
+
 enum FreyaTodayLogic {
   static let hintAfterDays = 2
   static let staleAfterDays = 7
@@ -224,9 +233,25 @@ enum FreyaTodayLogic {
     return URL(string: "wger://freya/routine/\(id)")
   }
 
-  static func model(_ s: FreyaWidgetSnapshot?, at date: Date, showWeight: Bool) -> FreyaTodayModel {
+  static func visibility(_ m: FreyaTodayModel, showsBackground: Bool) -> FreyaTodayVisibility {
+    FreyaTodayVisibility(
+      dayName: showsBackground && m.state == .train && m.dayName != nil,
+      exercises: showsBackground && m.state == .train,
+      weight: showsBackground && m.showWeight)
+  }
+
+  /// "pt" when the first preferred language is Portuguese, else "en" (the noData texts without a snapshot, N4: the
+  /// file is gone after a logout, so the last snapshot's locale is unknown; the phone's language is the best guess).
+  static func language(preferred: [String]) -> String {
+    (preferred.first ?? "").lowercased().hasPrefix("pt") ? "pt" : "en"
+  }
+
+  static func model(
+    _ s: FreyaWidgetSnapshot?, at date: Date, showWeight: Bool,
+    preferredLanguages: [String] = Locale.preferredLanguages
+  ) -> FreyaTodayModel {
     guard let s else {
-      let str = FreyaTodayStrings.pt
+      let str = FreyaTodayStrings.for(language(preferred: preferredLanguages))
       return FreyaTodayModel(
         date: date, state: .noData, header: str.appName, body: str.openFreya, routineId: nil, dayName: nil,
         exercises: [], more: 0, weekDone: 0, weekTarget: nil, showWeight: false, weight: nil,

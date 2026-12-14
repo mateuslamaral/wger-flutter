@@ -1,6 +1,7 @@
 /// Freya widget channel `org.lamaral.freya/widget` (plan §5.6). Runner only; registered by the tagged line in
-/// freya_plugins.swift, without an availability gate: below iOS 17 `write` / `configurations` answer UNSUPPORTED and
-/// `clear` works everywhere. Replies on the main thread.
+/// freya_plugins.swift behind `#available(iOS 16.2, *)` like every Freya plugin (contract conv. 6; below 16.2 Dart
+/// gets MissingPluginException → "unavailable", and nothing is ever written there). Below iOS 17 `write` /
+/// `configurations` answer UNSUPPORTED; `clear` works everywhere. Replies on the main thread.
 final class FreyaWidgetPlugin: NSObject, FlutterPlugin {
   static let channelName = "org.lamaral.freya/widget"
 
@@ -43,7 +44,13 @@ final class FreyaWidgetPlugin: NSObject, FlutterPlugin {
         }
       }
     case "read":
-      result(FreyaWidgetStore.read())
+      Task { @MainActor in
+        do {
+          result(try FreyaWidgetStore.read())
+        } catch {
+          result(Self.flutterError(error))
+        }
+      }
     case "clear":
       FreyaWidgetStore.clear()
       result(nil)

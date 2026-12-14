@@ -9,14 +9,33 @@ enum FreyaWidgetShared {
   /// The only widget kind (iOS 17+, AppIntentConfiguration).
   static let kind = "FreyaToday"
   static let fileName = "freya-widget.json"
+  /// The file lives in this subfolder of the App Group container, itself excluded from backup (security review F3:
+  /// the exclusion can't lapse when a per-file setResourceValues fails after an atomic replace).
+  static let folderName = "Freya"
   /// = Dart kFreyaWidgetMaxBytes.
   static let maxBytes = 16_384
   static let version = 1
 
-  /// The snapshot file in the App Group container; nil without the App Group entitlement.
+  /// The snapshot file (container/Freya/freya-widget.json); nil without the App Group entitlement.
   static var fileURL: URL? {
-    FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)?
-      .appendingPathComponent(fileName, isDirectory: false)
+    FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup).map(fileURL(in:))
+  }
+
+  static func fileURL(in container: URL) -> URL {
+    container.appendingPathComponent(folderName, isDirectory: true).appendingPathComponent(fileName, isDirectory: false)
+  }
+
+  /// Creates container/Freya if needed and marks the folder excluded from backup (idempotent; every write calls
+  /// it, so a folder restored or re-created without the flag gets it back). Returns the file URL inside it.
+  static func prepareFolder(in container: URL) throws -> URL {
+    var folder = container.appendingPathComponent(folderName, isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    if (try? folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) != true {
+      var values = URLResourceValues()
+      values.isExcludedFromBackup = true
+      try folder.setResourceValues(values)
+    }
+    return fileURL(in: container)
   }
 }
 

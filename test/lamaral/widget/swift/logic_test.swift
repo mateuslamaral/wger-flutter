@@ -1,5 +1,5 @@
 // sources: tool/lamaral/swift/widget/freya_widget_shared.swift tool/lamaral/swift/widget/freya_widget_logic.swift
-// Freya widget: host tests T1–T21 for FreyaTodayLogic (health runbooks/freya-widget-PLAN.md §10.2), compiled with the
+// Freya widget: host tests T1–T24 for FreyaTodayLogic (health runbooks/freya-widget-PLAN.md §10.2), compiled with the
 // shared + logic snippets by `tool/lamaral/test.sh swift` (first line). Prints PASS <name> per case; exit 1 on failure.
 import Foundation
 
@@ -65,7 +65,7 @@ func snapshot(
 }
 
 func model(_ s: S?, _ d: Date, weight: Bool = false) -> FreyaTodayModel {
-  FreyaTodayLogic.model(s, at: d, showWeight: weight)
+  FreyaTodayLogic.model(s, at: d, showWeight: weight, preferredLanguages: ["pt-BR"])
 }
 
 @main
@@ -258,6 +258,53 @@ struct FreyaWidgetLogicTests {
         check(id == sp, "zone '\(z)'", id)
       }
       check(FreyaTodayLogic.calendar(zone: "Europe/Lisbon").firstWeekday == 2, "weeks from Monday")
+    }
+
+    // --- implementation-review fixes (build 09) ---------------------------------------------------------------
+    run("T22 standBy_hides_dayName_exercises_weight (C1 / security F1)") {
+      let m = model(snapshot(weight: S.Weight(value: 82.4, unit: "kg", date: "2026-12-12")), at(2026, 12, 14, 9),
+        weight: true)
+      check(m.state == .train && m.dayName != nil, "a train day with a name")
+      let home = FreyaTodayLogic.visibility(m, showsBackground: true)
+      check(home == FreyaTodayVisibility(dayName: true, exercises: true, weight: true), "Home Screen", "\(home)")
+      let standBy = FreyaTodayLogic.visibility(m, showsBackground: false)
+      check(standBy == FreyaTodayVisibility(dayName: false, exercises: false, weight: false), "StandBy", "\(standBy)")
+      let rest = model(snapshot(days: [S.Day(date: "2026-12-14", kind: "rest", dayId: 2, name: "Descanso",
+        exercises: [], more: 0)]), at(2026, 12, 14, 9))
+      check(!FreyaTodayLogic.visibility(rest, showsBackground: true).dayName, "no day name on a rest day")
+    }
+
+    run("T23 noData_follows_phone_language (N4)") {
+      let en = FreyaTodayLogic.model(nil, at: at(2026, 12, 14, 9), showWeight: false, preferredLanguages: ["en-US"])
+      check(en.body == "Open Freya" && en.header == "Freya", "EN", en.body ?? "nil")
+      let pt = FreyaTodayLogic.model(nil, at: at(2026, 12, 14, 9), showWeight: false, preferredLanguages: ["pt-PT"])
+      check(pt.body == "Abra a Freya", "PT", pt.body ?? "nil")
+      let none = FreyaTodayLogic.model(nil, at: at(2026, 12, 14, 9), showWeight: false, preferredLanguages: [])
+      check(none.body == "Open Freya", "no language → EN", none.body ?? "nil")
+      // With a snapshot the snapshot's locale wins over the phone's.
+      let s = snapshot(locale: "en", status: "bogus")
+      let m = FreyaTodayLogic.model(s, at: at(2026, 12, 14, 9), showWeight: false, preferredLanguages: ["pt-BR"])
+      check(m.state == .noData && m.body == "Open Freya", "snapshot locale", m.body ?? "nil")
+    }
+
+    run("T24 file_in_backup_excluded_folder (security F3)") {
+      let container = FileManager.default.temporaryDirectory.appendingPathComponent("freya-f3-\(UUID().uuidString)")
+      defer { try? FileManager.default.removeItem(at: container) }
+      do {
+        try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+        let url = try FreyaWidgetShared.prepareFolder(in: container)
+        check(url.path.hasSuffix("/Freya/freya-widget.json"), "path", url.path)
+        let folder = url.deletingLastPathComponent()
+        let ex = try folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+        check(ex == true, "folder excluded from backup", "\(String(describing: ex))")
+        _ = try FreyaWidgetShared.prepareFolder(in: container)  // idempotent
+        try Data("{}".utf8).write(to: url, options: .atomic)
+        let again = try FreyaWidgetShared.prepareFolder(in: container)
+        check(again == url && FileManager.default.fileExists(atPath: url.path), "idempotent, file kept")
+        check(FreyaWidgetShared.fileURL(in: container) == url, "fileURL(in:) = the prepared path")
+      } catch {
+        check(false, "no throw", "\(error)")
+      }
     }
 
     print("\(passed) passed, \(failures) failed")

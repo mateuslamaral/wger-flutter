@@ -42,8 +42,8 @@ case "$state" in
     n=$(grep -c "CODE_SIGN_ENTITLEMENTS = ../$EXT_ENT; /\* lamaral:widget:ext-entitlements \*/" "$PBX" || true)
     [ "$n" = 3 ] || fail "pbxproj has $n extension entitlement lines (expected 3)"
     # The two tagged registration lines survived the tag filter
-    grep -q 'registrar(forPlugin: "FreyaWidgetPlugin") { FreyaWidgetPlugin.register(with: r) }' "$PLUG" \
-      || fail "FreyaWidgetPlugin registration line missing in $PLUG"
+    grep -q 'if #available(iOS 16.2, \*), let r = registry.registrar(forPlugin: "FreyaWidgetPlugin") { FreyaWidgetPlugin.register(with: r) }' "$PLUG" \
+      || fail "FreyaWidgetPlugin registration line (behind #available(iOS 16.2, *), contract conv. 6) missing in $PLUG"
     grep -qE '^    FreyaTodayWidgets\.all' "$WIDG" || fail "FreyaTodayWidgets.all missing from FreyaWidgets.all in $WIDG"
     ;;
   off)
@@ -74,9 +74,32 @@ grep -q 'kFreyaWidgetMaxBytes = 16384;' lib/lamaral/widget/snapshot.dart \
 grep -q 'kFreyaWidgetSnapshotVersion = 1;' lib/lamaral/widget/snapshot.dart \
   && grep -q 'static let version = 1$' "$SW/freya_widget_shared.swift" || fail "schema versions differ"
 grep -q "static let appGroup = \"$GROUP\"" "$SW/freya_widget_shared.swift" || fail "Swift App Group id differs"
-# Privacy (plan §8): names, exercises and weight are .privacySensitive(); the weight toggle defaults to off
-n=$(grep -c '\.privacySensitive()' "$SW/freya_today_widget.swift" || true)
-[ "$n" -ge 3 ] || fail "only $n .privacySensitive() in freya_today_widget.swift"
+# Privacy (plan §8): names, exercises and weight are .privacySensitive() — per named view (review N2), not a total
+# count: <struct> <minimum count of .privacySensitive() in its body>
+TW="$SW/freya_today_widget.swift"
+struct_body() { awk -v s="struct $1:" 'index($0, s) == 1 { on = 1 } on && /^}/ { print; exit } on' "$TW"; }
+for pair in FreyaTodayDayName:1 FreyaTodayMediumView:1 FreyaTodayBody:1 FreyaWeightBlock:2; do
+  v=${pair%%:*}; want=${pair##*:}
+  body=$(struct_body "$v")
+  [ -n "$body" ] || fail "view $v not found in $TW"
+  n=$(printf '%s\n' "$body" | grep -c '\.privacySensitive()' || true)
+  [ "$n" -ge "$want" ] || fail "$v has $n .privacySensitive() (expected >= $want: day name / exercises / weight)"
+done
+# StandBy (review C1 = security F1): both views gate day name, exercises and weight on FreyaTodayLogic.visibility
+for v in FreyaTodaySmallView FreyaTodayMediumView; do
+  body=$(struct_body "$v")
+  printf '%s\n' "$body" | grep -q 'FreyaTodayLogic.visibility(model, showsBackground: showsBackground)' \
+    || fail "$v does not compute FreyaTodayLogic.visibility"
+  for k in dayName exercises weight; do
+    printf '%s\n' "$body" | grep -q "vis\.$k" || fail "$v does not gate on vis.$k"
+  done
+  ! printf '%s\n' "$body" | grep -q 'showDetails: showsBackground' || fail "$v bypasses visibility"
+done
+# Review C3: read refuses while protected data is unavailable; security F3: the file sits in a backup-excluded folder
+grep -A2 'static func read() throws -> String?' "$SW/freya_widget_store.swift" | grep -q 'isProtectedDataAvailable' \
+  || fail "FreyaWidgetStore.read does not check isProtectedDataAvailable"
+grep -q 'FreyaWidgetShared.prepareFolder(in: container)' "$SW/freya_widget_store.swift" \
+  || fail "FreyaWidgetStore.write does not prepare the backup-excluded folder"
 grep -q '@Parameter(title: "Mostrar peso", default: false)' "$SW/freya_widget_shared.swift" || fail "Mostrar peso default"
 # Contract delta 2026-12-14: the logic snippet compiles standalone
 grep -qx 'import Foundation' "$SW/freya_widget_logic.swift" || fail "freya_widget_logic.swift lacks import Foundation"

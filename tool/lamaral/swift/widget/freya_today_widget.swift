@@ -1,8 +1,8 @@
 /// Freya widget: timeline provider, views and the widget itself (plan §4.2, §6.3, §8). Extension only. iOS 17+
 /// (AppIntentConfiguration, containerBackground); FreyaTodayWidgets.all is the single availability gate, listed in
 /// FreyaWidgets.all by a tagged line. Privacy: day name, exercises and weight are .privacySensitive(); when the
-/// system removes the container background (StandBy and similar) the exercise list and the weight are hidden
-/// outright. No force unwraps on data: a crash here would also take down the rest Live Activity.
+/// system removes the container background (StandBy and similar) the day name, the exercise list and the weight are
+/// hidden outright (FreyaTodayLogic.visibility). No force unwraps on data: a crash here would also take down the rest Live Activity.
 import AppIntents
 
 struct FreyaTodayEntry: TimelineEntry {
@@ -171,9 +171,10 @@ struct FreyaTodayBody: View {
 
 struct FreyaTodayDayName: View {
   let model: FreyaTodayModel
+  let visible: Bool
 
   var body: some View {
-    if model.state == .train, let name = model.dayName {
+    if visible, let name = model.dayName {
       Text(name).font(.headline).lineLimit(1).minimumScaleFactor(0.8).privacySensitive()
     }
   }
@@ -194,11 +195,12 @@ struct FreyaTodaySmallView: View {
   let model: FreyaTodayModel
 
   var body: some View {
+    let vis = FreyaTodayLogic.visibility(model, showsBackground: showsBackground)
     VStack(alignment: .leading, spacing: 3) {
       Text(model.header).font(.caption2.bold()).foregroundStyle(.secondary).lineLimit(1)
-      FreyaTodayDayName(model: model)
-      FreyaTodayBody(model: model, maxExercises: model.showWeight ? 0 : 4, showDetails: showsBackground)
-      if model.showWeight, showsBackground { FreyaWeightBlock(model: model, compact: true) }
+      FreyaTodayDayName(model: model, visible: vis.dayName)
+      FreyaTodayBody(model: model, maxExercises: model.showWeight ? 0 : 4, showDetails: vis.exercises)
+      if vis.weight { FreyaWeightBlock(model: model, compact: true) }
       Spacer(minLength: 0)
       FreyaWeekRow(model: model, small: true)
     }
@@ -214,6 +216,7 @@ struct FreyaTodayMediumView: View {
   let model: FreyaTodayModel
 
   var body: some View {
+    let vis = FreyaTodayLogic.visibility(model, showsBackground: showsBackground)
     HStack(alignment: .top, spacing: 10) {
       VStack(alignment: .leading, spacing: 3) {
         FreyaOptionalLink(url: FreyaTodayLogic.routineURL(model.routineId)) {
@@ -221,18 +224,18 @@ struct FreyaTodayMediumView: View {
             HStack(spacing: 4) {
               Text(model.header).font(.caption2.bold()).foregroundStyle(.secondary).lineLimit(1)
                 .layoutPriority(1)
-              if model.state == .train, let name = model.dayName {
+              if vis.dayName, let name = model.dayName {
                 Text("· \(name)").font(.caption2.bold()).lineLimit(1).privacySensitive()
               }
             }
-            FreyaTodayBody(model: model, maxExercises: 5, showDetails: showsBackground)
+            FreyaTodayBody(model: model, maxExercises: 5, showDetails: vis.exercises)
           }
           .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         Spacer(minLength: 0)
         Link(destination: FreyaTodayLogic.weekURL) { FreyaWeekRow(model: model, small: false) }
       }
-      if model.showWeight, showsBackground {
+      if vis.weight {
         Divider()
         Link(destination: FreyaTodayLogic.weightURL) {
           FreyaWeightBlock(model: model, compact: false).frame(width: 92, alignment: .topLeading)

@@ -1,6 +1,7 @@
 /// Freya widget: the App Group file and WidgetCenter (plan §5.6). Runner only, no Flutter types (the channel glue is
 /// FreyaWidgetPlugin). Writes only on iOS 17+ (no widget can show the file below that, so no health data reaches
-/// the disk there), only while protected data is available, atomically with CUFUA protection, excluded from backup.
+/// the disk there), only while protected data is available, atomically with CUFUA protection, in a folder excluded
+/// from backup (and the file itself too).
 import WidgetKit
 
 enum FreyaWidgetStoreError: Error {
@@ -15,8 +16,12 @@ enum FreyaWidgetStore {
     // Stricter than CUFUA (false a few seconds after every lock); see plan §5.6: at worst one stale widget.
     guard UIApplication.shared.isProtectedDataAvailable else { throw FreyaWidgetStoreError.protectedDataUnavailable }
     guard data.count <= FreyaWidgetShared.maxBytes else { throw FreyaWidgetStoreError.tooLarge }
-    guard var url = FreyaWidgetShared.fileURL else { throw FreyaWidgetStoreError.noContainer }
+    guard
+      let container = FileManager.default.containerURL(
+        forSecurityApplicationGroupIdentifier: FreyaWidgetShared.appGroup)
+    else { throw FreyaWidgetStoreError.noContainer }
     do {
+      var url = try FreyaWidgetShared.prepareFolder(in: container)
       try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
       var values = URLResourceValues()
       values.isExcludedFromBackup = true
@@ -27,8 +32,11 @@ enum FreyaWidgetStore {
     WidgetCenter.shared.reloadTimelines(ofKind: FreyaWidgetShared.kind)
   }
 
-  /// The file's text, or nil if absent, unreadable (before the first unlock), too large or not UTF-8.
-  static func read() -> String? {
+  /// The file's text, or nil if absent, unreadable, too large or not UTF-8. Throws protectedDataUnavailable while
+  /// the device is locked (review C3): then the file may exist and Dart must not take nil for "no file".
+  @MainActor
+  static func read() throws -> String? {
+    guard UIApplication.shared.isProtectedDataAvailable else { throw FreyaWidgetStoreError.protectedDataUnavailable }
     guard let url = FreyaWidgetShared.fileURL, let data = try? Data(contentsOf: url),
       data.count <= FreyaWidgetShared.maxBytes
     else { return nil }
