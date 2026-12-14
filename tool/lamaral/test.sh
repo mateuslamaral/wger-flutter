@@ -60,7 +60,7 @@ mode_core() {
 
 swift_typechecks() {
   local sdk_fw="$(dirname "$FLUTTER")/cache/artifacts/engine/ios-release/Flutter.xcframework/ios-arm64"
-  xcrun -sdk iphoneos swiftc -c -parse-as-library -swift-version 5 -target arm64-apple-ios16.2 \
+  xcrun -sdk iphoneos swiftc -c -wmo -parse-as-library -swift-version 5 -target arm64-apple-ios16.2 \
     -module-name WgerRestWidget -o /dev/null \
     ios/RestActivity/RestAttributes.swift ios/RestActivity/RestWidget.swift || die "extension Swift compile"
   echo "EXT-OK"

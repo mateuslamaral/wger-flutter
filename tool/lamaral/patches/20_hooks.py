@@ -1,0 +1,101 @@
+"""20_hooks: the shared hook layer H1–H6 + the three Swift appends (freya-SHARED-CONTRACT.md v3).
+
+Only this file may touch the shared anchors. 20_hooks.py never changes per feature. Features add tagged lines to
+the committed snippets (DG4), e.g.
+  freya_widgets.swift:  `    FreyaWorkoutWidget() // @feature(live_activity)`
+  freya_plugins.swift:  `    if #available(iOS 16.2, *) { FreyaWorkoutActivityPlugin.register(with: registry) } // @feature(live_activity)`
+append_file drops the tagged lines of disabled features, so an off feature's types are never named.
+Every anchor is quoted from pristine HEAD and must match exactly once.
+"""
+from patchlib import append_file, insert_after, insert_before, replace
+
+MAIN = 'lib/main.dart'
+CTRL = 'lib/features/routines/notifications/workout_notification_controller.dart'
+SERVICE = 'lib/features/routines/notifications/workout_notification_service.dart'
+SETTINGS = 'lib/features/account/widgets/settings.dart'
+L10N_IMPORT = "import 'package:wger/l10n/generated/app_localizations.dart';\n"
+
+# H1 — the Freya runtime (router + enabled features), kept alive by MainApp
+insert_after(MAIN, "import 'package:wger/l10n/localizations_delegates.dart';\n",
+             "import 'package:wger/lamaral/lamaral.dart'; // lamaral:hooks:h1-import\n",
+             'lamaral:hooks:h1-import')
+insert_after(MAIN, "    ref.watch(workoutNotificationControllerProvider);\n",
+             "    // lamaral:hooks:h1-watch Freya runtime: router + enabled features (lib/lamaral)\n"
+             "    ref.watch(freyaProvider);\n",
+             'lamaral:hooks:h1-watch')
+
+# H2 — gym-mode state fan-out + #1409 passthrough (restVisible)
+insert_after(CTRL, L10N_IMPORT,
+             "import 'package:wger/lamaral/surfaces.dart'; // lamaral:hooks:h2-import\n",
+             'lamaral:hooks:h2-import')
+insert_after(CTRL, "  final _restActivity = RestLiveActivity();\n",
+             "  late final FreyaWorkoutSurfaces _freya = FreyaWorkoutSurfaces(_ref); // lamaral:hooks:h2-field\n",
+             'lamaral:hooks:h2-field')
+replace(CTRL,
+        "    _restActivity.update(\n"
+        "      state,\n"
+        "      visible: _ref.read(gymModeVisibleProvider),\n"
+        "      label: i18n.pause,\n"
+        "    );\n",
+        "    _restActivity.update(\n"
+        "      state,\n"
+        "      visible: _freya.restVisible(_ref.read(gymModeVisibleProvider)), // lamaral:hooks:h2-call\n"
+        "      label: i18n.pause,\n"
+        "    );\n"
+        "    _freya.onState(\n"
+        "      FreyaGymSnapshot(\n"
+        "        state: state,\n"
+        "        visible: _ref.read(gymModeVisibleProvider),\n"
+        "        inForeground: inForeground,\n"
+        "        resumed: WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,\n"
+        "        i18n: i18n,\n"
+        "        locale: locale,\n"
+        "      ),\n"
+        "    );\n",
+        'lamaral:hooks:h2-call')
+insert_after(CTRL, "      await _queue;\n",
+             "      await _freya.flush(); // lamaral:hooks:h2-flush\n",
+             'lamaral:hooks:h2-flush')
+
+# H3 — Freya's plugins on the main engine, after the whole #1409 registration block (unconditional)
+insert_after('ios/Runner/AppDelegate.swift',
+             "    if #available(iOS 16.2, *),\n"
+             "      let registrar = engineBridge.pluginRegistry.registrar(forPlugin: \"RestActivityPlugin\") {\n"
+             "      RestActivityPlugin.register(with: registrar)\n"
+             "    }\n",
+             "    FreyaPlugins.register(with: engineBridge.pluginRegistry) // lamaral:hooks:h3\n",
+             'lamaral:hooks:h3')
+
+# H4 — Freya's widgets in the extension's bundle
+replace('ios/RestActivity/RestWidget.swift',
+        "  var body: some Widget { WgerRestWidget() }\n",
+        "  var body: some Widget {\n"
+        "    WgerRestWidget()\n"
+        "    FreyaWidgets.all // lamaral:hooks:h4\n"
+        "  }\n",
+        'lamaral:hooks:h4')
+
+# H5 — foreground notification taps (freya: payloads only) to the router
+insert_after(SERVICE, L10N_IMPORT,
+             "import 'package:wger/lamaral/router.dart'; // lamaral:hooks:h5-import\n",
+             'lamaral:hooks:h5-import')
+insert_before(SERVICE,
+              "          onDidReceiveBackgroundNotificationResponse: workoutNotificationBackgroundHandler,\n",
+              "          onDidReceiveNotificationResponse: freyaNotificationTap, // lamaral:hooks:h5-tap\n",
+              'lamaral:hooks:h5-tap')
+
+# H6 — the Freya settings section, after Apple Health in the "Data" block
+insert_after(SETTINGS, L10N_IMPORT,
+             "import 'package:wger/lamaral/settings_section.dart'; // lamaral:hooks:h6-import\n",
+             'lamaral:hooks:h6-import')
+insert_after(SETTINGS, "            const HealthSyncSettingsTile(),\n",
+             "            const FreyaSettingsSection(), // lamaral:hooks:h6-section\n",
+             'lamaral:hooks:h6-section')
+
+# S1–S3 — Swift appends (tag-filtered by features.conf)
+append_file('ios/RestActivity/RestAttributes.swift', 'swift/freya_shared_attributes.swift',
+            'lamaral:hooks:swift-shared', require_imports={'ActivityKit', 'Foundation'})
+append_file('ios/RestActivity/RestActivityPlugin.swift', 'swift/freya_plugins.swift',
+            'lamaral:hooks:swift-plugins', require_imports={'ActivityKit', 'Flutter'})
+append_file('ios/RestActivity/RestWidget.swift', 'swift/freya_widgets.swift',
+            'lamaral:hooks:swift-widgets', require_imports={'SwiftUI', 'WidgetKit'})
