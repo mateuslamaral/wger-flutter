@@ -40,6 +40,9 @@ done
 [ "$(sips -g hasAlpha "$ICON_DIR/1024.png" | awk '/hasAlpha/{print $2}')" = no ] || { echo "icon has alpha (App Store rejects it)"; exit 1; }
 [ "$(sips -g pixelWidth "$ICON_DIR/1024.png" | awk '/pixelWidth/{print $2}')" = 1024 ] || { echo "1024 icon has wrong size"; exit 1; }
 
+# In-app name and simplified login (exact-match edits; fails loudly if upstream moved the code).
+python3 tool/lamaral/freya_patch.py
+
 # --- asserts ---
 fail=0
 n_app=$(grep -c "PRODUCT_BUNDLE_IDENTIFIER = ${APP_ID};" "$PBX" || true)
