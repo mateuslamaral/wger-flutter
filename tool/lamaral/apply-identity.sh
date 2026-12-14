@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Re-brand the upstream wger app as Mateus's private build ("wger ·L").
+# Re-brand the upstream wger app as Mateus's private build "Freya" (Norse goddess; App Store Connect app 6847155372).
 # Idempotent: re-run after every rebase onto upstream; it never needs to be merged.
 # Plan: health repo runbooks/wger-app-fork-PLAN.md §2.
 set -euo pipefail
@@ -8,7 +8,7 @@ cd "$(dirname "$0")/../.."
 TEAM=HG522KG7YY            # Apple team id (public, appears in every signed build)
 APP_ID=org.lamaral.wger
 REST_ID=org.lamaral.wger.rest
-DISPLAY_NAME='wger ·L'
+DISPLAY_NAME='Freya'
 
 PBX=ios/Runner.xcodeproj/project.pbxproj
 PLIST=ios/Runner/Info.plist
