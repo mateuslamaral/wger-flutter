@@ -6,5 +6,6 @@ enum FreyaWidgets {
   static var all: some Widget {
     // Feature lines go here, one per line, each ending in `// @feature(<name>)`.
     FreyaWorkoutWidget() // @feature(live_activity)
+    FreyaTodayWidgets.all // @feature(widget)
   }
 }
