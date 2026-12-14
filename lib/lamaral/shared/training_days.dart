@@ -47,6 +47,23 @@ final freyaTrainingWeekdaysProvider = NotifierProvider<FreyaTrainingWeekdays, Se
   FreyaTrainingWeekdays.new,
 );
 
+/// The day (date-only) the training weekdays last changed — reminders' TrainingDays.since; null = unset or reminders
+/// off. Published together with freyaTrainingWeekdaysProvider by the reminders module's start. Every surface that
+/// shows "N/M" passes it to expectedTrainingDays as `since` (weekly summary, widget), so they agree.
+class FreyaTrainingDaysSince extends Notifier<DateTime?> {
+  @override
+  DateTime? build() => null;
+
+  /// Stored as a date-only UTC midnight.
+  // ignore: use_setters_to_change_properties
+  void set(DateTime? since) =>
+      state = since == null ? null : DateTime.utc(since.year, since.month, since.day);
+}
+
+final freyaTrainingDaysSinceProvider = NotifierProvider<FreyaTrainingDaysSince, DateTime?>(
+  FreyaTrainingDaysSince.new,
+);
+
 void _checkWeekdays(Set<int> weekdays) {
   for (final w in weekdays) {
     if (w < DateTime.monday || w > DateTime.sunday) {

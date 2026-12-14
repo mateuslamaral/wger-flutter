@@ -47,7 +47,8 @@ class RemindersModule extends FreyaFeatureModule {
   bool get enabled => FreyaFeatures.reminders;
 
   /// ref.listen only (never ref.watch): keeps the engine alive and publishes the training weekdays to the shared
-  /// freyaTrainingWeekdaysProvider (null when none are set).
+  /// freyaTrainingWeekdaysProvider and the day they last changed to freyaTrainingDaysSinceProvider (null when none
+  /// are set).
   @override
   void start(Ref ref) {
     ref.listen(remindersEngineProvider, (_, _) {});
@@ -58,6 +59,7 @@ class RemindersModule extends FreyaFeatureModule {
       }
       final days = next.value!.trainingDays;
       ref.read(freyaTrainingWeekdaysProvider.notifier).set(days.isEmpty ? null : days.weekdays);
+      ref.read(freyaTrainingDaysSinceProvider.notifier).set(days.isEmpty ? null : days.since);
     }
 
     ref.listen<AsyncValue<ReminderSettings>>(reminderSettingsProvider, (_, next) {

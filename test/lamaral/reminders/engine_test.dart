@@ -471,6 +471,12 @@ void main() {
     (async) {
       final h = Harness(async, startModule: true);
       expect(h.c.read(freyaTrainingWeekdaysProvider), {1, 3});
+      // The widget's N/M uses the same `since` as the weekly summary (widget plan §4.4, reminders F7).
+      final since = h.c.read(freyaTrainingDaysSinceProvider)!;
+      expect(
+        [since.year, since.month, since.day, since.isUtc],
+        [today.year, today.month, today.day, true],
+      );
       h.reset();
       (h.c.read(authProvider.notifier) as SettableAuth).set(loggedIn(user: '2'));
       h.settle();
@@ -481,6 +487,7 @@ void main() {
       expect(h.fake.ops, contains('cancel(1081)'));
       expect(h.fake.pendingMap, isEmpty);
       expect(h.c.read(freyaTrainingWeekdaysProvider), isNull);
+      expect(h.c.read(freyaTrainingDaysSinceProvider), isNull);
     },
   );
 
