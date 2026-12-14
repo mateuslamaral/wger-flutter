@@ -87,12 +87,13 @@ class RecordingModule extends FreyaFeatureModule {
 }
 
 /// Records every snapshot (and optionally into a shared log); flush can be held open.
-class RecordingSurface implements FreyaWorkoutSurface {
-  RecordingSurface({this.log, this.throwOnState = false, this.flushImpl});
+class RecordingSurface extends FreyaWorkoutSurface {
+  RecordingSurface({this.log, this.throwOnState = false, this.flushImpl, this.owns = false});
 
   final List<String>? log;
   final bool throwOnState;
   final Future<void> Function()? flushImpl;
+  final bool owns;
   final snapshots = <FreyaGymSnapshot>[];
   int flushes = 0;
 
@@ -110,4 +111,16 @@ class RecordingSurface implements FreyaWorkoutSurface {
     flushes++;
     await flushImpl?.call();
   }
+
+  @override
+  bool get ownsRestActivity => owns;
+}
+
+/// Extends the surface without overriding ownsRestActivity (proves the default).
+class PlainSurface extends FreyaWorkoutSurface {
+  @override
+  void onState(FreyaGymSnapshot s) {}
+
+  @override
+  Future<void> flush() async {}
 }

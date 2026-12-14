@@ -115,6 +115,15 @@ void main() {
     expect(days(since: DateTime(2026, 12, 21)), 0);
   });
 
+  test('TD14 a UTC weekStart is read by its calendar fields, never converted to local', () {
+    // 2026-12-14 00:30 UTC is a Monday; west of UTC (e.g. America/Sao_Paulo) its local date is Sunday 12-13.
+    // The function works on calendar dates as given, so the result is the same in every time zone.
+    final utcMonday = DateTime.utc(2026, 12, 14, 0, 30);
+    expect(utcMonday.weekday, DateTime.monday);
+    expect(days(weekStart: utcMonday), 3);
+    expect(days(weekStart: utcMonday), days());
+  });
+
   test('DST week counts calendar days', () {
     // Week of the 2026 EU spring change (Sun 29 March): Monday 23 March … Sunday 29 March
     expect(

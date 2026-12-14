@@ -35,7 +35,7 @@ enum FreyaSurface {
 
 final _digit = RegExp(r'\d');
 
-/// What each surface may show (Mateus's decisions 2026-12-14 incl. D4 and E2; contract "LockScreenPolicy").
+/// What each surface may show (owner decisions 2026-12-14 incl. D4 and E2; contract "LockScreenPolicy").
 class LockScreenPolicy {
   const LockScreenPolicy();
 
@@ -46,7 +46,7 @@ class LockScreenPolicy {
     FreyaSurface.activityMinimal ||
     FreyaSurface.activityWatch => false,
     FreyaSurface.activityExpanded => true,
-    // D4: the upstream rest alarm keeps the weight (documented exposure, kept by Mateus).
+    // D4: the upstream rest alarm keeps the weight (documented exposure, kept by owner decision).
     FreyaSurface.upstreamRestAlarm => true,
     FreyaSurface.widgetHomeScreen || FreyaSurface.widgetLocked => widgetWeightOptIn,
   };

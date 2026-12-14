@@ -109,7 +109,7 @@ void main() {
   tearDown(() {
     debugDefaultTargetPlatformOverride = null;
     debugFreyaModules = null;
-    FreyaWorkoutSurfaces.debugLiveActivityOverride = null;
+    FreyaWorkoutSurfaces.debugLastCreated = null;
     binding.defaultBinaryMessenger.setMockMethodCallHandler(restChannel, null);
   });
 
@@ -164,9 +164,10 @@ void main() {
     expect(t.resumed, isFalse);
   });
 
-  test('H2: onState is called right after the #1409 update', () async {
-    // The #1409 channel call is queued (async), so the order is pinned in the patched source: the hook text
-    // puts _freya.onState directly after _restActivity.update(...).
+  // Order note: H2's text calls _freya.onState directly after _restActivity.update(...), but #1409 sends its
+  // channel message from an async queue, so at runtime the surfaces see the state BEFORE the 'sync' message goes
+  // out. The source-text order is the contract (LA G-REQ-1); the runtime order is pinned separately below.
+  test('H2: onState directly follows the #1409 update in the patched source', () {
     final src = File(
       'lib/features/routines/notifications/workout_notification_controller.dart',
     ).readAsStringSync();
@@ -175,7 +176,9 @@ void main() {
     expect(update, greaterThan(0));
     expect(onState, greaterThan(update));
     expect(src.substring(update, onState).split('\n').length, 6);
+  });
 
+  test('H2: the #1409 channel message is sent after onState (async queue)', () async {
     final surface = RecordingSurface(log: log);
     debugFreyaModules = [RecordingModule('la', surface: surface)];
     start();
@@ -183,15 +186,15 @@ void main() {
     expect(log, containsAllInOrder(['surface:onState', 'rest:sync']));
   });
 
-  test('H2: live activity off → #1409 unchanged', () async {
-    FreyaWorkoutSurfaces.debugLiveActivityOverride = false;
+  test('H2: no surface owns the rest activity → #1409 unchanged', () async {
+    debugFreyaModules = [RecordingModule('la', surface: RecordingSurface())];
     start();
     await startRestInBackground();
     expect(log, contains('rest:sync'));
   });
 
-  test('H2: live activity on neutralises #1409', () async {
-    FreyaWorkoutSurfaces.debugLiveActivityOverride = true;
+  test('H2: a surface owning the rest activity neutralises #1409', () async {
+    debugFreyaModules = [RecordingModule('la', surface: RecordingSurface(owns: true))];
     start();
     await startRestInBackground();
     expect(log, isNot(contains('rest:sync')));
@@ -211,9 +214,24 @@ void main() {
     expect(service.log, ['showNotLogged', 'actionHandled']);
   });
 
+  test('H2: a never-completing surface flush still reaches actionHandled', () async {
+    debugFreyaModules = [
+      RecordingModule('la', surface: RecordingSurface(flushImpl: () => Completer<void>().future)),
+    ];
+    start();
+    await controller.handleAction(
+      null,
+      null,
+    ); // returns once freyaSurfaceFlushTimeout (3 s) has passed
+    expect(service.log, ['showNotLogged', 'actionHandled']);
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
   test('H2: features off = zero surfaces', () async {
     start();
     await startRestInBackground();
+    final built = FreyaWorkoutSurfaces.debugLastCreated;
+    expect(built, isNotNull);
+    expect(built!.length, 0);
     expect(log, contains('rest:sync'));
   });
 }

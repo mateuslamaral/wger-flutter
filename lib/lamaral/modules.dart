@@ -37,6 +37,10 @@ abstract class FreyaFeatureModule {
 
   /// Called once by freyaProvider when enabled. Keep providers alive with ref.listen only, never ref.watch
   /// (a watch would rebuild freyaProvider and recreate the router).
+  ///
+  /// Synchronous by contract: freyaProvider catches only what start throws synchronously. Async work started here
+  /// must handle its own errors (`unawaited(work().catchError(...))` or try/catch inside); never leave a future
+  /// that can throw unawaited, or the error escapes as an uncaught zone error.
   void start(Ref ref) {}
 
   /// Called once by freyaProvider when NOT enabled: best-effort cleanup of an earlier build in which the feature

@@ -20,7 +20,6 @@
 
 import 'dart:async';
 
-import 'package:clock/clock.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -38,6 +37,17 @@ const _maxInputLength = 256;
 const _maxId = 2147483647;
 final _digitsOnly = RegExp(r'^[0-9]+$');
 final _logger = Logger('Freya.router');
+const _knownKinds = {'routine', 'gym', 'weight', 'week', 'sync', 'settings'};
+
+/// Monotonic process clock for the de-dup window (wall-clock jumps must not re-open or extend it).
+final Stopwatch _processStopwatch = Stopwatch()..start();
+Duration _monotonicNow() => _processStopwatch.elapsed;
+
+/// The kind of a malformed Freya link/payload for logs: a known first path word, else 'unknown'; never ids.
+String _malformedKind(Iterable<String> segments) {
+  final first = segments.isEmpty ? '' : segments.first;
+  return _knownKinds.contains(first) ? first : 'unknown';
+}
 
 /// Where a Freya link or notification payload points (value equality on the canonical path).
 /// `path` is the canonical form, e.g. "routine/12".
@@ -258,7 +268,7 @@ class FreyaRouter {
     Future<Uri?> Function()? initialLink,
     Future<String?> Function()? launchPayload,
     void Function(VoidCallback callback)? scheduleFrame,
-    Clock clock = const Clock(),
+    Duration Function()? elapsed,
     Duration dedupWindow = const Duration(seconds: 5),
     int maxFrameRetries = 10,
   }) : _ref = ref,
@@ -268,7 +278,7 @@ class FreyaRouter {
        _initialLink = initialLink,
        _launchPayload = launchPayload,
        _scheduleFrame = scheduleFrame ?? _defaultScheduleFrame,
-       _clock = clock,
+       _elapsed = elapsed ?? _monotonicNow,
        _dedupWindow = dedupWindow,
        _maxFrameRetries = maxFrameRetries {
     if (!_handlers.containsKey('home')) {
@@ -283,14 +293,16 @@ class FreyaRouter {
   final Future<Uri?> Function()? _initialLink;
   final Future<String?> Function()? _launchPayload;
   final void Function(VoidCallback callback) _scheduleFrame;
-  final Clock _clock;
+
+  /// Monotonic time (default: a process Stopwatch); tests inject a fake.
+  final Duration Function() _elapsed;
   final Duration _dedupWindow;
   final int _maxFrameRetries;
 
   FreyaAuthGate _gate = FreyaAuthGate.pending;
   FreyaTarget? _pending;
   String? _lastPath;
-  DateTime? _lastAt;
+  Duration? _lastAt;
   bool _frameScheduled = false;
   int _frameRetries = 0;
   bool _disposed = false;
@@ -334,6 +346,9 @@ class FreyaRouter {
   void setAuth(FreyaAuthGate gate) {
     _gate = gate;
     if (gate == FreyaAuthGate.closed) {
+      if (_pending != null) {
+        _forgetDropped();
+      }
       _pending = null;
     } else if (gate == FreyaAuthGate.open) {
       _drain();
@@ -343,6 +358,11 @@ class FreyaRouter {
   void handleUri(Uri uri) {
     final t = freyaTargetFromUri(uri);
     if (t == null) {
+      if (uri.scheme == FREYA_LINK_SCHEME && uri.host == FREYA_LINK_HOST) {
+        _logger.fine(
+          'malformed Freya link ignored (${_malformedKind(uri.pathSegments.where((s) => s.isNotEmpty))})',
+        );
+      }
       return;
     }
     _accept(t);
@@ -352,7 +372,11 @@ class FreyaRouter {
     final t = freyaTargetFromPayload(payload);
     if (t == null) {
       if (payload != null && payload.startsWith(FREYA_PAYLOAD_PREFIX)) {
-        _logger.fine('malformed Freya payload ignored');
+        final rest = payload.substring(FREYA_PAYLOAD_PREFIX.length);
+        final path = rest.contains(':') ? rest.substring(rest.indexOf(':') + 1) : '';
+        _logger.fine(
+          'malformed Freya payload ignored (${_malformedKind(path.split('/').where((s) => s.isNotEmpty))})',
+        );
       }
       return;
     }
@@ -370,8 +394,8 @@ class FreyaRouter {
     if (_disposed) {
       return;
     }
-    final now = _clock.now();
-    if (_lastPath == t.path && _lastAt != null && now.difference(_lastAt!) < _dedupWindow) {
+    final now = _elapsed();
+    if (_lastPath == t.path && _lastAt != null && now - _lastAt! < _dedupWindow) {
       _logger.fine('duplicate ${t.kind} target within the de-dup window ignored');
       return;
     }
@@ -405,6 +429,7 @@ class FreyaRouter {
     }
     if (_frameRetries >= _maxFrameRetries) {
       _logger.info('${t.kind} target dropped: no navigator after $_maxFrameRetries frames');
+      _forgetDropped();
       _pending = null;
       _frameRetries = 0;
       return;
@@ -415,6 +440,12 @@ class FreyaRouter {
       _frameScheduled = false;
       _drain();
     });
+  }
+
+  /// A dropped target was never handled: a repeat of it must not be swallowed by the de-dup window.
+  void _forgetDropped() {
+    _lastPath = null;
+    _lastAt = null;
   }
 
   void _navigate(NavigatorState nav, FreyaTarget t) {

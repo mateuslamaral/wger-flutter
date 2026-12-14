@@ -20,6 +20,7 @@
 
 import 'dart:async';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -52,7 +53,6 @@ void main() {
 
   tearDown(() {
     debugFreyaModules = null;
-    FreyaWorkoutSurfaces.debugLiveActivityOverride = null;
   });
 
   test('no surfaces in G', () async {
@@ -81,12 +81,31 @@ void main() {
     expect(snapshot().restLabel, 'Pause');
   });
 
-  test('restVisible false when live activity is on', () {
-    final s = FreyaWorkoutSurfaces(ref);
-    FreyaWorkoutSurfaces.debugLiveActivityOverride = true;
+  test('restVisible false while a surface owns the rest activity', () {
+    final s = FreyaWorkoutSurfaces(
+      ref,
+      surfaces: [RecordingSurface(), RecordingSurface(owns: true)],
+    );
     expect(s.restVisible(true), isFalse);
-    FreyaWorkoutSurfaces.debugLiveActivityOverride = false;
+    expect(s.restVisible(false), isFalse);
+  });
+
+  test('restVisible passes through when no surface owns the rest activity', () {
+    expect(PlainSurface().ownsRestActivity, isFalse);
+    final s = FreyaWorkoutSurfaces(ref, surfaces: [PlainSurface(), RecordingSurface()]);
     expect(s.restVisible(true), isTrue);
+    expect(s.restVisible(false), isFalse);
+  });
+
+  test('restVisible follows the running modules', () {
+    debugFreyaModules = [
+      RecordingModule('la', surface: RecordingSurface(owns: true)),
+    ];
+    expect(FreyaWorkoutSurfaces(ref).restVisible(true), isFalse);
+    debugFreyaModules = [
+      RecordingModule('la', enabled: false, surface: RecordingSurface(owns: true)),
+    ];
+    expect(FreyaWorkoutSurfaces(ref).restVisible(true), isTrue);
   });
 
   test('surfaces come from running modules only', () {
@@ -119,5 +138,20 @@ void main() {
     gate.complete();
     await f;
     expect(done, isTrue);
+  });
+
+  test('flush gives up on a never-completing surface after the timeout', () {
+    fakeAsync((async) {
+      final stuck = RecordingSurface(flushImpl: () => Completer<void>().future);
+      final ok = RecordingSurface();
+      final s = FreyaWorkoutSurfaces(ref, surfaces: [stuck, ok]);
+      var done = false;
+      s.flush().then((_) => done = true);
+      async.elapse(freyaSurfaceFlushTimeout - const Duration(milliseconds: 1));
+      expect(done, isFalse);
+      async.elapse(const Duration(milliseconds: 2));
+      expect(done, isTrue);
+      expect(ok.flushes, 1);
+    });
   });
 }

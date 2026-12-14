@@ -20,11 +20,11 @@
 
 import 'dart:async';
 
-import 'package:clock/clock.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart' hide Day;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:logging/logging.dart';
 import 'package:wger/features/routines/models/day.dart';
 import 'package:wger/features/routines/models/day_data.dart';
 import 'package:wger/features/routines/models/routine.dart';
@@ -67,7 +67,7 @@ class _Harness {
       initialLink: initialLink,
       launchPayload: launchPayload,
       scheduleFrame: frames.add,
-      clock: Clock(() => now),
+      elapsed: () => now.difference(DateTime(2026)),
     );
   }
 
@@ -75,6 +75,8 @@ class _Harness {
   late final FreyaRouter router;
   final NavigatorState navState;
   bool navAvailable = true;
+
+  /// Drives the injected monotonic time (elapsed = now - 2026-01-01).
   DateTime now = DateTime(2026, 12, 14, 12);
   final calls = <FreyaTarget>[];
   final refs = <Ref>[];
@@ -253,6 +255,28 @@ void main() {
       expect(h.frames, isEmpty);
     });
 
+    test('a target dropped for want of a navigator is not de-duped later', () {
+      final h = _Harness()..navAvailable = false;
+      h.router.setAuth(FreyaAuthGate.open);
+      h.router.handleUri(link('weight'));
+      for (var i = 0; i < 11; i++) {
+        h.runFrame();
+      }
+      expect(h.router.pending, isNull);
+      h.navAvailable = true;
+      h.router.handleUri(link('weight'));
+      expect(h.calls, [const FreyaWeightTarget()]);
+    });
+
+    test('a target dropped by logout is not de-duped after login', () {
+      final h = _Harness();
+      h.router.handleUri(link('weight'));
+      h.router.setAuth(FreyaAuthGate.closed);
+      h.router.setAuth(FreyaAuthGate.open);
+      h.router.handleUri(link('weight'));
+      expect(h.calls, [const FreyaWeightTarget()]);
+    });
+
     test('latest pending wins', () {
       final h = _Harness();
       h.router.handleUri(link('routine/1'));
@@ -284,6 +308,44 @@ void main() {
       expect(h.calls, hasLength(1));
       await h.router.dispose();
       await links.close();
+    });
+
+    test('default time source is monotonic and de-dups', () {
+      final container = ProviderContainer.test();
+      final calls = <FreyaTarget>[];
+      final router = FreyaRouter(
+        ref: container.read(_refProvider),
+        navigator: NavigatorState.new,
+        handlers: {'home': (r, n, t) => calls.add(t), 'weight': (r, n, t) => calls.add(t)},
+        scheduleFrame: (_) {},
+      )..setAuth(FreyaAuthGate.open);
+      router.handleUri(link('weight'));
+      router.handleUri(link('weight'));
+      expect(calls, [const FreyaWeightTarget()]);
+    });
+
+    test('malformed links and payloads are logged by kind only', () {
+      final records = <String>[];
+      final previous = Logger.root.level;
+      Logger.root.level = Level.ALL;
+      final sub = Logger.root.onRecord.listen((r) {
+        if (r.loggerName == 'Freya.router') {
+          records.add(r.message);
+        }
+      });
+      addTearDown(() {
+        sub.cancel();
+        Logger.root.level = previous;
+      });
+      final h = _Harness()..router.setAuth(FreyaAuthGate.open);
+      h.router.handleUri(link('routine/98765x'));
+      h.router.handlePayload('freya:v1:gym/4321/abc');
+      h.router.handleUri(link('zzz-secret/1'));
+      expect(h.calls, [const FreyaHomeTarget()]);
+      expect(records, contains('malformed Freya link ignored (routine)'));
+      expect(records, contains('malformed Freya payload ignored (gym)'));
+      expect(records.join(' '), isNot(contains('98765')));
+      expect(records.join(' '), isNot(contains('4321')));
     });
 
     test('same target after the window navigates again', () async {

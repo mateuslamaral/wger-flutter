@@ -158,6 +158,19 @@ void _home(Ref ref, NavigatorState nav, FreyaTarget t) {
   nav.popUntil((route) => route.isFirst);
 }
 
+/// After every await a handler re-checks that it may still act: the navigator is mounted and the user is still
+/// logged in (a logout while the routines load must not open a screen afterwards).
+bool _stillActive(Ref ref, NavigatorState nav) =>
+    nav.mounted && ref.read(freyaAuthGateProvider) == FreyaAuthGate.open;
+
+/// Routines timeout or error (DG9/DG10): fall back to home, if still allowed to navigate.
+void _homeAfterFailure(Ref ref, NavigatorState nav, String what, Object e, StackTrace st) {
+  _logger.warning('$what link: routines unavailable, going home', e, st);
+  if (_stillActive(ref, nav)) {
+    nav.popUntil((route) => route.isFirst);
+  }
+}
+
 /// Listens (not just reads) while waiting: Riverpod 3 pauses providers nobody listens to, so a bare read of
 /// the future could wait forever on a cold start before any screen watches the routines.
 Future<Routine?> _findRoutine(Ref ref, int id) async {
@@ -170,55 +183,89 @@ Future<Routine?> _findRoutine(Ref ref, int id) async {
   }
 }
 
-Future<void> _openRoutine(Ref ref, NavigatorState nav, int id) async {
+/// The routine list carries no plan structure (days, dayDataGym) until fetchAndSetRoutineFull ran; without it
+/// every gym link would fall back to RoutineScreen. Offline or slow → the cached routine, decided as is.
+Future<Routine> _hydrated(Ref ref, Routine routine) async {
+  if (routine.isHydrated || routine.id == null) {
+    return routine;
+  }
+  final sub = ref.listen(routinesRiverpodProvider, (_, _) {});
   try {
-    final routine = await _findRoutine(ref, id);
-    if (!nav.mounted) {
-      return;
-    }
-    if (routine == null) {
-      nav.popUntil((route) => route.isFirst);
-      return;
-    }
-    unawaited(nav.pushNamed(RoutineScreen.routeName, arguments: id));
-  } catch (e, st) {
-    _logger.warning('routine link failed', e, st);
+    return await ref
+        .read(routinesRiverpodProvider.notifier)
+        .fetchAndSetRoutineFull(routine.id!)
+        .timeout(_routinesTimeout);
+  } catch (e) {
+    _logger.info(
+      'gym link: routine not hydrated (${e.runtimeType}); deciding with the cached routine',
+    );
+    return routine;
+  } finally {
+    sub.close();
   }
 }
 
-Future<void> _openGym(Ref ref, NavigatorState nav, FreyaGymTarget t) async {
+Future<void> _openRoutine(Ref ref, NavigatorState nav, int id) async {
+  final Routine? routine;
   try {
-    if (ref.read(gymModeVisibleProvider)) {
+    routine = await _findRoutine(ref, id);
+  } catch (e, st) {
+    _homeAfterFailure(ref, nav, 'routine', e, st);
+    return;
+  }
+  if (!_stillActive(ref, nav)) {
+    return;
+  }
+  if (routine == null) {
+    nav.popUntil((route) => route.isFirst);
+    return;
+  }
+  unawaited(nav.pushNamed(RoutineScreen.routeName, arguments: id));
+}
+
+Future<void> _openGym(Ref ref, NavigatorState nav, FreyaGymTarget t) async {
+  if (ref.read(gymModeVisibleProvider)) {
+    return;
+  }
+  Routine? routine;
+  try {
+    routine = await _findRoutine(ref, t.routineId);
+    if (!_stillActive(ref, nav)) {
       return;
     }
-    final routine = await _findRoutine(ref, t.routineId);
-    if (!nav.mounted) {
-      return;
-    }
-    final decision = freyaResolveGym(
-      t,
-      gymVisible: ref.read(gymModeVisibleProvider),
-      routine: routine,
-      now: clock.now(),
-    );
-    switch (decision) {
-      case FreyaGymNoop():
+    if (routine != null) {
+      routine = await _hydrated(ref, routine);
+      if (!_stillActive(ref, nav)) {
         return;
-      case FreyaGymOpen(:final args):
-        unawaited(nav.pushNamed(GymModeScreen.routeName, arguments: args));
-      case FreyaGymRoutineOnly(:final routineId):
-        unawaited(nav.pushNamed(RoutineScreen.routeName, arguments: routineId));
-      case FreyaGymHome():
-        nav.popUntil((route) => route.isFirst);
+      }
     }
   } catch (e, st) {
-    _logger.warning('gym link failed', e, st);
+    _homeAfterFailure(ref, nav, 'gym', e, st);
+    return;
+  }
+  final decision = freyaResolveGym(
+    t,
+    gymVisible: ref.read(gymModeVisibleProvider),
+    routine: routine,
+    now: clock.now(),
+  );
+  switch (decision) {
+    case FreyaGymNoop():
+      return;
+    case FreyaGymOpen(:final args):
+      unawaited(nav.pushNamed(GymModeScreen.routeName, arguments: args));
+    case FreyaGymRoutineOnly(:final routineId):
+      unawaited(nav.pushNamed(RoutineScreen.routeName, arguments: routineId));
+    case FreyaGymHome():
+      nav.popUntil((route) => route.isFirst);
   }
 }
 
 /// Defaults (DG9, DG10):
 /// - routine → RoutineScreen(id) if the routine exists (routinesRiverpodProvider.future, 5 s timeout), else home;
-/// - gym → DG9 (visible → no-op; resolve + validate iteration → GymModeScreen; else RoutineScreen; unknown → home);
+/// - gym → DG9 (visible → no-op; hydrate the routine if needed (5 s); resolve + validate iteration →
+///   GymModeScreen; else RoutineScreen; unknown → home);
+/// - routine/gym: a routines timeout or error → home; after every await the handler stops if the user logged out;
 /// - weight → WeightScreen; sync → showDialog(SyncStatusDialog());
 /// - settings → SettingsPage;
 /// - week, settings/reminders, home → pop to first route (until a module registers week / settings/reminders).
@@ -246,6 +293,9 @@ class FreyaRuntime {
 /// Read once by MainApp (H1). Nobody edits it (convention 2). In order:
 /// 1. build the router with the default handlers;
 /// 2. each enabled module: `registerRoutes(router)`, then `start(ref)` (errors logged, never thrown);
+///    `start` is synchronous by contract: only its synchronous throws are caught here, so any async work it
+///    begins must catch its own errors (e.g. `unawaited(work().catchError(log))`), never leave a throwing
+///    future unawaited;
 /// 3. each disabled module: `unawaited(janitor(ref))` (errors logged, never thrown);
 /// 4. `ref.listen(freyaAuthGateProvider, …, fireImmediately: true)`;
 /// 5. `unawaited(router.start())`; `ref.onDispose(router.dispose)`.

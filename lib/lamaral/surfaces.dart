@@ -25,10 +25,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
 import 'package:wger/features/routines/providers/gym_state.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
-import 'package:wger/lamaral/feature_roster.dart';
 import 'package:wger/lamaral/modules.dart';
 
 final _logger = Logger('Freya.surfaces');
+
+/// How long handleAction (hook H2's flush) waits for one surface before giving up on it.
+const freyaSurfaceFlushTimeout = Duration(seconds: 3);
 
 /// Everything H2 knows at one controller update. New fields are added here, with defaults, so
 /// consumers never change signature.
@@ -62,11 +64,18 @@ class FreyaGymSnapshot {
   String get restLabel => i18n.pause;
 }
 
-/// A gym-mode surface (e.g. the Live Activity), fed by hook H2.
-abstract interface class FreyaWorkoutSurface {
+/// A gym-mode surface (e.g. the Live Activity), fed by hook H2. Extend it to inherit the defaults; a class that
+/// `implements` it must declare every member, ownsRestActivity included.
+abstract class FreyaWorkoutSurface {
+  const FreyaWorkoutSurface();
+
   void onState(FreyaGymSnapshot s);
 
   Future<void> flush();
+
+  /// True when this surface replaces upstream's #1409 rest Live Activity (the Freya Live Activity does). While any
+  /// running surface owns it, restVisible hands #1409 `visible: false`, which also ends an old #1409 activity.
+  bool get ownsRestActivity => false;
 }
 
 /// Fan-out of the gym-mode state to every running module's surface (H2's target).
@@ -74,13 +83,15 @@ class FreyaWorkoutSurfaces {
   /// Default: one surface per running module whose createWorkoutSurface(ref) is non-null (roster order).
   /// H2 builds it lazily in the controller (`late final`) so it can pass the controller's Ref.
   FreyaWorkoutSurfaces(Ref ref, {List<FreyaWorkoutSurface>? surfaces})
-    : _surfaces = surfaces ?? _fromModules(ref);
+    : _surfaces = surfaces ?? _fromModules(ref) {
+    debugLastCreated = this;
+  }
 
   final List<FreyaWorkoutSurface> _surfaces;
 
-  /// Tests only: forces the live-activity switch used by restVisible; null = use the roster.
+  /// Tests only: the most recently built fan-out (e.g. the controller's lazily built `_freya`).
   @visibleForTesting
-  static bool? debugLiveActivityOverride;
+  static FreyaWorkoutSurfaces? debugLastCreated;
 
   static List<FreyaWorkoutSurface> _fromModules(Ref ref) {
     final out = <FreyaWorkoutSurface>[];
@@ -110,17 +121,21 @@ class FreyaWorkoutSurfaces {
     }
   }
 
-  /// #1409 neutralisation (DG5): upstreamVisible && !FreyaFeatures.liveActivity (a const, so H2's text never
-  /// varies by feature).
+  /// #1409 neutralisation (DG5, decided at runtime since the G implementation review): upstreamVisible unless a
+  /// running surface owns the rest activity. H2's text never varies by feature; with no surfaces (all features
+  /// off) this is a passthrough.
   bool restVisible(bool upstreamVisible) =>
-      upstreamVisible && !(debugLiveActivityOverride ?? FreyaFeatures.liveActivity);
+      upstreamVisible && !_surfaces.any((s) => s.ownsRestActivity);
 
-  /// Awaits all surfaces; never throws (errors logged).
+  /// Awaits all surfaces, each for at most [freyaSurfaceFlushTimeout]; never throws (errors and timeouts are
+  /// logged), so handleAction always reaches actionHandled.
   Future<void> flush() async {
     await Future.wait(
       _surfaces.map((s) async {
         try {
-          await s.flush();
+          await s.flush().timeout(freyaSurfaceFlushTimeout);
+        } on TimeoutException {
+          _logger.warning('surface flush timed out after ${freyaSurfaceFlushTimeout.inSeconds} s');
         } catch (e, st) {
           _logger.warning('surface flush failed', e, st);
         }

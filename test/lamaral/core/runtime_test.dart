@@ -18,6 +18,8 @@
 
 // Freya (lamaral fork) — see tool/lamaral and health runbooks/freya-*.md
 
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -60,12 +62,29 @@ class _Counter extends Notifier<int> {
 final _counterProvider = NotifierProvider<_Counter, int>(_Counter.new);
 
 class _StubRoutines extends RoutinesRiverpod {
-  _StubRoutines(this._routines);
+  _StubRoutines(this._routines, {this.stream, this.full});
 
   final List<Routine> _routines;
 
+  /// Replaces the one-shot list (errors, a list that arrives later).
+  final Stream<RoutinesState>? stream;
+
+  /// What fetchAndSetRoutineFull returns (the hydrated routine).
+  final Routine Function(int id)? full;
+  final fullFetches = <int>[];
+
   @override
-  Stream<RoutinesState> build() => Stream.value(RoutinesState(routines: _routines));
+  Stream<RoutinesState> build() => stream ?? Stream.value(RoutinesState(routines: _routines));
+
+  @override
+  Future<Routine> fetchAndSetRoutineFull(int routineId) async {
+    fullFetches.add(routineId);
+    final f = full;
+    if (f == null) {
+      throw StateError('no full fetch in this test');
+    }
+    return f(routineId);
+  }
 }
 
 ProviderContainer _runtimeContainer({FreyaRouterSources sources = const FreyaRouterSources()}) =>
@@ -125,6 +144,7 @@ void main() {
     final routine = Routine(
       id: 3,
       name: 'R',
+      isHydrated: true,
       dayData: [
         DayData(
           iteration: 2,
@@ -150,15 +170,18 @@ void main() {
     Future<ProviderContainer> pumpHost(
       WidgetTester tester, {
       List<Override> extra = const [],
+      _StubRoutines Function()? routines,
     }) async {
       pushed = [];
       navKey = GlobalKey<NavigatorState>();
       final c = ProviderContainer.test(
         overrides: [
-          routinesRiverpodProvider.overrideWith(() => _StubRoutines([routine])),
+          routinesRiverpodProvider.overrideWith(routines ?? () => _StubRoutines([routine])),
+          freyaAuthGateProvider.overrideWith((ref) => ref.watch(_gateProvider)),
           ...extra,
         ],
       );
+      c.read(_gateProvider.notifier).set(FreyaAuthGate.open);
       Widget recorder(BuildContext ctx) {
         pushed.add(ModalRoute.of(ctx)!.settings);
         return const SizedBox();
@@ -214,6 +237,63 @@ void main() {
       );
       await settle(tester);
       expect(find.text('home'), findsOneWidget);
+    });
+
+    testWidgets('gym link hydrates an unhydrated routine before deciding', (tester) async {
+      final bare = Routine(id: 3, name: 'R'); // list entry: no plan structure yet
+      late _StubRoutines stub;
+      final c = await pumpHost(
+        tester,
+        routines: () => stub = _StubRoutines([bare], full: (_) => routine),
+      );
+      final ref = c.listen(_refProvider, (_, _) {}).read();
+      freyaDefaultRouteHandlers()['gym']!(ref, navKey.currentState!, const FreyaGymTarget(3, 7));
+      await settle(tester);
+      expect(stub.fullFetches, [3]);
+      expect(pushed.single.name, GymModeScreen.routeName);
+    });
+
+    testWidgets('gym link: hydration failure decides with the cached routine', (tester) async {
+      final bare = Routine(id: 3, name: 'R');
+      final c = await pumpHost(tester, routines: () => _StubRoutines([bare]));
+      final ref = c.listen(_refProvider, (_, _) {}).read();
+      freyaDefaultRouteHandlers()['gym']!(ref, navKey.currentState!, const FreyaGymTarget(3, 7));
+      await settle(tester);
+      expect(pushed.single.name, RoutineScreen.routeName);
+    });
+
+    testWidgets('routines error → home (routine and gym)', (tester) async {
+      final c = await pumpHost(
+        tester,
+        routines: () => _StubRoutines([], stream: Stream.error(StateError('offline'))),
+      );
+      final ref = c.listen(_refProvider, (_, _) {}).read();
+      for (final t in const [FreyaRoutineTarget(3), FreyaGymTarget(3, 7)]) {
+        unawaited(navKey.currentState!.pushNamed(RoutineScreen.routeName, arguments: 1));
+        await settle(tester);
+        expect(find.text('home'), findsNothing);
+        freyaDefaultRouteHandlers()[t.kind]!(ref, navKey.currentState!, t);
+        await settle(tester);
+        expect(find.text('home'), findsOneWidget, reason: t.kind);
+      }
+    });
+
+    testWidgets('logout while the routines load: nothing opens', (tester) async {
+      final list = StreamController<RoutinesState>();
+      addTearDown(list.close);
+      final c = await pumpHost(tester, routines: () => _StubRoutines([], stream: list.stream));
+      final ref = c.listen(_refProvider, (_, _) {}).read();
+      freyaDefaultRouteHandlers()['routine']!(
+        ref,
+        navKey.currentState!,
+        const FreyaRoutineTarget(3),
+      );
+      freyaDefaultRouteHandlers()['gym']!(ref, navKey.currentState!, const FreyaGymTarget(3, 7));
+      await settle(tester);
+      c.read(_gateProvider.notifier).set(FreyaAuthGate.closed);
+      list.add(RoutinesState(routines: [routine]));
+      await settle(tester);
+      expect(pushed, isEmpty);
     });
 
     testWidgets('sync opens the upstream dialog', (tester) async {
