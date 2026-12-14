@@ -38,3 +38,14 @@ arb_set('en', 'productNotFoundDescription', 'The product with the scanned barcod
 arb_set('en', 'healthSyncNoData', 'No health data was found. Check in {platform} that Freya is allowed to read your data.')
 arb_set('en', 'calculationUnknown', 'This calculation was set up in a newer version of Freya and cannot be changed here.')
 arb_set('en', 'calculationEntryInfo', 'This value is calculated by Freya and cannot be edited')
+
+# --- PT-BR fixes (G, Watch Phase 0) -----------------------------------------------------------------------------------
+# Each guard is the current upstream value: a Weblate fix upstream turns into a loud "drop our fix" failure.
+# app_pt.arb (generic pt, `pause: "Pausar"`) is out of scope (plan open question Q3).
+arb_set('pt_BR', 'pause', 'Descanso', expect='Pausar')
+arb_set('pt_BR', 'workoutNotificationSetOf', 'Série {current} de {total}', expect='Defina {current} de {total}')
+arb_set('pt_BR', 'workoutNotificationLogSet', 'Registrar série planejada', expect='Conjunto de registros planejados')
+arb_set('pt_BR', 'workoutNotificationSkipRest', 'Pular', expect='Adiar')
+arb_set('pt_BR', 'workoutNotificationNotLoggedTitle', 'Série não registrada', expect='Conjunto não registrado')
+arb_set('pt_BR', 'workoutNotificationNotLoggedBody', 'Abra o modo academia para continuar o treino',
+        expect='Modo academia aberta para continuar o treino')
