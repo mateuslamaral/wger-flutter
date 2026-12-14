@@ -26,6 +26,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:logging/logging.dart';
 import 'package:wger/features/routines/models/page_progress.dart';
 import 'package:wger/lamaral/live_activity/live_activity.dart';
+import 'package:wger/lamaral/surfaces.dart';
 
 import 'fake_activity_host.dart';
 import 'helpers.dart';
@@ -239,7 +240,7 @@ void main() {
     });
   });
 
-  test('B8 flush gives up after 5 s', () {
+  test("B8 flush gives up after 2.5 s, under G's 3 s cap (review fix 9)", () {
     fa((async) {
       final f = LaFixture();
       respond = (c) => Completer<Object?>().future;
@@ -247,10 +248,11 @@ void main() {
       a.onState(f.snap());
       var flushed = false;
       unawaited(a.flush().then((_) => flushed = true));
-      async.elapse(const Duration(seconds: 4));
+      async.elapse(const Duration(milliseconds: 2400));
       expect(flushed, isFalse);
-      async.elapse(const Duration(seconds: 1, milliseconds: 1));
+      async.elapse(const Duration(milliseconds: 101));
       expect(flushed, isTrue);
+      expect(kLaFlushTimeout, lessThan(freyaSurfaceFlushTimeout));
       expect(
         logs.any((r) => r.level == Level.WARNING && r.message.contains('flush timed out')),
         isTrue,

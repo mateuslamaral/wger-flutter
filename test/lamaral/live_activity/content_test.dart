@@ -76,12 +76,35 @@ void main() {
         f = LaFixture(routine: laRoutine(weightA: 987.5, reprA: '10 × $form kg', restA: null));
         f.onPage(f.timers[0], restStartedAt: t0);
         cases['countUp'] = build(now: nowRest, locale: locale)!;
+        // review fix 9: also the exercise-overview page, the general phase and the finished end map
+        f.onPage(f.overviews[0]);
+        cases['overview'] = build(locale: locale)!;
         expect(cases.values.map((c) => c.state.phase), [
           FreyaActivityPhase.working,
           FreyaActivityPhase.resting,
           FreyaActivityPhase.restOver,
           FreyaActivityPhase.countUp,
+          FreyaActivityPhase.working,
         ]);
+        final noWeight = <String, FreyaActivityContent>{};
+        f.onIndex(f.state.pages.firstWhere((p) => p.type != PageType.set).pageIndex);
+        noWeight['general'] = build(locale: locale)!;
+        expect(noWeight['general']!.state.phase, FreyaActivityPhase.general);
+        f.markDone(2);
+        f.onPage(f.logs[2]);
+        final last = build(locale: locale)!;
+        noWeight['finished'] = FreyaActivityContent(
+          attributes: last.attributes,
+          state: last.state.asFinished(
+            languageCode: locale.languageCode,
+            i18n: i18nOf(locale),
+            now: t0.add(const Duration(minutes: 30)),
+          ),
+        );
+        for (final MapEntry(key: phase, value: c) in noWeight.entries) {
+          final text = jsonEncode({...c.attributes.toMap(), ...c.state.toMap()});
+          expect(text, isNot(contains('987')), reason: '$phase: $text');
+        }
         for (final MapEntry(key: phase, value: c) in cases.entries) {
           final map = {...c.attributes.toMap(), ...c.state.toMap()};
           for (final MapEntry(:key, :value) in map.entries) {
@@ -322,6 +345,16 @@ void main() {
     expect(r.characters.toList()[5], family);
   });
 
+  test('C17d the cap is measured after JSON escaping (review fix 9)', () {
+    int jsonBytes(String s) => utf8.encode(jsonEncode(s)).length - 2;
+    for (final input in ['"' * 120, r'\' * 120, 'Supino\n' * 40, '\u0001' * 60, 'a"b\\c\t' * 40]) {
+      final r = freyaCapBytes(input);
+      expect(jsonBytes(r), lessThanOrEqualTo(kLaStringMaxBytes), reason: input.substring(0, 8));
+      expect(r, endsWith('…'));
+    }
+    expect(freyaCapBytes('"' * 80), '"' * 80, reason: '160 escaped bytes fit exactly');
+  });
+
   test('C17c one cluster larger than the cap', () {
     final huge = 'a${'́' * 99}';
     expect(utf8.encode(huge).length, 199);
@@ -476,6 +509,10 @@ void main() {
     expect(laProgress('pt', 7, 18), '7/18 séries');
     expect(laNoUpdate('pt', 45), 'Sem atualização há 45 min');
     expect(laReps('en', 10), '10 reps');
+    // review fix 9: PT-BR decimal comma
+    expect(laReps('pt', 7.5), '7,5 rep.');
+    expect(laRepsRange('pt', 7.5, 10), '7,5–10 rep.');
+    expect(laReps('en', 7.5), '7.5 reps');
     expect(laDuration('pt', 52), '52 min');
   });
 }

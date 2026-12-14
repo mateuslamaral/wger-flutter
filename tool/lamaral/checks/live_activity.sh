@@ -59,8 +59,8 @@ esac
 if grep -rnE "workout_notification_content\.dart|\bsetOf\(" lib/lamaral/live_activity/; then
   fail "lib/lamaral/live_activity uses upstream's notification content (above)"
 fi
-grep -q 'static let dismissTtl: TimeInterval = 5 \* 3600' tool/lamaral/swift/live_activity/plugin.swift \
-  || fail "plugin dismissTtl != 5 h"
+# One dismissTtl only (FreyaLaRules): the plugin's dead copy was removed (implementation review fix 9)
+! grep -n 'dismissTtl' tool/lamaral/swift/live_activity/plugin.swift || fail "plugin.swift declares a dismissTtl again"
 grep -q 'static let dismissTtl: TimeInterval = 5 \* 3600' tool/lamaral/swift/live_activity/model.swift \
   || fail "rules dismissTtl != 5 h"
 grep -q 'const DEFAULT_DURATION = Duration(hours: 5);' lib/features/routines/providers/gym_state.dart \

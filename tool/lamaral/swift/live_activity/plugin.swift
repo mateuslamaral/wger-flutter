@@ -7,7 +7,6 @@ final class FreyaWorkoutActivityPlugin: NSObject, FlutterPlugin {
   static let channelName = "org.lamaral.freya/workout_activity"
   static let startedDefaultsKey = "org.lamaral.freya.la.started"  // {key: String, boot: Double, at: Double}
   static let dismissedDefaultsKey = "org.lamaral.freya.la.dismissed"  // {key: String, at: Double}
-  static let dismissTtl: TimeInterval = 5 * 3600  // == DEFAULT_DURATION (checked)
   static let maxEncodedBytes = FreyaLaCodec.maxEncodedBytes
   /// Freya's activity leads the Dynamic Island / Lock Screen over other apps' lower-scored activities.
   static let relevanceScore: Double = 100

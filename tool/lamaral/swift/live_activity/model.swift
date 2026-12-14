@@ -1,7 +1,8 @@
 /// Freya whole-workout Live Activity: the wire model and the pure `sync` / `end` rules (health runbooks
 /// freya-live-activity-PLAN.md §5.1, §7). Foundation only, no availability, so it compiles in both targets and in
 /// the macOS logic harness (test/lamaral/live_activity/swift/logic_test.swift). Appended to RestAttributes.swift;
-/// the import is for the harness (the host already imports Foundation; HOST_IMPORTS allows it).
+/// the import is for the harness (the host already imports Foundation; HOST_IMPORTS allows it): an accepted
+/// deviation from "snippets carry no imports" (implementation review, 2026-12-14).
 import Foundation
 
 /// = Dart FreyaActivityPhase (raw values are the wire format).

@@ -18,19 +18,15 @@
 
 // Freya (lamaral fork) — see tool/lamaral and health runbooks/freya-live-activity-PLAN.md §4.3
 
-import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:wger/features/routines/notifications/workout_notification_controller.dart';
-import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/lamaral/feature_roster.dart';
-import 'package:wger/lamaral/lamaral.dart' show freyaDefaultRouteHandlers;
 import 'package:wger/lamaral/live_activity/activity.dart';
 import 'package:wger/lamaral/modules.dart';
-import 'package:wger/lamaral/router.dart';
 import 'package:wger/lamaral/surfaces.dart';
 
-/// The whole-workout Live Activity (decision D1): a gym-mode surface fed by hook H2, plus the `gym` link the
-/// activity opens. No settings tiles and no start work: H2 drives the surface.
+/// The whole-workout Live Activity (decision D1): a gym-mode surface fed by hook H2. No routes of its own (G's
+/// `gym` handler opens the link), no settings tiles and no start work: H2 drives the surface.
 class LiveActivityModule extends FreyaFeatureModule {
   const LiveActivityModule();
 
@@ -47,28 +43,12 @@ class LiveActivityModule extends FreyaFeatureModule {
     onOwnershipChanged: () => ref.container.read(workoutNotificationControllerProvider).update(),
   );
 
-  /// Overrides G's default `gym` handler (modules register after the defaults).
-  @override
-  void registerRoutes(FreyaRouter router) => router.register('gym', laGymRouteHandler);
+  // registerRoutes: none. The activity's link (`wger://freya/gym/<r>/<d>/<i>`) is G's default `gym` handler,
+  // whose _openGym already no-ops while gym mode is on screen (implementation review fix 9: the LA override
+  // added nothing).
 
   // lockScreenTexts: [] (contract v3 convention 5). The activity's lock content is dynamic and policed by the
   // byte caps + the sentinel-weight test, not by the reminder allow-list.
   // janitor: nothing reachable from Dart when off (the plugin is not compiled); iOS removes a leftover activity
   // within 12 h, or the next LA-on build's T0 cleanup ends it.
-}
-
-/// The `gym` link of the activity (`wger://freya/gym/<r>/<d>/<i>`): a no-op when gym mode is already showing
-/// that routine, day and iteration (the tap only brings Freya to the front); otherwise G's default handler
-/// (hydrate, resolve, open GymModeScreen / RoutineScreen / home).
-void laGymRouteHandler(Ref ref, NavigatorState navigator, FreyaTarget target) {
-  if (target is FreyaGymTarget && ref.read(gymModeVisibleProvider)) {
-    final s = ref.read(gymStateProvider);
-    if (s.isInitialized &&
-        s.routine.id == target.routineId &&
-        s.dayId == target.dayId &&
-        (target.iteration == null || s.iteration == target.iteration)) {
-      return;
-    }
-  }
-  freyaDefaultRouteHandlers()['gym']!(ref, navigator, target);
 }

@@ -80,12 +80,12 @@ void main() {
     expect(m.enabled, FreyaFeatures.liveActivity);
   });
 
-  test("M2 module routes: exactly 'gym', LA's handler", () {
+  test("M2 module routes: none, G's gym handler opens the activity's link (review fix 9)", () {
     final c = ProviderContainer.test();
     final router = _RecordingRouter(c.read(_refProvider));
     const LiveActivityModule().registerRoutes(router);
-    expect(router.kinds, ['gym']);
-    expect(router.handlers['gym'], same(laGymRouteHandler));
+    expect(router.kinds, isEmpty);
+    expect(freyaDefaultRouteHandlers().keys, contains('gym'));
   });
 
   test(
@@ -106,7 +106,10 @@ void main() {
     );
   });
 
-  group('gym handler in an app', () {
+  /// The activity's widgetURL goes to G's default `gym` handler (no LA override since review fix 9).
+  final gymHandler = freyaDefaultRouteHandlers()['gym']!;
+
+  group("the activity's link through G's gym handler, in an app", () {
     late List<RouteSettings> pushed;
     late GlobalKey<NavigatorState> navKey;
     final today = DateTime.now();
@@ -155,16 +158,18 @@ void main() {
       final ref = c.listen(_refProvider, (_, _) {}).read();
       c.read(gymStateProvider.notifier).initData(routine, 7, 2);
       c.read(gymModeVisibleProvider.notifier).set(true);
-      laGymRouteHandler(ref, navKey.currentState!, const FreyaGymTarget(3, 7, 2));
-      laGymRouteHandler(ref, navKey.currentState!, const FreyaGymTarget(3, 7));
+      gymHandler(ref, navKey.currentState!, const FreyaGymTarget(3, 7, 2));
+      gymHandler(ref, navKey.currentState!, const FreyaGymTarget(3, 7));
+      // another session while gym mode is on screen: also a no-op (the tap only brings Freya to the front)
+      gymHandler(ref, navKey.currentState!, const FreyaGymTarget(3, 7, 9));
       await settle(tester);
       expect(pushed, isEmpty);
     });
 
-    testWidgets("M6 delegates to G's resolver otherwise", (tester) async {
+    testWidgets("M6 otherwise G's resolver opens gym mode", (tester) async {
       final c = await pumpHost(tester);
       final ref = c.listen(_refProvider, (_, _) {}).read();
-      laGymRouteHandler(ref, navKey.currentState!, const FreyaGymTarget(3, 7, 2));
+      gymHandler(ref, navKey.currentState!, const FreyaGymTarget(3, 7, 2));
       await settle(tester);
       expect(pushed.single.name, GymModeScreen.routeName);
       final args = pushed.single.arguments! as GymModeArguments;
@@ -174,7 +179,7 @@ void main() {
       await settle(tester);
       pushed.clear();
       // unknown routine → home (nothing pushed)
-      laGymRouteHandler(ref, navKey.currentState!, const FreyaGymTarget(99, 7, 2));
+      gymHandler(ref, navKey.currentState!, const FreyaGymTarget(99, 7, 2));
       await settle(tester);
       expect(pushed, isEmpty);
       expect(c.read(gymModeVisibleProvider), isFalse);

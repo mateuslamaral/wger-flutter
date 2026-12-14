@@ -26,12 +26,17 @@ import 'package:wger/lamaral/strings.dart';
 
 bool _pt(String languageCode) => freyaIsPt(Locale(languageCode));
 
-/// "10 rep." / "10 reps"
-String laReps(String languageCode, num n) => _pt(languageCode) ? '$n rep.' : '$n reps';
+/// A count as written in the language: PT-BR decimal comma ("7,5"), EN point ("7.5"); integers as is.
+String _num(String languageCode, num n) => _pt(languageCode) ? '$n'.replaceAll('.', ',') : '$n';
+
+/// "10 rep." / "10 reps"; "7,5 rep." / "7.5 reps"
+String laReps(String languageCode, num n) =>
+    _pt(languageCode) ? '${_num(languageCode, n)} rep.' : '${_num(languageCode, n)} reps';
 
 /// "8–10 rep." / "8–10 reps"
-String laRepsRange(String languageCode, num a, num b) =>
-    _pt(languageCode) ? '$a–$b rep.' : '$a–$b reps';
+String laRepsRange(String languageCode, num a, num b) => _pt(languageCode)
+    ? '${_num(languageCode, a)}–${_num(languageCode, b)} rep.'
+    : '${_num(languageCode, a)}–${_num(languageCode, b)} reps';
 
 /// A warm-up set's label, in place of "Série X de Y" (owner decision 2026-12-14): "Aquecimento" / "Warm-up"
 String laWarmUp(String languageCode) => _pt(languageCode) ? 'Aquecimento' : 'Warm-up';

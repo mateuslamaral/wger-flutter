@@ -55,7 +55,8 @@ const kFinishedLinger = Duration(minutes: 10);
 /// A dismissed session stays hidden at most this long (= gym mode's own resume window, gym_state.dart).
 const kDismissTtl = DEFAULT_DURATION;
 
-/// UTF-8 bytes per string field, '…' included.
+/// UTF-8 bytes per string field as it travels in JSON (escapes counted: `"` → 2, a control char → 6), '…'
+/// included.
 const kLaStringMaxBytes = 160;
 
 /// The only ContentState fields that may carry a weight (== LockScreenPolicy: only activityExpanded shows it).
@@ -242,17 +243,21 @@ class FreyaActivityContent extends Equatable {
   List<Object?> get props => [attributes, state];
 }
 
-/// Grapheme-safe UTF-8 cap: whole grapheme clusters while bytes(kept) + 3 ('…') <= maxBytes, then '…'.
-/// A single cluster larger than the room left is dropped whole, so a ZWJ sequence is never split.
+/// UTF-8 bytes of [text] inside a JSON string (jsonEncode's escapes, without the quotes).
+int _jsonBytes(String text) => utf8.encode(jsonEncode(text)).length - 2;
+
+/// Grapheme-safe cap measured after JSON escaping: whole grapheme clusters while bytes(kept) + 3 ('…') <=
+/// maxBytes, then '…'. A single cluster larger than the room left is dropped whole, so a ZWJ sequence is never
+/// split.
 String freyaCapBytes(String text, [int maxBytes = kLaStringMaxBytes]) {
-  if (utf8.encode(text).length <= maxBytes) {
+  if (_jsonBytes(text) <= maxBytes) {
     return text;
   }
   final room = maxBytes - utf8.encode(_ellipsis).length;
   final out = StringBuffer();
   var used = 0;
   for (final cluster in text.characters) {
-    final n = utf8.encode(cluster).length;
+    final n = _jsonBytes(cluster);
     if (used + n > room) {
       break;
     }

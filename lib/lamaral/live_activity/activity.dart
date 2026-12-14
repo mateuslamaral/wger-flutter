@@ -33,8 +33,9 @@ import 'package:wger/lamaral/surfaces.dart';
 
 final _logger = Logger('Freya.liveActivity');
 
-/// flush() gives up after this (G also caps each surface's flush at 3 s).
-const kLaFlushTimeout = Duration(seconds: 5);
+/// flush() gives up after this, under G's 3 s per-surface cap (freyaSurfaceFlushTimeout), so the bridge's own
+/// timeout and log are the ones that fire.
+const kLaFlushTimeout = Duration(milliseconds: 2500);
 
 /// How the last sync attempt ended.
 enum _Outcome { none, shown, deferred, startFailed }
@@ -457,7 +458,7 @@ class FreyaWorkoutActivity extends FreyaWorkoutSurface {
     try {
       await drain().timeout(kLaFlushTimeout);
     } on TimeoutException {
-      _logger.warning('Live Activity flush timed out after ${kLaFlushTimeout.inSeconds} s');
+      _logger.warning('Live Activity flush timed out after ${kLaFlushTimeout.inMilliseconds} ms');
     }
   }
 
