@@ -113,6 +113,19 @@ enum FreyaLaRules {
     var at: TimeInterval
   }
 
+  /// What the plugin records after a successful request: the session, the device's boot time
+  /// (sysctl kern.boottime) and when. Absence only means "the person swiped it away" while all three still hold.
+  struct Started: Equatable {
+    var key: String
+    var bootTime: TimeInterval
+    var startedAt: TimeInterval
+  }
+
+  /// iOS ends an activity after at most 8 h; an older record says nothing about a swipe.
+  static let startedMaxAge: TimeInterval = 8 * 3600
+  /// kern.boottime moves slightly with clock adjustments; a reboot moves it by far more.
+  static let bootTolerance: TimeInterval = 60
+
   /// What `sync` does, in order: end `endIds` (.immediate), update `updateId` or request, persist, answer.
   struct SyncPlan: Equatable {
     /// started is answered only after a successful request ("request" here).
@@ -121,16 +134,16 @@ enum FreyaLaRules {
     var endIds: [String] = []
     var request = false
     var persistDismissed = false
-    var clearStartedKey = false
+    var clearStarted = false
     var clearDismissed = false
   }
 
   static func sync(
     key: String, enabled: Bool, dismissed: Dismissed?, now: TimeInterval, activities: [Live],
-    startedKey: String?, foreground: Bool, appActive: Bool
+    started: Started?, bootTime: TimeInterval, foreground: Bool, appActive: Bool
   ) -> SyncPlan {
-    // 2. Live Activities switched off for the app
-    guard enabled else { return SyncPlan(status: "disabled") }
+    // 2. Live Activities switched off for the app: forget what we started, so a re-enabled session requests anew
+    guard enabled else { return SyncPlan(status: "disabled", clearStarted: started != nil) }
     // 3. A dismissed session stays away for dismissTtl, unless finish/abandon cleared it
     var clearDismissed = false
     if let d = dismissed {
@@ -148,21 +161,33 @@ enum FreyaLaRules {
       endIds += mine.dropFirst().map { $0.id }
       return SyncPlan(status: "updated", updateId: first.id, endIds: endIds, clearDismissed: clearDismissed)
     }
-    // 5. Dismissal by absence: we started this session and nobody of ours ended it, yet it's gone
-    if startedKey == key {
-      return SyncPlan(
-        status: "dismissed", endIds: endIds, persistDismissed: true, clearStartedKey: true)
+    // 5. Dismissal by absence: we started this session and nobody of ours ended it, yet it's gone. Not when the
+    //    phone rebooted since, the record is older than iOS's 8 h limit, or iOS ended it (an .ended activity of
+    //    this session is still listed): then the record is stale and is dropped.
+    var clearStarted = false
+    if let st = started, st.key == key {
+      let rebooted = abs(st.bootTime - bootTime) > bootTolerance
+      let tooOld = now - st.startedAt > startedMaxAge
+      let systemEnded = activities.contains { $0.ended && $0.key == key }
+      if !(rebooted || tooOld || systemEnded) {
+        return SyncPlan(
+          status: "dismissed", endIds: endIds, persistDismissed: true, clearStarted: true,
+          clearDismissed: clearDismissed)
+      }
+      clearStarted = true
     }
     // 6. Never request in the background (Dart's view and UIKit's)
     guard foreground && appActive else {
-      return SyncPlan(status: "notStarted", endIds: endIds, clearDismissed: clearDismissed)
+      return SyncPlan(
+        status: "notStarted", endIds: endIds, clearStarted: clearStarted, clearDismissed: clearDismissed)
     }
     // 7. Request; a lingering finished card ("Treino concluído") of an earlier session goes first
     endIds += activities.filter { $0.ended }.map { $0.id }
-    return SyncPlan(status: "request", endIds: endIds, request: true, clearDismissed: clearDismissed)
+    return SyncPlan(
+      status: "request", endIds: endIds, request: true, clearStarted: clearStarted, clearDismissed: clearDismissed)
   }
 
-  /// `end`: startedKey is removed first (so our own end is never read as a dismissal); finish/abandon also
+  /// `end`: the started record is removed first (so our own end is never read as a dismissal); finish/abandon also
   /// forget a dismissal (the same day + iteration may run again).
   static func endClearsDismissed(reason: String) -> Bool {
     reason == "finished" || reason == "abandoned"

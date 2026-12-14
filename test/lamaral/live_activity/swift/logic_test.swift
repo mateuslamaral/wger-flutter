@@ -16,14 +16,20 @@ func expect(_ ok: Bool, _ what: String, line: Int = #line) {
 typealias R = FreyaLaRules
 let now: TimeInterval = 1_800_000_000
 let key = "r1:d2:i3"
+let boot: TimeInterval = 1_799_990_000
+
+/// A started record of [k], made [ago] seconds before `now`, at boot time [bootAt].
+func rec(_ k: String = key, ago: TimeInterval = 600, bootAt: TimeInterval = boot) -> R.Started {
+  R.Started(key: k, bootTime: bootAt, startedAt: now - ago)
+}
 
 func plan(
-  enabled: Bool = true, dismissed: R.Dismissed? = nil, activities: [R.Live] = [], started: String? = nil,
+  enabled: Bool = true, dismissed: R.Dismissed? = nil, activities: [R.Live] = [], started: R.Started? = nil,
   foreground: Bool = true, appActive: Bool = true
 ) -> R.SyncPlan {
   R.sync(
-    key: key, enabled: enabled, dismissed: dismissed, now: now, activities: activities, startedKey: started,
-    foreground: foreground, appActive: appActive)
+    key: key, enabled: enabled, dismissed: dismissed, now: now, activities: activities, started: started,
+    bootTime: boot, foreground: foreground, appActive: appActive)
 }
 
 func stateMap(_ title: String = "Supino") -> [String: Any] {
@@ -44,7 +50,10 @@ struct LogicTest {
     expect(FreyaLaCodec.maxEncodedBytes == 3500, "maxEncodedBytes == kLaMaxEncodedBytes")
 
     // step 2: disabled first
-    expect(plan(enabled: false, started: key).status == "disabled", "disabled wins")
+    let off = plan(enabled: false, started: rec())
+    expect(off.status == "disabled", "disabled wins")
+    expect(off.clearStarted, "disabled clears the started record (fix 3: re-enabled → requests anew)")
+    expect(!plan(enabled: false).clearStarted, "disabled without a record clears nothing")
 
     // step 3: dismissed within the TTL → dismissed; expired → cleared and started
     expect(plan(dismissed: .init(key: key, at: now - 60)).status == "dismissed", "dismissed honoured")
@@ -64,9 +73,31 @@ struct LogicTest {
       "update works in the background (T16)")
 
     // step 5: dismissal by absence
-    let absent = plan(activities: [], started: key, foreground: false)
-    expect(absent.status == "dismissed" && absent.persistDismissed && absent.clearStartedKey, "absence → dismissed (B21)")
-    expect(plan(activities: [], started: "r9:d9:i9").status == "request", "another startedKey isn't absence")
+    let absent = plan(activities: [], started: rec(), foreground: false)
+    expect(absent.status == "dismissed" && absent.persistDismissed && absent.clearStarted, "absence → dismissed (B21)")
+    expect(plan(activities: [], started: rec("r9:d9:i9")).status == "request", "another session's record isn't absence")
+    let absentExpired = plan(
+      dismissed: .init(key: "r9:d9:i9", at: now - R.dismissTtl - 1), activities: [], started: rec(), foreground: false)
+    expect(absentExpired.status == "dismissed" && absentExpired.clearDismissed,
+      "step 5 keeps clearDismissed for an expired entry (fix 9)")
+
+    // review fix 3: absence is not a dismissal after a reboot, past 8 h, or when iOS ended it
+    let rebooted = plan(activities: [], started: rec(bootAt: boot - 3600))
+    expect(rebooted.status == "request" && rebooted.clearStarted, "reboot since the request → no dismissal, request")
+    let rebootedBg = plan(activities: [], started: rec(bootAt: boot + 7200), foreground: false)
+    expect(rebootedBg.status == "notStarted" && rebootedBg.clearStarted && !rebootedBg.persistDismissed,
+      "reboot, background → notStarted, record dropped")
+    expect(plan(activities: [], started: rec(bootAt: boot + 30)).status == "dismissed",
+      "boot time jitter (< 60 s) is not a reboot")
+    let old = plan(activities: [], started: rec(ago: R.startedMaxAge + 1))
+    expect(old.status == "request" && old.clearStarted, "record older than 8 h → no dismissal")
+    expect(plan(activities: [], started: rec(ago: R.startedMaxAge - 60)).status == "dismissed", "7 h 59 → still absence")
+    let sysEnded = plan(activities: [.init(id: "x", key: key, ended: true)], started: rec())
+    expect(sysEnded.status == "request" && sysEnded.clearStarted && sysEnded.endIds == ["x"],
+      "iOS ended it (.ended listed) → no dismissal, the ended card goes, request")
+    expect(plan(activities: [.init(id: "x", key: "r9:d9:i9", ended: true)], started: rec()).status == "dismissed",
+      "another session's ended card doesn't excuse the absence")
+    expect(R.startedMaxAge == 8 * 3600 && R.bootTolerance == 60, "constants")
 
     // step 6: never request in the background
     expect(plan(foreground: false).status == "notStarted", "Dart background → notStarted")
@@ -76,8 +107,6 @@ struct LogicTest {
     // step 7: request; a lingering finished card goes first
     let fresh = plan(activities: [.init(id: "old", key: key, ended: true)])
     expect(fresh.status == "request" && fresh.request && fresh.endIds == ["old"], "request after ending the ended card")
-    let ended = plan(activities: [.init(id: "old", key: key, ended: true)], started: key)
-    expect(ended.status == "dismissed", "ended-but-lingering is not live: absence still applies")
 
     // end rules
     expect(R.endClearsDismissed(reason: "finished") && R.endClearsDismissed(reason: "abandoned"), "finish/abandon clear")

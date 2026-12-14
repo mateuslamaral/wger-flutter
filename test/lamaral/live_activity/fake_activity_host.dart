@@ -28,6 +28,8 @@ import 'package:flutter/services.dart';
 import 'package:wger/lamaral/live_activity/protocol.dart';
 
 const _dismissTtlSeconds = 5 * 3600;
+const _startedMaxAgeSeconds = 8 * 3600;
+const _bootToleranceSeconds = 60;
 
 class FakeActivity {
   FakeActivity(this.id, this.key, this.state, {this.staleDate});
@@ -50,7 +52,12 @@ class FakeActivityHost {
   final double Function() now;
 
   final activities = <FakeActivity>[];
-  String? startedKey;
+
+  /// FreyaLaRules.Started: the session, the boot time and when it was requested.
+  ({String key, double boot, double at})? started;
+
+  /// sysctl kern.boottime (epoch seconds); a reboot changes it.
+  double bootTime = 1000;
   ({String key, double at})? dismissed;
   bool enabled = true;
   bool appActive = true;
@@ -68,10 +75,24 @@ class FakeActivityHost {
   final statuses = <String>[];
   int _ids = 0;
 
-  /// A killed process left this behind: a live activity for [key] and startedKey.
+  String? get startedKey => started?.key;
+
+  /// A killed process left this behind: a live activity for [key] and its started record.
   void seedLeftover(String key) {
     activities.add(FakeActivity('left${_ids++}', key, null));
-    startedKey = key;
+    started = (key: key, boot: bootTime, at: now());
+  }
+
+  /// The phone restarts: every activity is gone, the boot time moves (UserDefaults survive).
+  void simulateReboot() {
+    activities.clear();
+    bootTime += 3600;
+  }
+
+  /// Live Activities switched off for the app in iOS Settings: iOS removes ours.
+  void simulateDisable() {
+    enabled = false;
+    activities.clear();
   }
 
   /// The person swipes the live activity away while the app is suspended (no observer runs).
@@ -86,7 +107,7 @@ class FakeActivityHost {
     for (final a in activities.where((a) => a.live)) {
       a.activityState = 'dismissed';
       dismissed = (key: a.key, at: now());
-      startedKey = null;
+      started = null;
     }
   }
 
@@ -122,6 +143,7 @@ class FakeActivityHost {
     final foreground = args['foreground']! as bool;
     // 2.
     if (!enabled) {
+      started = null;
       return kLaStatusDisabled;
     }
     // 3.
@@ -150,10 +172,16 @@ class FakeActivityHost {
       return kLaStatusUpdated;
     }
     // 5.
-    if (startedKey == key) {
-      dismissed = (key: key, at: now());
-      startedKey = null;
-      return kLaStatusDismissed;
+    final st = started;
+    if (st != null && st.key == key) {
+      final rebooted = (st.boot - bootTime).abs() > _bootToleranceSeconds;
+      final tooOld = now() - st.at > _startedMaxAgeSeconds;
+      final systemEnded = activities.any((a) => a.activityState == 'ended' && a.key == key);
+      started = null;
+      if (!(rebooted || tooOld || systemEnded)) {
+        dismissed = (key: key, at: now());
+        return kLaStatusDismissed;
+      }
     }
     // 6.
     if (!foreground || !appActive) {
@@ -173,14 +201,14 @@ class FakeActivityHost {
     activities.add(
       FakeActivity('a${_ids++}', key, state, staleDate: args['staleDate'] as double?),
     );
-    startedKey = key;
+    started = (key: key, boot: bootTime, at: now());
     return kLaStatusStarted;
   }
 
   void _end(Map<String, Object?> args) {
     ends.add(args);
     final reason = args['reason'];
-    startedKey = null;
+    started = null;
     if (reason == kLaReasonFinished || reason == kLaReasonAbandoned) {
       dismissed = null;
     }

@@ -729,6 +729,81 @@ void main() {
       });
     });
 
+    test('B26 reboot mid-workout: the gone activity is not a dismissal (review fix 3)', () {
+      fa((async) {
+        useHost();
+        final f = LaFixture();
+        f.onPage(f.logs[0]);
+        final a = FreyaWorkoutActivity(isIOS: true);
+        a.onState(f.snap());
+        async.flushMicrotasks();
+        expect(host.statuses, [kLaStatusStarted]);
+        host.simulateReboot();
+        async.elapse(const Duration(minutes: 3));
+        // a new process restores the workout
+        final b = FreyaWorkoutActivity(isIOS: true);
+        f.onPage(f.logs[1]);
+        b.onState(f.snap());
+        async.flushMicrotasks();
+        expect(host.statuses.last, kLaStatusStarted);
+        expect(host.dismissed, isNull);
+        expect(host.live.length, 1);
+        b.onState(f.snap(visible: false));
+        async.flushMicrotasks();
+      });
+    });
+
+    test('B27 Live Activities off then on mid-workout: requested anew (review fix 3)', () {
+      fa((async) {
+        useHost();
+        final f = LaFixture();
+        f.onPage(f.logs[0]);
+        final a = FreyaWorkoutActivity(isIOS: true);
+        a.onState(f.snap());
+        async.flushMicrotasks();
+        host.simulateDisable();
+        a.onState(f.snap(inForeground: false, resumed: false));
+        f.onPage(f.logs[1]);
+        a.onState(f.snap());
+        async.flushMicrotasks();
+        expect(host.statuses.last, kLaStatusDisabled);
+        expect(host.startedKey, isNull);
+        host.enabled = true;
+        a.onState(f.snap(inForeground: false, resumed: false));
+        f.onPage(f.logs[2]);
+        a.onState(f.snap());
+        async.flushMicrotasks();
+        expect(host.statuses.last, kLaStatusStarted);
+        expect(host.dismissed, isNull);
+        expect(host.requests, 2);
+        a.onState(f.snap(visible: false));
+        async.flushMicrotasks();
+      });
+    });
+
+    test('B28 iOS ended it (8 h limit, card still listed): not a dismissal (review fix 3)', () {
+      fa((async) {
+        useHost();
+        final f = LaFixture();
+        f.onPage(f.logs[0]);
+        final a = FreyaWorkoutActivity(isIOS: true);
+        a.onState(f.snap());
+        async.flushMicrotasks();
+        host.live.single.activityState = 'ended';
+        f.onPage(f.logs[1]);
+        a.onState(f.snap(inForeground: false, resumed: false));
+        async.flushMicrotasks();
+        expect(host.statuses.last, kLaStatusNotStarted);
+        expect(host.dismissed, isNull);
+        a.onState(f.snap());
+        async.flushMicrotasks();
+        expect(host.statuses.last, kLaStatusStarted);
+        expect(host.live.length, 1);
+        a.onState(f.snap(visible: false));
+        async.flushMicrotasks();
+      });
+    });
+
     test('B24 dismissed entry expires after 5 h', () {
       fa((async) {
         useHost();

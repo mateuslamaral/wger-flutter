@@ -5,7 +5,7 @@
 final class FreyaWorkoutActivityPlugin: NSObject, FlutterPlugin {
   static let pluginKey = "FreyaWorkoutActivityPlugin"
   static let channelName = "org.lamaral.freya/workout_activity"
-  static let startedDefaultsKey = "org.lamaral.freya.la.startedKey"
+  static let startedDefaultsKey = "org.lamaral.freya.la.started"  // {key: String, boot: Double, at: Double}
   static let dismissedDefaultsKey = "org.lamaral.freya.la.dismissed"  // {key: String, at: Double}
   static let dismissTtl: TimeInterval = 5 * 3600  // == DEFAULT_DURATION (checked)
   static let maxEncodedBytes = FreyaLaCodec.maxEncodedBytes
@@ -66,6 +66,27 @@ final class FreyaWorkoutActivityPlugin: NSObject, FlutterPlugin {
     defaults.set(["key": key, "at": Date().timeIntervalSince1970], forKey: dismissedDefaultsKey)
   }
 
+  private static func storedStarted() -> FreyaLaRules.Started? {
+    guard let d = defaults.dictionary(forKey: startedDefaultsKey), let key = d["key"] as? String,
+      let boot = d["boot"] as? Double, let at = d["at"] as? Double
+    else { return nil }
+    return FreyaLaRules.Started(key: key, bootTime: boot, startedAt: at)
+  }
+
+  private static func persistStarted(_ key: String) {
+    defaults.set(
+      ["key": key, "boot": bootTime(), "at": Date().timeIntervalSince1970], forKey: startedDefaultsKey)
+  }
+
+  /// sysctl kern.boottime in epoch seconds (0 if unreadable: then a reboot is simply not detected).
+  static func bootTime() -> TimeInterval {
+    var tv = timeval()
+    var size = MemoryLayout<timeval>.size
+    var mib: [Int32] = [CTL_KERN, KERN_BOOTTIME]
+    guard sysctl(&mib, 2, &tv, &size, nil, 0) == 0 else { return 0 }
+    return TimeInterval(tv.tv_sec) + TimeInterval(tv.tv_usec) / 1_000_000
+  }
+
   @MainActor private func isAppActive() -> Bool { UIApplication.shared.applicationState == .active }
 
   @MainActor private func sync(_ args: [String: Any]) async -> Any {
@@ -94,12 +115,12 @@ final class FreyaWorkoutActivityPlugin: NSObject, FlutterPlugin {
     let plan = FreyaLaRules.sync(
       key: fixed.sessionKey, enabled: ActivityAuthorizationInfo().areActivitiesEnabled,
       dismissed: Self.storedDismissed(), now: Date().timeIntervalSince1970, activities: infos,
-      startedKey: Self.defaults.string(forKey: Self.startedDefaultsKey), foreground: foreground,
+      started: Self.storedStarted(), bootTime: Self.bootTime(), foreground: foreground,
       appActive: isAppActive())
 
     if plan.clearDismissed { Self.defaults.removeObject(forKey: Self.dismissedDefaultsKey) }
     if plan.persistDismissed { Self.persistDismissed(fixed.sessionKey) }
-    if plan.clearStartedKey { Self.defaults.removeObject(forKey: Self.startedDefaultsKey) }
+    if plan.clearStarted { Self.defaults.removeObject(forKey: Self.startedDefaultsKey) }
     for activity in all where plan.endIds.contains(activity.id) {
       endingByApp.insert(activity.id)
       await activity.end(nil, dismissalPolicy: .immediate)
@@ -114,7 +135,7 @@ final class FreyaWorkoutActivityPlugin: NSObject, FlutterPlugin {
     do {
       let activity = try Activity.request(
         attributes: FreyaWorkoutAttributes(fixed), content: content, pushType: nil)
-      Self.defaults.set(fixed.sessionKey, forKey: Self.startedDefaultsKey)
+      Self.persistStarted(fixed.sessionKey)
       observe(activity)
       return ["status": "started"]
     } catch is ActivityAuthorizationError {
