@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Freya test harness (health repo runbooks/freya-groundwork-PLAN.md §G3, contract v3 convention 8).
-# usage: tool/lamaral/test.sh [all|py|apply|analyze|leak|drift|core|swift [<feature>]|suite|verify-known|reminders|live_activity|widget]
-#        (default: all = py → verify-known → apply → analyze → leak → swift → suite → drift)
+# usage: tool/lamaral/test.sh [all|py|apply|analyze|leak|drift|core|swift [<feature>]|checks|suite|verify-known|reminders|live_activity|widget]
+#        (default: all = py → verify-known → apply → analyze → leak → swift → checks → suite → drift)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -123,6 +123,16 @@ mode_swift() {
   echo "== swift OK"
 }
 
+mode_checks() {
+  # Every feature's extra checks (they work on the on and the off tree); `test.sh <feature>` runs one of them.
+  local f
+  for f in "${FEATURES[@]}"; do
+    [ -f "tool/lamaral/checks/$f.sh" ] || continue
+    bash "tool/lamaral/checks/$f.sh" || die "checks/$f.sh"
+  done
+  echo "== checks OK"
+}
+
 mode_suite() {
   need_flutter
   mkdir -p build/lamaral
@@ -161,7 +171,7 @@ mode_feature() {
 
 cmd=${1:-all}
 case "$cmd" in
-  all) mode_py; mode_verify_known; mode_apply; mode_analyze; mode_leak; mode_swift; mode_suite; mode_drift
+  all) mode_py; mode_verify_known; mode_apply; mode_analyze; mode_leak; mode_swift; mode_checks; mode_suite; mode_drift
        echo "== all OK" ;;
   py) mode_py ;;
   apply) mode_apply ;;
@@ -170,8 +180,9 @@ case "$cmd" in
   drift) mode_drift ;;
   core) mode_core ;;
   swift) mode_swift "${2:-}" ;;
+  checks) mode_checks ;;
   suite) mode_suite ;;
   verify-known) mode_verify_known ;;
   reminders|live_activity|widget) mode_feature "$cmd" ;;
-  *) echo "usage: $0 [all|py|apply|analyze|leak|drift|core|swift [<feature>]|suite|verify-known|reminders|live_activity|widget]" >&2; exit 2 ;;
+  *) echo "usage: $0 [all|py|apply|analyze|leak|drift|core|swift [<feature>]|checks|suite|verify-known|reminders|live_activity|widget]" >&2; exit 2 ;;
 esac
