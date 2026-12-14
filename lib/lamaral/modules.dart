@@ -24,6 +24,7 @@ import 'package:wger/lamaral/live_activity/module.dart';
 import 'package:wger/lamaral/reminders/module.dart';
 import 'package:wger/lamaral/router.dart';
 import 'package:wger/lamaral/surfaces.dart';
+import 'package:wger/lamaral/widget/module.dart';
 
 /// One per feature, in `lib/lamaral/<f>/module.dart` as `const <F>Module()`. Every member has a no-op default,
 /// so a later plan can add a capability without breaking others.
@@ -79,6 +80,7 @@ List<FreyaFeatureModule> get freyaModules => [
   // Feature module lines go here.
   const RemindersModule(),
   const LiveActivityModule(),
+  const WidgetModule(),
 ];
 
 /// Tests override the module list here; tearDown resets it to null.
