@@ -244,11 +244,21 @@ class FakeWidgetChannel implements FreyaWidgetChannel {
   FreyaWidgetSnapshot? get last =>
       writes.isEmpty ? null : FreyaWidgetSnapshot.tryParse(writes.last);
 
+  /// `read` answers PROTECTED_DATA_UNAVAILABLE (locked) while true.
+  bool readLocked = false;
+
+  /// When set, `write` waits for it after recording the call (an in-flight write, C4).
+  Completer<void>? writeGate;
+
   @override
   Future<FreyaWriteResult> write(String json) async {
     calls.add('write');
     if (missingPlugin) {
       return FreyaWriteResult.unavailable;
+    }
+    final gate = writeGate;
+    if (gate != null) {
+      await gate.future;
     }
     writes.add(json);
     if (writeResult == FreyaWriteResult.written) {
@@ -258,9 +268,12 @@ class FakeWidgetChannel implements FreyaWidgetChannel {
   }
 
   @override
-  Future<String?> read() async {
+  Future<FreyaReadResult> read() async {
     calls.add('read');
-    return missingPlugin ? null : stored;
+    if (readLocked) {
+      return (definite: false, text: null);
+    }
+    return (definite: true, text: missingPlugin ? null : stored);
   }
 
   @override

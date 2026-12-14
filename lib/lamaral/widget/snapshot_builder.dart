@@ -430,7 +430,7 @@ int _bytes(String s) => utf8.encode(s).length;
 
 /// ≤ kFreyaWidgetMaxBytes (plan §5.2): 1. drop exercise names from the farthest future days first (raising `more`;
 /// today's and earlier days' names are kept);
-/// 2. drop days beyond today + 6; 3. pending without days (impossible with the caps).
+/// 2. drop days beyond today + 7 (N1: tomorrow still sees a full week ahead); 3. pending without days (impossible with the caps).
 String encodeWithinBudget(FreyaWidgetSnapshot s, {required DateTime today}) {
   var cur = s;
   var json = cur.encode();
@@ -451,7 +451,7 @@ String encodeWithinBudget(FreyaWidgetSnapshot s, {required DateTime today}) {
       return json;
     }
   }
-  final limit = freyaYmd(_add(_d(today), 6));
+  final limit = freyaYmd(_add(_d(today), 7));
   cur = cur.copyWith(
     days: [
       for (final d in days)

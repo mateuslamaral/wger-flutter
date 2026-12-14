@@ -40,6 +40,9 @@ enum FreyaWriteResult {
   failed,
 }
 
+/// `read`'s answer: `definite` false = the file could not be read right now (protected data unavailable).
+typedef FreyaReadResult = ({bool definite, String? text});
+
 @immutable
 class FreyaPlacedWidget {
   const FreyaPlacedWidget({required this.kind, required this.family, required this.showWeight});
@@ -59,6 +62,9 @@ final class FreyaWidgetConfigsOk extends FreyaWidgetConfigs {
   const FreyaWidgetConfigsOk(this.widgets);
 
   final List<FreyaPlacedWidget> widgets;
+
+  /// Placed Freya widgets (any family).
+  int get placed => widgets.where((w) => w.kind == freyaWidgetKind).length;
 
   /// Some placed Freya widget has "Mostrar peso" on.
   bool get wantsWeight => widgets.any((w) => w.kind == freyaWidgetKind && w.showWeight);
@@ -101,14 +107,16 @@ class FreyaWidgetChannel {
     }
   }
 
-  /// The file's text; null if absent, unreadable or the plugin is absent.
-  Future<String?> read() async {
+  /// The file's text (null: absent, unreadable or the plugin is absent). Not `definite` while
+  /// protected data is unavailable (locked): the file may exist, its content is unknown, so nothing may be merged
+  /// with "no previous snapshot" yet.
+  Future<FreyaReadResult> read() async {
     try {
-      return await _channel.invokeMethod<String>('read');
+      return (definite: true, text: await _channel.invokeMethod<String>('read'));
     } on MissingPluginException {
-      return null;
-    } on PlatformException {
-      return null;
+      return (definite: true, text: null);
+    } on PlatformException catch (e) {
+      return (definite: e.code != 'PROTECTED_DATA_UNAVAILABLE', text: null);
     }
   }
 

@@ -18,13 +18,16 @@
 
 // Freya (lamaral fork) — see tool/lamaral and health runbooks/freya-widget-PLAN.md §5.5 (S1–S14)
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wger/core/network/auth_notifier.dart';
 import 'package:wger/core/network/auth_state.dart';
 import 'package:wger/features/measurements/models/measurement_entry.dart';
+import 'package:wger/features/routines/providers/routines_notifier.dart';
 import 'package:wger/lamaral/widget/snapshot.dart';
 import 'package:wger/lamaral/widget/snapshot_builder.dart';
 import 'package:wger/lamaral/widget/widget_channel.dart';
@@ -284,7 +287,19 @@ void main() {
   syncTest('S12 never read (background engine) → no channel calls', (a) {
     final h = WidgetHarness(a, start: false);
     h.debounce();
+    // N7: the rest of the app is alive (auth, routines listened) and its inputs keep changing for minutes —
+    // still nothing touches the channel.
+    h.c.listen(authProvider, (_, _) {});
+    h.c.listen(routinesRiverpodProvider, (_, _) {});
+    h.settle();
+    h.authStub.setAuth(loggedIn(user: '2'));
+    h.routinesStub.set([planned(12, day(2026, 12, 1), day(2027, 2, 20))]);
+    h.c.read(zoneProvider.notifier).set('Europe/Lisbon');
+    h.settle(const Duration(minutes: 11));
+    h.authStub.setAuth(loggedOut);
+    h.debounce();
     expect(h.channel.calls, isEmpty);
+    expect(h.measurements.watches, 0);
     h.dispose();
   });
 
@@ -324,6 +339,128 @@ void main() {
     expect(h.routinesStub.fetched, [12]);
     expect(h.channel.count('write'), 2, reason: 'forced');
     expect(h.c.read(freyaWidgetStatusProvider).lastWrite, isNotNull);
+    h.dispose();
+  });
+
+  // --- implementation-review fixes (build 09) -----------------------------------------------------------------------
+
+  syncTest('S15 (C3) a locked read is retried, never treated as "no file"', (a) {
+    final prev = snap(owner: ownerX, fetchedAt: 4242);
+    final ch = FakeWidgetChannel(stored: prev.encode())..readLocked = true;
+    final h = WidgetHarness(
+      a,
+      online: false,
+      channel: ch,
+      routines: [planned(12, day(2026, 12, 1), day(2027, 2, 22), hydrated: false)],
+    );
+    h.debounce();
+    expect(ch.count('write'), 0, reason: 'no write merged with an unknown previous file');
+    ch.readLocked = false;
+    h.sync.handleResume();
+    h.debounce();
+    final s = ch.last!;
+    expect(
+      s.daysState,
+      FreyaDaysState.hydrated,
+      reason: 'the carried days survive the locked read',
+    );
+    expect(s.daysFetchedAt, 4242);
+    h.dispose();
+  });
+
+  syncTest('S16 (C4) logout during an in-flight write forgets that write', (a) {
+    final ch = FakeWidgetChannel();
+    final h = WidgetHarness(a, channel: ch);
+    ch.writeGate = Completer<void>();
+    h.debounce();
+    expect(ch.count('write'), 1, reason: 'in flight');
+    h.authStub.setAuth(loggedOut);
+    h.settle();
+    ch.writeGate!.complete();
+    ch.writeGate = null;
+    h.settle();
+    expect(ch.calls.last, 'clear');
+    expect(
+      h.c.read(freyaWidgetStatusProvider).lastWrite,
+      isNull,
+      reason: 'no "written" after the logout',
+    );
+    // Same account again, offline-like (hydration fails), routine not hydrated: nothing from before the logout
+    // may be carried into the new file.
+    h.routinesStub.failWith = const SocketException('offline');
+    h.routinesStub.set([planned(12, day(2026, 12, 1), day(2027, 2, 22), hydrated: false)]);
+    h.authStub.setAuth(loggedIn());
+    h.debounce();
+    expect(ch.last!.daysState, FreyaDaysState.pending);
+    expect(ch.last!.days, isEmpty);
+    h.dispose();
+  });
+
+  syncTest('S17 (C5) configurations asked again ~5 s after a resume', (a) {
+    final ch = FakeWidgetChannel(configs: placed());
+    final h = WidgetHarness(a, channel: ch);
+    h.debounce();
+    h.sync.handleResume();
+    h.debounce(); // the resume write (no weight yet)
+    expect(h.measurements.watches, 0);
+    ch.configs = placed(weight: true); // WidgetKit reports the "Mostrar peso" edit late
+    h.settle(const Duration(seconds: 3)); // t+6 s: the re-query
+    h.debounce();
+    expect(h.measurements.watches, 1, reason: 'the late toggle is seen without another resume');
+    h.dispose();
+  });
+
+  syncTest('S18 (C5) no weight in the file + a placed widget → the 60 s cache is bypassed', (a) {
+    final ch = FakeWidgetChannel(configs: placed());
+    final h = WidgetHarness(a, channel: ch);
+    h.debounce();
+    expect(ch.last!.weight, isNull);
+    ch.configs = placed(weight: true);
+    h.settle(const Duration(seconds: 10)); // well inside configsMaxAge
+    h.routinesStub.set([planned(12, day(2026, 12, 1), day(2027, 2, 20))]);
+    h.debounce();
+    expect(h.measurements.watches, 1);
+    h.dispose();
+  });
+
+  syncTest('S19 (C6) offline with in-memory days still dates them (stale rule)', (a) {
+    final h = WidgetHarness(a, online: false);
+    h.debounce();
+    final s = h.channel.last!;
+    expect(s.daysState, FreyaDaysState.hydrated);
+    expect(s.daysFetchedAt, t0.millisecondsSinceEpoch ~/ 1000);
+    h.dispose();
+  });
+
+  syncTest('S20 (N3) no Freya widget placed → the file is cleared, nothing written', (a) {
+    final ch = FakeWidgetChannel(
+      stored: snap(owner: ownerX).encode(),
+      configs: const FreyaWidgetConfigsOk([]),
+    );
+    final h = WidgetHarness(a, channel: ch);
+    h.debounce();
+    h.routinesStub.set([planned(12, day(2026, 12, 1), day(2027, 2, 20))]);
+    h.debounce();
+    expect(ch.count('write'), 0);
+    expect(ch.count('clear'), 1, reason: 'once, not per change');
+    expect(ch.stored, isNull);
+    ch.configs = placed();
+    h.sync.handleResume();
+    h.debounce();
+    expect(ch.count('write'), 1, reason: 'a placed widget brings the writes back');
+    h.dispose();
+  });
+
+  syncTest('S21 (security F2) cold start straight into loggedOut clears once', (a) {
+    final ch = FakeWidgetChannel(stored: snap(owner: ownerX).encode());
+    final h = WidgetHarness(a, auth: loggedOut, channel: ch);
+    h.debounce();
+    expect(ch.count('clear'), 1);
+    expect(ch.stored, isNull);
+    h.authStub.setAuth(loggedOut);
+    h.debounce();
+    expect(ch.count('clear'), 1, reason: 'once per process');
+    expect(ch.count('write'), 0);
     h.dispose();
   });
 }

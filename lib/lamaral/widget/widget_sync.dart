@@ -150,6 +150,10 @@ class FreyaWidgetSync {
   static const rehydrateAfter = Duration(minutes: 10);
   static const configsMaxAge = Duration(seconds: 60);
 
+  /// A second configurations query after a resume: WidgetKit may report an "Editar widget" change (Mostrar peso)
+  /// only a moment after the app comes back.
+  static const resumeRequery = Duration(seconds: 5);
+
   final Ref _ref;
   final FreyaWidgetChannel? _channelOverride;
   final Future<String?> Function() _deviceZoneOf;
@@ -168,6 +172,13 @@ class FreyaWidgetSync {
   /// The last AsyncData status was loggedIn (writes allowed).
   bool _writable = false;
   Timer? _debounce;
+  Timer? _requery;
+
+  /// A cold start straight into loggedOut cleared the file once (security review F2).
+  bool _clearedLoggedOutAtStart = false;
+
+  /// The file was cleared because no Freya widget is placed (N3); reset when one is placed again.
+  bool _clearedNoWidgets = false;
 
   /// Bumped by every clear: work started before it never writes afterwards.
   int _gen = 0;
@@ -244,6 +255,7 @@ class FreyaWidgetSync {
   void dispose() {
     _disposed = true;
     _debounce?.cancel();
+    _requery?.cancel();
     _life?.dispose();
     _closeWeight();
   }
@@ -270,6 +282,11 @@ class FreyaWidgetSync {
         if (_owner != null) {
           _clearNow('logged out');
           _owner = null;
+        } else if (!_clearedLoggedOutAtStart) {
+          // Security review F2 (plan §17.5): a process whose first status is loggedOut never saw an owner, but the
+          // file may still hold the last account's routine and weight. Clear it once per process.
+          _clearedLoggedOutAtStart = true;
+          _clearNow('logged out at start');
         }
       case AuthStatus.appUpdateRequired ||
           AuthStatus.serverUpdateRequired ||
@@ -318,19 +335,23 @@ class FreyaWidgetSync {
   /// unless [resume] finds the last fetch ≥ 10 min old (the trainer's web edits never arrive through PowerSync).
   void _maybeHydrate({bool resume = false}) {
     final routines = _ref.read(routinesRiverpodProvider).value?.routines;
-    if (routines == null || !_ref.read(networkStatusProvider)) {
+    if (routines == null) {
       return;
     }
     final now = clock.now();
     final sel = selectFreyaRoutine(routines, freyaDayIn(now, _zone()));
     final r = sel.routine;
     final id = r?.id;
-    if (r == null || id == null || _inFlight.contains(id)) {
+    if (r == null || id == null) {
       return;
     }
     if (r.isHydrated) {
-      // Plan data lives only in memory (REST): hydrated in this process means fetched in this process.
+      // Plan data lives only in memory (REST): hydrated in this process means fetched in this process. Set before
+      // the network check (C6): offline, the days still have an age (the widget's stale rule needs it).
       _daysFetchedAt ??= now;
+    }
+    if (!_ref.read(networkStatusProvider) || _inFlight.contains(id)) {
+      return;
     }
     final stale = _daysFetchedAt == null || now.difference(_daysFetchedAt!) >= rehydrateAfter;
     final due = (!r.isHydrated && !_attempted.contains(id)) || (resume && stale);
@@ -467,10 +488,22 @@ class FreyaWidgetSync {
       return;
     }
     final gen = _gen;
-    await _refreshConfigs();
+    // C5: a placed widget may have just turned "Mostrar peso" on while the file has no weight: ask WidgetKit again
+    // instead of trusting the 60 s cache (the widget shows "Peso: abra a Freya" until a write carries the weight).
+    final cached = _configs;
+    final bypass =
+        cached is FreyaWidgetConfigsOk && cached.placed > 0 && _lastWritten?.weight == null;
+    await _refreshConfigs(force: bypass);
     if (!_active || gen != _gen) {
       return;
     }
+    final configs = _configs;
+    if (configs is FreyaWidgetConfigsOk && configs.placed == 0) {
+      // N3 data minimisation: no Freya widget placed → no health data in the App Group file.
+      _clearForNoWidgets();
+      return;
+    }
+    _clearedNoWidgets = false;
     final routines = _ref.read(routinesRiverpodProvider);
     final sessions = _ref.read(workoutSessionProvider);
     if (!routines.hasValue || !sessions.hasValue) {
@@ -487,8 +520,14 @@ class FreyaWidgetSync {
       if (gen != _gen || !_active) {
         return;
       }
+      if (!prev.definite) {
+        // C3: locked — the file may exist; merging with "nothing" would drop its carried days. Retry later (the
+        // next change or the resume).
+        _logger.fine('widget read refused: protected data unavailable (retry later)');
+        return;
+      }
       _previousRead = true;
-      _lastWritten = FreyaWidgetSnapshot.tryParse(prev);
+      _lastWritten = FreyaWidgetSnapshot.tryParse(prev.text);
     }
     final now = clock.now();
     final zone = _zone();
@@ -535,9 +574,36 @@ class FreyaWidgetSync {
         return;
       }
       final r = await _channel.write(json);
+      if (gen != _gen) {
+        return; // C4: a clear (logout, account change) ran while this write was in flight: forget its result
+      }
       _onWrite(r, merged, key);
     });
     await _queue;
+  }
+
+  /// N3: clears the file once while no Freya widget is placed; writes resume when one is placed (next resume or
+  /// change re-reads the configurations).
+  void _clearForNoWidgets() {
+    if (_clearedNoWidgets) {
+      return;
+    }
+    _clearedNoWidgets = true;
+    _logger.fine('no Freya widget placed: clearing the widget file');
+    _debounce?.cancel();
+    _gen++;
+    _lastWritten = null;
+    _previousRead = true;
+    _lastKey = null;
+    _closeWeight();
+    _publish(_status.copyWith(clearLastWrite: true));
+    _queue = _queue.then((_) async {
+      try {
+        await _channel.clear();
+      } catch (e) {
+        _logger.fine('clear failed (${e.runtimeType})');
+      }
+    });
   }
 
   /// The JSON without writtenAt: identical content is never rewritten.
@@ -586,7 +652,25 @@ class FreyaWidgetSync {
     }
     _maybeHydrate(resume: true);
     _changed();
+    // C5: once more a moment later (an "Editar widget" change may reach WidgetCenter after the resume).
+    _requery?.cancel();
+    _requery = Timer(resumeRequery, () async {
+      if (_disposed) {
+        return;
+      }
+      final before = _wantsWeight;
+      final placedBefore = _placedNow;
+      await _refreshConfigs(force: true);
+      if (_active && (before != _wantsWeight || placedBefore != _placedNow)) {
+        _changed();
+      }
+    });
   }
+
+  int? get _placedNow => switch (_configs) {
+    final FreyaWidgetConfigsOk ok => ok.placed,
+    _ => null,
+  };
 
   /// The sheet's "Atualizar widget agora": re-hydrate (online) and write now.
   Future<void> refreshNow({bool rehydrate = true}) async {

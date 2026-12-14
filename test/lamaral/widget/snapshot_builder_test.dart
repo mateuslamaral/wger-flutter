@@ -24,6 +24,8 @@ import 'dart:ui' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wger/features/measurements/models/measurement_entry.dart';
 import 'package:wger/features/routines/models/slot_entry.dart';
+import 'package:wger/lamaral/reminders/calendar.dart';
+import 'package:wger/lamaral/reminders/settings.dart';
 import 'package:wger/lamaral/shared/training_days.dart';
 import 'package:wger/lamaral/widget/snapshot.dart';
 import 'package:wger/lamaral/widget/snapshot_builder.dart';
@@ -269,6 +271,27 @@ void main() {
     expect(parsed.days.length, fat.days.length, reason: 'step 1 was enough');
   });
 
+  test('B12b (N1) budget step 2 keeps today + 7, drops later days', () {
+    final r = planned(1, day(2026, 12, 1), day(2027, 2, 22));
+    final s = buildFreyaWidgetSnapshot(inputs(now: wed, routines: [r]));
+    // Huge day names on every future day: step 1 (names of exercises) cannot fit it, step 2 must.
+    final fat = s.copyWith(
+      days: [
+        for (var i = 0; i < kFreyaWidgetMaxDays; i++)
+          FreyaWidgetDay(
+            date: freyaYmd(plus(mon14, i)),
+            kind: FreyaDayKind.train,
+            dayId: 31,
+            name: i <= 2 ? 'Treino A' : '€' * 400,
+          ),
+      ],
+    );
+    final out = FreyaWidgetSnapshot.tryParse(encodeWithinBudget(fat, today: day(2026, 12, 16)))!;
+    expect(out.daysState, FreyaDaysState.hydrated);
+    expect(out.days.last.date, '2026-12-23', reason: 'today (Wed 16) + 7');
+    expect(out.days.first.date, '2026-12-14');
+  });
+
   test('B13 week counts distinct local days in owner zone', () {
     // Sessions Mon 10:00, Mon 19:00, Sun 23:30 São Paulo (= Mon 02:30 UTC next day).
     final sessions = [
@@ -299,6 +322,15 @@ void main() {
     expect(s.week.targets[0].m, expected(mon14));
     expect(s.week.targets[1].m, expected(plus(mon14, 7)));
     expect(s.week.targets[0].m, 3, reason: 'Monday is before since');
+    // N7: the very number the weekly summary shows for this week.
+    final report = buildWeekReport(
+      weekStart: DateTime(2026, 12, 14),
+      today: DateTime(2026, 12, 16),
+      trainingDays: TrainingDays(weekdays: const {1, 3, 5, 6}, since: since),
+      routines: [r],
+      sessionsPerDay: const {},
+    );
+    expect(s.week.targets[0].m, report.expected);
   });
 
   test('B14b no since → no target, like the summary (missedLogicOn false)', () {

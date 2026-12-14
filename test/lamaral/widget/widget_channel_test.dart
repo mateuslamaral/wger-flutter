@@ -105,11 +105,11 @@ void main() {
 
   test('C3 read returns null on an absent file, the text otherwise; clear forwards', () async {
     answer = (_) => null;
-    expect(await ch.read(), isNull);
+    expect(await ch.read(), (definite: true, text: null));
     answer = (_) => '{"v":1}';
-    expect(await ch.read(), '{"v":1}');
+    expect(await ch.read(), (definite: true, text: '{"v":1}'));
     answer = (_) => throw PlatformException(code: 'READ_FAILED');
-    expect(await ch.read(), isNull);
+    expect(await ch.read(), (definite: true, text: null));
     answer = (_) => null;
     await ch.clear();
     expect(calls.last.method, 'clear');
@@ -118,5 +118,12 @@ void main() {
       null,
     );
     expect(ch.clear(), throwsA(isA<MissingPluginException>()), reason: 'the janitor swallows it');
+  });
+
+  test('C3b read while locked (PROTECTED_DATA_UNAVAILABLE) is not a definite "no file"', () async {
+    answer = (_) => throw PlatformException(code: 'PROTECTED_DATA_UNAVAILABLE');
+    final r = await ch.read();
+    expect(r.definite, isFalse);
+    expect(r.text, isNull);
   });
 }
