@@ -1,0 +1,171 @@
+/// Freya whole-workout Live Activity channel (plan §7, §9). Runner only; registered by the tagged line in
+/// freya_plugins.swift. The rules live in FreyaLaRules (RestAttributes.swift); this class only talks to
+/// ActivityKit, UserDefaults and Flutter. `result` is called only after every await (handleAction's flush).
+@available(iOS 16.2, *)
+final class FreyaWorkoutActivityPlugin: NSObject, FlutterPlugin {
+  static let pluginKey = "FreyaWorkoutActivityPlugin"
+  static let channelName = "org.lamaral.freya/workout_activity"
+  static let startedDefaultsKey = "org.lamaral.freya.la.startedKey"
+  static let dismissedDefaultsKey = "org.lamaral.freya.la.dismissed"  // {key: String, at: Double}
+  static let dismissTtl: TimeInterval = 5 * 3600  // == DEFAULT_DURATION (checked)
+  static let maxEncodedBytes = FreyaLaCodec.maxEncodedBytes
+
+  /// Activity.id values we are ending ourselves (never read as the person's dismissal).
+  private var endingByApp = Set<String>()
+  /// Ids with a running state observer.
+  private var observed = Set<String>()
+
+  static func register(with registrar: FlutterPluginRegistrar) {
+    let channel = FlutterMethodChannel(name: channelName, binaryMessenger: registrar.messenger())
+    let instance = FreyaWorkoutActivityPlugin()
+    registrar.addMethodCallDelegate(instance, channel: channel)
+    Task { @MainActor in
+      for activity in Activity<FreyaWorkoutAttributes>.activities { instance.observe(activity) }
+    }
+  }
+
+  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard call.method == "sync" || call.method == "end" else {
+      result(FlutterMethodNotImplemented)
+      return
+    }
+    let args = call.arguments as? [String: Any] ?? [:]
+    Task { @MainActor in
+      if call.method == "sync" {
+        result(await self.sync(args))
+      } else {
+        result(await self.end(args))
+      }
+    }
+  }
+
+  private static func badArgs(_ message: String) -> FlutterError {
+    FlutterError(code: "BAD_ARGS", message: message, details: nil)
+  }
+
+  private static var defaults: UserDefaults { UserDefaults.standard }
+
+  private static func storedDismissed() -> FreyaLaRules.Dismissed? {
+    guard let d = defaults.dictionary(forKey: dismissedDefaultsKey), let key = d["key"] as? String,
+      let at = d["at"] as? Double
+    else { return nil }
+    return FreyaLaRules.Dismissed(key: key, at: at)
+  }
+
+  private static func persistDismissed(_ key: String) {
+    defaults.set(["key": key, "at": Date().timeIntervalSince1970], forKey: dismissedDefaultsKey)
+  }
+
+  @MainActor private func isAppActive() -> Bool { UIApplication.shared.applicationState == .active }
+
+  @MainActor private func sync(_ args: [String: Any]) async -> Any {
+    let fixed: FreyaWorkoutStatic
+    let state: FreyaWorkoutContentState
+    do {
+      fixed = try FreyaLaCodec.decodeStatic(args["attributes"])
+      state = try FreyaLaCodec.decodeState(args["state"])
+      try FreyaLaCodec.checkSize(fixed, state)
+    } catch FreyaLaCodecError.badArgs(let m) {
+      return Self.badArgs(m)
+    } catch {
+      return Self.badArgs("\(error)")
+    }
+    guard let foreground = args["foreground"] as? Bool else { return Self.badArgs("foreground") }
+    let staleDate = (args["staleDate"] as? Double).map { Date(timeIntervalSince1970: $0) }
+
+    let all = Activity<FreyaWorkoutAttributes>.activities
+    let infos = all.compactMap { a -> FreyaLaRules.Live? in
+      switch a.activityState {
+      case .active, .stale: return FreyaLaRules.Live(id: a.id, key: a.attributes.sessionKey, ended: false)
+      case .ended: return FreyaLaRules.Live(id: a.id, key: a.attributes.sessionKey, ended: true)
+      default: return nil
+      }
+    }
+    let plan = FreyaLaRules.sync(
+      key: fixed.sessionKey, enabled: ActivityAuthorizationInfo().areActivitiesEnabled,
+      dismissed: Self.storedDismissed(), now: Date().timeIntervalSince1970, activities: infos,
+      startedKey: Self.defaults.string(forKey: Self.startedDefaultsKey), foreground: foreground,
+      appActive: isAppActive())
+
+    if plan.clearDismissed { Self.defaults.removeObject(forKey: Self.dismissedDefaultsKey) }
+    if plan.persistDismissed { Self.persistDismissed(fixed.sessionKey) }
+    if plan.clearStartedKey { Self.defaults.removeObject(forKey: Self.startedDefaultsKey) }
+    for activity in all where plan.endIds.contains(activity.id) {
+      endingByApp.insert(activity.id)
+      await activity.end(nil, dismissalPolicy: .immediate)
+    }
+    let content = ActivityContent(state: state, staleDate: staleDate)
+    if let id = plan.updateId, let current = all.first(where: { $0.id == id }) {
+      await current.update(content)
+      observe(current)
+      return ["status": "updated"]
+    }
+    guard plan.request else { return ["status": plan.status] }
+    do {
+      let activity = try Activity.request(
+        attributes: FreyaWorkoutAttributes(fixed), content: content, pushType: nil)
+      Self.defaults.set(fixed.sessionKey, forKey: Self.startedDefaultsKey)
+      observe(activity)
+      return ["status": "started"]
+    } catch is ActivityAuthorizationError {
+      // e.g. .visibility from a lifecycle race or .globalMaximumExceeded: retried at the next foreground
+      return ["status": "notStarted"]
+    } catch {
+      return FlutterError(code: "START_FAILED", message: "request failed", details: error.localizedDescription)
+    }
+  }
+
+  @MainActor private func end(_ args: [String: Any]) async -> Any? {
+    guard let policyName = args["policy"] as? String, policyName == "immediate" || policyName == "after"
+    else { return Self.badArgs("policy") }
+    guard FreyaLaRules.validReason(args["reason"] as? String), let reason = args["reason"] as? String else {
+      return Self.badArgs("reason")
+    }
+    var final: FreyaWorkoutContentState? = nil
+    if let raw = args["state"], !(raw is NSNull) {
+      do {
+        final = try FreyaLaCodec.decodeState(raw)
+        try FreyaLaCodec.checkSize(nil, final)
+      } catch FreyaLaCodecError.badArgs(let m) {
+        return Self.badArgs(m)
+      } catch {
+        return Self.badArgs("\(error)")
+      }
+    }
+    let policy: ActivityUIDismissalPolicy
+    if policyName == "after" {
+      guard let after = args["afterSeconds"] as? Double else { return Self.badArgs("afterSeconds") }
+      policy = .after(Date().addingTimeInterval(after))
+    } else {
+      policy = .immediate
+    }
+    Self.defaults.removeObject(forKey: Self.startedDefaultsKey)
+    if FreyaLaRules.endClearsDismissed(reason: reason) {
+      Self.defaults.removeObject(forKey: Self.dismissedDefaultsKey)
+    }
+    for activity in Activity<FreyaWorkoutAttributes>.activities
+    where activity.activityState == .active || activity.activityState == .stale {
+      endingByApp.insert(activity.id)
+      await activity.end(final.map { ActivityContent(state: $0, staleDate: nil) }, dismissalPolicy: policy)
+    }
+    return nil
+  }
+
+  /// Fast path of the dismissal tracking (the primary one is absence, FreyaLaRules.sync step 5).
+  @MainActor private func observe(_ activity: Activity<FreyaWorkoutAttributes>) {
+    guard observed.insert(activity.id).inserted else { return }
+    Task { @MainActor in
+      for await s in activity.activityStateUpdates {
+        if s == .dismissed {
+          if !self.endingByApp.contains(activity.id) {
+            Self.persistDismissed(activity.attributes.sessionKey)
+            Self.defaults.removeObject(forKey: Self.startedDefaultsKey)
+          }
+          self.endingByApp.remove(activity.id)
+          self.observed.remove(activity.id)
+          break
+        }
+      }
+    }
+  }
+}
