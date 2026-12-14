@@ -4,7 +4,11 @@
 # Order: apply + tests (test.sh all, incl. verify-known + swift) → strict guard → manifest hash → build (drift
 # re-checked right before and after) → archive checks → tag locally → upload → atomic push of branch + tag.
 # The tag exists before the upload; an EXIT trap removes it on failure, but only until the export/upload starts:
-# from then on a failed run may still have delivered the build, so the tag is kept and must be resolved by hand.
+# from then on a failed run may still have delivered the build, so the tag is kept and must be resolved by hand —
+# unless the export log proves it failed on signing/account before anything was uploaded (release_guard.py).
+# Stale-IPA guard (review R1, build 09): build/ios/ipa and build/ios/archive are deleted before the build, and the
+# IPA must be announced by flutter ("Built IPA to") and be newer than the build start (`flutter build ipa` exits 0
+# even when its IPA export fails).
 #
 # usage: tool/lamaral/release.sh <build-number> [--dry-run]   # build-number = YYYYMMDDnn, e.g. 2026121406
 #        tool/lamaral/release.sh <build-number> --push-only   # resume: push branch + existing tag, nothing else
@@ -104,7 +108,10 @@ drift_check() { python3 tool/lamaral/manifest.py check "$HASHES" || die "patched
 
 # --- 3. Build ---------------------------------------------------------------------------------------------------------
 drift_check "before flutter build ipa"
-"$FLUTTER" build ipa --release --build-number="$B"
+rm -rf build/ios/ipa build/ios/archive     # R1: nothing from an earlier build can pass as this one's
+BUILD_START=$(date +%s)
+BUILD_LOG="build/lamaral/build-$B.log"
+"$FLUTTER" build ipa --release --build-number="$B" 2>&1 | tee "$BUILD_LOG"
 drift_check "during flutter build ipa"
 
 # --- 4. Archive checks ------------------------------------------------------------------------------------------------
@@ -123,7 +130,8 @@ check "$EXT" CFBundleIdentifier org.lamaral.wger.rest
 check "$APP" CFBundleDisplayName Freya
 check "$APP" ITSAppUsesNonExemptEncryption false
 check "$APP" NSSupportsLiveActivities true
-[ -f build/ios/ipa/wger.ipa ] || die "build/ios/ipa/wger.ipa missing"
+python3 tool/lamaral/release_guard.py ipa-fresh "$BUILD_LOG" build/ios/ipa/wger.ipa "$BUILD_START" \
+  || die "no fresh IPA from this build (log: $BUILD_LOG). Signing errors (No Accounts / iOS Distribution): Xcode → Settings → Accounts"
 echo "archive checks OK"
 
 # --- 5. Tag locally (before upload) -----------------------------------------------------------------------------------
@@ -174,10 +182,19 @@ cat > "$WORK/ExportOptions.plist" <<'EOF'
 EOF
 plutil -lint "$WORK/ExportOptions.plist" >/dev/null
 TAG_KEEP=1                     # export/upload starts now: a failure from here on may still have delivered the build
+UPLOAD_LOG="build/lamaral/upload-$B.log"
+set +e
 xcodebuild -exportArchive -archivePath build/ios/archive/Runner.xcarchive \
   -exportOptionsPlist "$WORK/ExportOptions.plist" -exportPath "$WORK/export" -allowProvisioningUpdates \
-  2>&1 | tee "build/lamaral/upload-$B.log"
-grep -q '\*\* EXPORT SUCCEEDED \*\*' "build/lamaral/upload-$B.log" || die "export/upload did not report EXPORT SUCCEEDED (log: build/lamaral/upload-$B.log)"
+  2>&1 | tee "$UPLOAD_LOG"
+set -e
+if ! grep -q '\*\* EXPORT SUCCEEDED \*\*' "$UPLOAD_LOG"; then
+  if ! python3 tool/lamaral/release_guard.py export-started "$UPLOAD_LOG"; then
+    TAG_KEEP=0                 # R1: signing/account failure before any upload — nothing can have been delivered
+    die "export failed on signing/account before the upload started (log: $UPLOAD_LOG): Xcode → Settings → Accounts"
+  fi
+  die "export/upload did not report EXPORT SUCCEEDED (log: $UPLOAD_LOG)"
+fi
 echo "uploaded build $B"
 
 # --- 7 + 8. Push, summary ---------------------------------------------------------------------------------------------
