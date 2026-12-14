@@ -35,6 +35,16 @@ case "$state" in
     [ -z "$bad" ] || fail "weight field read outside FreyaExpandedBottom:
 $bad"
     grep -q 'struct FreyaExpandedBottom' "$WIDG" || fail "FreyaExpandedBottom missing"
+    # S-10 (review fix 7): every Text showing the weight inside FreyaExpandedBottom is .privacySensitive()
+    nw=$(awk '/^struct FreyaExpandedBottom/{f=1} f&&/^}/{f=0} f&&/Text\(w\)/' "$WIDG" | grep -c . || true)
+    np=$(awk '/^struct FreyaExpandedBottom/{f=1} f&&/^}/{f=0} f&&/Text\(w\)/&&/\.privacySensitive\(\)/' "$WIDG" | grep -c . || true)
+    [ "$nw" -ge 1 ] && [ "$nw" = "$np" ] || fail "weight Text in FreyaExpandedBottom without .privacySensitive() ($np of $nw)"
+    # S-11 (review fix 6): every ActivityContent of the Freya plugin section carries relevanceScore 100
+    sect=$(awk '/lamaral:live_activity:plugin begin/{f=1} f; /lamaral-end:live_activity:plugin$/{f=0}' "$PLUG")
+    nc=$(echo "$sect" | grep -c 'ActivityContent(' || true)
+    nr=$(echo "$sect" | grep -c 'ActivityContent(state: .*relevanceScore: Self.relevanceScore)' || true)
+    echo "$sect" | grep -q 'static let relevanceScore: Double = 100' && [ "$nc" -ge 2 ] && [ "$nc" = "$nr" ] \
+      || fail "a Freya ActivityContent without relevanceScore 100 ($nr of $nc)"
     ;;
   off)
     # S-9: nothing of the Live Activity reaches the Swift (tagged lines dropped, no append)

@@ -347,7 +347,9 @@ struct FreyaExpandedBottom: View {
       }
       HStack {
         if let w = weightLine, !w.isEmpty {
-          Text(w).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+          // privacySensitive: redacted wherever the system hides sensitive content (e.g. iPhone Mirroring's menu
+          // bar activity while the iPhone is locked); the backstop to "expanded only" (decision E2)
+          Text(w).font(.subheadline.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8).privacySensitive()
         }
         Spacer(minLength: 8)
         Text(s.progressText).font(.caption).foregroundStyle(.secondary).lineLimit(1)

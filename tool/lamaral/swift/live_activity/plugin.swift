@@ -9,6 +9,8 @@ final class FreyaWorkoutActivityPlugin: NSObject, FlutterPlugin {
   static let dismissedDefaultsKey = "org.lamaral.freya.la.dismissed"  // {key: String, at: Double}
   static let dismissTtl: TimeInterval = 5 * 3600  // == DEFAULT_DURATION (checked)
   static let maxEncodedBytes = FreyaLaCodec.maxEncodedBytes
+  /// Freya's activity leads the Dynamic Island / Lock Screen over other apps' lower-scored activities.
+  static let relevanceScore: Double = 100
 
   /// Ids of activities the app itself ends with `.immediate` (they may go straight to `.dismissed`).
   private var endingByApp = Set<String>()
@@ -141,7 +143,7 @@ final class FreyaWorkoutActivityPlugin: NSObject, FlutterPlugin {
       endingByApp.insert(activity.id)
       await activity.end(nil, dismissalPolicy: .immediate)
     }
-    let content = ActivityContent(state: state, staleDate: staleDate)
+    let content = ActivityContent(state: state, staleDate: staleDate, relevanceScore: Self.relevanceScore)
     if let id = plan.updateId, let current = all.first(where: { $0.id == id }) {
       await current.update(content)
       observe(current)
@@ -195,7 +197,9 @@ final class FreyaWorkoutActivityPlugin: NSObject, FlutterPlugin {
     for activity in Activity<FreyaWorkoutAttributes>.activities
     where activity.activityState == .active || activity.activityState == .stale {
       if policyName == "immediate" { endingByApp.insert(activity.id) }
-      await activity.end(final.map { ActivityContent(state: $0, staleDate: nil) }, dismissalPolicy: policy)
+      await activity.end(
+        final.map { ActivityContent(state: $0, staleDate: nil, relevanceScore: Self.relevanceScore) },
+        dismissalPolicy: policy)
     }
     return nil
   }
