@@ -51,7 +51,7 @@ push_and_summary() {
   if [ -f "build/lamaral/release-$B-tests.log" ]; then
     counts=$(grep -E '^passed [0-9]+' "build/lamaral/release-$B-tests.log" | tail -1 | sed 's/  */ /g')
   fi
-  [ -f build/ios/ipa/wger.ipa ] && ipa=$(du -h build/ios/ipa/wger.ipa | cut -f1)
+  [ -f build/ios/ipa/wger.ipa ] && ipa=$(du -h build/ios/ipa/wger.ipa | cut -f1 | tr -d ' ')
   echo "| $B | $TAG | $(git rev-parse --short HEAD) | $(features_line) | $counts | $ipa |"
 }
 
@@ -63,14 +63,17 @@ if [ "$MODE" = push ]; then
 fi
 
 # --- 1. Preconditions -------------------------------------------------------------------------------------------------
-"$FLUTTER" --version 2>/dev/null | grep -q 'Flutter 3.47.9' || die "$FLUTTER is not Flutter 3.47.9"
+# Capture first: `cmd | grep -q` under pipefail fails when grep exits early (SIGPIPE to cmd).
+fv=$("$FLUTTER" --version 2>/dev/null || true)
+[[ "$fv" == *'Flutter 3.47.9'* ]] || die "$FLUTTER is not Flutter 3.47.9"
 [ -z "$(git status --porcelain -- tool lib/lamaral test/lamaral)" ] || die "commit our code first (tool/, lib/lamaral, test/lamaral are dirty)"
 ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || die "tag $TAG already exists"
 highest=$(git tag -l 'lamaral-20*' | sed 's/^lamaral-//' | grep -E '^[0-9]{10}$' | sort -n | tail -1 || true)
 [ -z "$highest" ] || [ "$B" -gt "$highest" ] || die "build $B is not greater than the highest tag (lamaral-$highest)"
 git fetch -q origin lamaral || die "git fetch origin lamaral failed"
 git merge-base --is-ancestor origin/lamaral HEAD || die "origin/lamaral is not an ancestor of HEAD (diverged)"
-xcodebuild -version 2>/dev/null | grep -q '^Xcode 27.2' || echo "WARNING: Xcode is not 27.2 ($(xcodebuild -version 2>/dev/null | head -1))"
+xv=$(xcodebuild -version 2>/dev/null || true)
+[[ "$xv" == 'Xcode 27.2'* ]] || echo "WARNING: Xcode is not 27.2 (${xv%%$'\n'*})"
 
 # --- 2. Apply + tests (includes the leak guard on HEAD), then the strict guard ---------------------------------------
 tool/lamaral/test.sh all 2>&1 | tee "build/lamaral/release-$B-tests.log"
