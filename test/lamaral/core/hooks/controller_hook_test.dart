@@ -227,6 +227,8 @@ void main() {
   }, timeout: const Timeout(Duration(seconds: 30)));
 
   test('H2: features off = zero surfaces', () async {
+    // Since build 08 the roster's LiveActivityModule creates a surface, so "off" is pinned explicitly.
+    debugFreyaModules = [];
     start();
     await startRestInBackground();
     final built = FreyaWorkoutSurfaces.debugLastCreated;

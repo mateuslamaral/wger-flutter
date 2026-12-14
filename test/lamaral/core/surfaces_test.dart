@@ -55,7 +55,9 @@ void main() {
     debugFreyaModules = null;
   });
 
-  test('no surfaces in G', () async {
+  test('no surfaces without a surface module (all features off)', () async {
+    // Since build 08 the roster's LiveActivityModule creates a surface, so "off" is pinned explicitly.
+    debugFreyaModules = [];
     final s = FreyaWorkoutSurfaces(ref);
     expect(s.length, 0);
     s.onState(snapshot());
