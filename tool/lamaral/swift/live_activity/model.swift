@@ -172,3 +172,27 @@ enum FreyaLaRules {
     r == "cleanup" || r == "finished" || r == "abandoned"
   }
 }
+
+/// ActivityKit's `ActivityState` as the rules see it (`pending`: iOS 26, requested but not shown yet).
+enum FreyaLaActivityState: Equatable {
+  case pending, active, stale, ended, dismissed
+}
+
+/// The state observer's memory of one activity (the fast path of the dismissal tracking). It starts from the
+/// activity's state when observation begins, so after a relaunch a lingering ended card ("Treino concluído")
+/// that iOS later removes is not read as the person's swipe.
+struct FreyaLaDismissalTracker {
+  private(set) var last: FreyaLaActivityState
+
+  init(initial: FreyaLaActivityState) { last = initial }
+
+  /// Feeds one state update. True only for the person's dismissal: `.dismissed` straight from `.active` /
+  /// `.stale`, and not an `.immediate` end the app itself sent. After `.ended` a dismissal is never theirs.
+  mutating func see(_ s: FreyaLaActivityState, endingByApp: Bool) -> Bool {
+    defer { last = s }
+    return s == .dismissed && (last == .active || last == .stale) && !endingByApp
+  }
+
+  /// No more updates follow (the observer stops and forgets the id).
+  static func isFinal(_ s: FreyaLaActivityState) -> Bool { s == .dismissed }
+}

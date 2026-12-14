@@ -10,10 +10,20 @@ final class FreyaWorkoutActivityPlugin: NSObject, FlutterPlugin {
   static let dismissTtl: TimeInterval = 5 * 3600  // == DEFAULT_DURATION (checked)
   static let maxEncodedBytes = FreyaLaCodec.maxEncodedBytes
 
-  /// Activity.id values we are ending ourselves (never read as the person's dismissal).
+  /// Ids of activities the app itself ends with `.immediate` (they may go straight to `.dismissed`).
   private var endingByApp = Set<String>()
   /// Ids with a running state observer.
   private var observed = Set<String>()
+
+  static func laState(_ s: ActivityState) -> FreyaLaActivityState {
+    switch s {
+    case .active: return .active
+    case .stale: return .stale
+    case .ended: return .ended
+    case .dismissed: return .dismissed
+    default: return .pending  // iOS 26 .pending, and any future state: never the person's dismissal
+    }
+  }
 
   static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(name: channelName, binaryMessenger: registrar.messenger())
@@ -145,27 +155,29 @@ final class FreyaWorkoutActivityPlugin: NSObject, FlutterPlugin {
     }
     for activity in Activity<FreyaWorkoutAttributes>.activities
     where activity.activityState == .active || activity.activityState == .stale {
-      endingByApp.insert(activity.id)
+      if policyName == "immediate" { endingByApp.insert(activity.id) }
       await activity.end(final.map { ActivityContent(state: $0, staleDate: nil) }, dismissalPolicy: policy)
     }
     return nil
   }
 
-  /// Fast path of the dismissal tracking (the primary one is absence, FreyaLaRules.sync step 5).
+  /// Fast path of the dismissal tracking (the primary one is absence, FreyaLaRules.sync step 5). The tracker
+  /// starts from the state seen now (FreyaLaDismissalTracker), so only `.active`/`.stale` → `.dismissed` counts.
   @MainActor private func observe(_ activity: Activity<FreyaWorkoutAttributes>) {
     guard observed.insert(activity.id).inserted else { return }
+    let initial = Self.laState(activity.activityState)
     Task { @MainActor in
-      for await s in activity.activityStateUpdates {
-        if s == .dismissed {
-          if !self.endingByApp.contains(activity.id) {
-            Self.persistDismissed(activity.attributes.sessionKey)
-            Self.defaults.removeObject(forKey: Self.startedDefaultsKey)
-          }
-          self.endingByApp.remove(activity.id)
-          self.observed.remove(activity.id)
-          break
+      var tracker = FreyaLaDismissalTracker(initial: initial)
+      for await update in activity.activityStateUpdates {
+        let s = Self.laState(update)
+        if tracker.see(s, endingByApp: self.endingByApp.contains(activity.id)) {
+          Self.persistDismissed(activity.attributes.sessionKey)
+          Self.defaults.removeObject(forKey: Self.startedDefaultsKey)
         }
+        if FreyaLaDismissalTracker.isFinal(s) { break }
       }
+      self.endingByApp.remove(activity.id)
+      self.observed.remove(activity.id)
     }
   }
 }

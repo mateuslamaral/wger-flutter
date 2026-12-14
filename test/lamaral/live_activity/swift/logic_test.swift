@@ -84,6 +84,26 @@ struct LogicTest {
     expect(!R.endClearsDismissed(reason: "cleanup"), "cleanup keeps the dismissal")
     expect(R.validReason("cleanup") && !R.validReason("other") && !R.validReason(nil), "reasons")
 
+    // review fix 2: the observer's dismissal tracking starts from the state seen at observe time
+    func dismissedByPerson(_ initial: FreyaLaActivityState, _ updates: [FreyaLaActivityState], app: Bool = false)
+      -> Bool
+    {
+      var t = FreyaLaDismissalTracker(initial: initial)
+      var hit = false
+      for u in updates where t.see(u, endingByApp: app) { hit = true }
+      return hit
+    }
+    expect(dismissedByPerson(.active, [.dismissed]), "swipe of a live activity → the person's dismissal")
+    expect(dismissedByPerson(.stale, [.dismissed]), "swipe of a stale activity → the person's dismissal")
+    expect(dismissedByPerson(.pending, [.active, .dismissed]), "pending → active → swipe → the person's")
+    expect(!dismissedByPerson(.ended, [.dismissed]),
+      "relaunch: a lingering ended card that iOS removes is NOT a dismissal (fix 2)")
+    expect(!dismissedByPerson(.active, [.ended, .dismissed]), "finished linger (.after) runs out → not a dismissal")
+    expect(!dismissedByPerson(.active, [.dismissed], app: true), "the app's own .immediate end → not a dismissal")
+    expect(!dismissedByPerson(.pending, [.dismissed]), "never shown → not a dismissal")
+    expect(FreyaLaDismissalTracker.isFinal(.dismissed) && !FreyaLaDismissalTracker.isFinal(.ended),
+      "the stream ends at .dismissed only")
+
     // codec
     do {
       let s = try FreyaLaCodec.decodeState(stateMap())
