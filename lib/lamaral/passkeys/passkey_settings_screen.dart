@@ -37,11 +37,12 @@ import 'package:wger/lamaral/passkeys/webauthn_json.dart';
 import 'package:wger/lamaral/strings.dart';
 
 /// After a successful delete the server has ended every session of the user, this app's included (coordinator
-/// decision 2026-12-14). A deliberate, user-driven logout: [AuthNotifier.logout] (not clearSessionOnly, which is
-/// the involuntary path), then the account cache is cleared. Overridable in tests.
+/// decision 2026-12-14). The session is gone, the user's data is not: [AuthNotifier.clearSessionOnly] keeps the
+/// local database (unsent workouts and meals) whatever "keep data on logout" says (review fix 5), then the account
+/// cache is cleared. Overridable in tests.
 final freyaPasskeySignOutProvider = Provider<Future<void> Function()>(
   (ref) => () async {
-    await ref.read(authProvider.notifier).logout();
+    await ref.read(authProvider.notifier).clearSessionOnly();
     try {
       ref.read(accountProvider.notifier).clear();
     } catch (_) {
@@ -201,14 +202,13 @@ class _FreyaPasskeySettingsScreenState extends ConsumerState<FreyaPasskeySetting
     }
     setState(() => _busy = true);
     try {
-      final options = await _withReauth(_api.creationOptions);
-      if (options == null) {
-        return;
-      }
-      final credential = await _api.createCredential(options);
-      final codes = await _withReauth(
-        () => _api.addPasskey(name: passkeyKeyName(_model), credential: credential),
-      );
+      // One step from options to POST: a reauth anywhere restarts with fresh options and a new ceremony, never
+      // re-posting a credential made for an old challenge (review fix 6).
+      final codes = await _withReauth(() async {
+        final options = await _api.creationOptions();
+        final credential = await _api.createCredential(options);
+        return _api.addPasskey(name: passkeyKeyName(_model), credential: credential);
+      });
       if (codes == null || !mounted) {
         return;
       }

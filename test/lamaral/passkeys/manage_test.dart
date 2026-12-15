@@ -160,7 +160,10 @@ class RecordingAuthNotifier extends FakeAuthNotifier {
   }
 
   @override
-  Future<void> clearSessionOnly() async => clears++;
+  Future<void> clearSessionOnly() async {
+    clears++;
+    state = const AsyncData(AuthState(sessionExpired: true));
+  }
 }
 
 AuthState loggedIn() => AuthState(
@@ -300,12 +303,10 @@ void main() {
     late RecordingAuthNotifier notifier;
     late RecordingBackend backend;
     late List<MethodCall> channel;
-    late int signOuts;
 
     Future<void> pump(WidgetTester tester, http.Response? Function(http.Request r) route) async {
       notifier = RecordingAuthNotifier(loggedIn());
       backend = RecordingBackend(route);
-      signOuts = 0;
       await tester.pumpWidget(
         testApp(
           Builder(
@@ -321,10 +322,6 @@ void main() {
           overrides: [
             authProvider.overrideWith(() => notifier),
             authHttpClientProvider.overrideWithValue(backend.client),
-            freyaPasskeySignOutProvider.overrideWithValue(() async {
-              signOuts++;
-              await notifier.logout();
-            }),
           ],
           locale: const Locale('pt', 'BR'),
           navigatorKey: navigatorKey,
@@ -423,6 +420,58 @@ void main() {
       },
     );
 
+    testWidgets(
+      'review fix 6: a reauth at the POST restarts from fresh options and a new ceremony',
+      (tester) async {
+        channel = fakePasskeyChannel(
+          answer: (c) => c.method == 'createCredential' ? fakeRegistration() : null,
+        );
+        var posts = 0;
+        await pump(tester, (r) {
+          if (r.url.path == _list) {
+            return authenticators([totp]);
+          }
+          if (r.url.path == _manage && r.method == 'GET') {
+            return creationOptions();
+          }
+          if (r.url.path == _manage && r.method == 'POST') {
+            posts++;
+            return posts == 1
+                ? reauthRequired()
+                : http.Response(
+                    jsonEncode({
+                      'status': 200,
+                      'data': webauthn(9),
+                      'meta': {'recovery_codes_generated': false},
+                    }),
+                    200,
+                  );
+          }
+          if (r.url.path == _pwReauth) {
+            return reauthOk();
+          }
+          return null;
+        });
+        await tester.tap(create);
+        await _frames(tester);
+        await tester.enterText(find.byKey(const Key('freyaReauthPassword')), 'secret');
+        await tester.tap(find.byKey(const Key('freyaReauthConfirm')));
+        await tester.pumpAndSettle();
+        expect(
+          backend.to(_manage).where((r) => r.method == 'GET'),
+          hasLength(2),
+          reason: 'fresh options',
+        );
+        expect(
+          channel.where((c) => c.method == 'createCredential'),
+          hasLength(2),
+          reason: 'a new ceremony',
+        );
+        expect(posts, 2);
+        expect(find.text('Chave-senha criada.'), findsOneWidget);
+      },
+    );
+
     testWidgets('409 unverified_email → PT-BR message', (tester) async {
       channel = fakePasskeyChannel();
       await pump(tester, (r) {
@@ -518,12 +567,15 @@ void main() {
         expect(jsonDecode(del.body), {
           'authenticators': [3],
         });
-        expect(signOuts, 1);
-        expect(notifier.logouts, 1);
         expect(
           notifier.clears,
+          1,
+          reason: 'review fix 5: the session ends, local data (unsent work) stays',
+        );
+        expect(
+          notifier.logouts,
           0,
-          reason: 'a deliberate logout, not the involuntary clearSessionOnly',
+          reason: 'logout() may wipe the local DB when "keep data" is off',
         );
         expect(notifier.refreshes, 0, reason: 'the token is dead: nothing is retried with it');
         expect(
@@ -566,7 +618,7 @@ void main() {
       await tester.tap(find.byKey(const Key('freyaReauthConfirm')));
       await _frames(tester);
       expect(deletes, 2);
-      expect(signOuts, 1);
+      expect(notifier.clears, 1);
     });
   });
 }

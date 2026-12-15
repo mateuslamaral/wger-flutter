@@ -26,9 +26,13 @@ final class FreyaPasskeyPlugin: NSObject, FlutterPlugin, ASAuthorizationControll
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
     case "isAvailable":
-      // The app's minimum is iOS 15, where platform passkey requests exist. The model ("iPhone") names new keys;
-      // never UIDevice.name (personal).
-      result(["available": true, "model": UIDevice.current.model])
+      // Passkeys (synced, platform) need iOS 16; below it the button and the tile stay off. The model ("iPhone")
+      // names new keys; never UIDevice.name (personal).
+      if #available(iOS 16.0, *) {
+        result(["available": true, "model": UIDevice.current.model])
+      } else {
+        result(["available": false, "model": UIDevice.current.model])
+      }
     case "getAssertion", "createCredential":
       guard pending == nil else {
         result(Self.error("BUSY"))
