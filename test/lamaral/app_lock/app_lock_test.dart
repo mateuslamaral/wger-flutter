@@ -519,6 +519,7 @@ void main() {
         expect(find.text('SEGREDO'), findsOneWidget);
         expect(find.byKey(const Key('freyaLockOverlay')), findsNothing);
       },
+      skip: !FreyaFeatures.appLock, // the overlay comes from the running module
     );
 
     testWidgets('tile: PT-BR title + help text, a switch that starts off', (tester) async {
