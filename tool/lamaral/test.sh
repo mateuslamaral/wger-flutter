@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Freya test harness (health repo runbooks/freya-groundwork-PLAN.md §G3, contract v3 convention 8).
-# usage: tool/lamaral/test.sh [all|py|apply|analyze|leak|drift|core|swift [<feature>]|checks|suite|verify-known|reminders|live_activity|widget|passkeys]
+# usage: tool/lamaral/test.sh [all|py|apply|analyze|leak|drift|core|swift [<feature>]|checks|suite|verify-known|reminders|live_activity|widget|passkeys|app_lock]
 #        (default: all = py → verify-known → apply → analyze → leak → swift → checks → suite → drift)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -9,7 +9,7 @@ FLUTTER=${FLUTTER:-$HOME/sdk/flutter-3.47.9/bin/flutter}
 DART=${DART:-$(dirname "$FLUTTER")/dart}
 # Pass floor = the full suite's pass count INCLUDING our own test/lamaral tests (G final: 2694; reminders build 07:
 # 2694 + 118 test/lamaral/reminders = 2812; + 21 review-fix tests = 2833; live activity build 08: + 71 = 2904; + 12
-# implementation-review-fix tests = 2916; widget build 09: + 78 = 2994; + 16 review/security-fix tests = 3010; passkeys S3: + 21 = 3031; S4: + 15 = 3046),
+# implementation-review-fix tests = 2916; widget build 09: + 78 = 2994; + 16 review/security-fix tests = 3010; passkeys S3: + 21 = 3031; S4: + 15 = 3046; app_lock S5: + 17 = 3063),
 # and a skip
 # ceiling (upstream's 7 skipped tests). A run below the floor or above the ceiling fails even when the failing set
 # equals known_failures.txt (a test file that silently stops loading, or new skips, would otherwise pass).
@@ -17,9 +17,9 @@ DART=${DART:-$(dirname "$FLUTTER")/dart}
 # "passed N  failed F  skipped S" line, check that every difference is explained (tests added/removed upstream or
 # by us; never a file that stopped loading), then set MIN_PASSED=N / MAX_SKIPPED=S here in the same commit as the
 # test change, with the reason in the commit message (rebase runbook §6.1).
-MIN_PASSED=3046
+MIN_PASSED=3063
 MAX_SKIPPED=7
-FEATURES=(reminders live_activity widget passkeys)
+FEATURES=(reminders live_activity widget passkeys app_lock)
 
 die() { echo "FAILED: $*" >&2; exit 1; }
 need_flutter() {
@@ -57,7 +57,7 @@ UPSTREAM_REF=${FREYA_UPSTREAM_REF:-upstream/master}
 
 mode_leak() {
   # No patched output in the COMMITTED tree (contract: leak guard): no markers, no identity, no icon.
-  if git grep -n -E 'lamaral(-end)?:(identity|l10n|hooks|reminders|live_activity|widget|passkeys):' HEAD -- lib ios ':!lib/lamaral'; then
+  if git grep -n -E 'lamaral(-end)?:(identity|l10n|hooks|reminders|live_activity|widget|passkeys|app_lock):' HEAD -- lib ios ':!lib/lamaral'; then
     die "patched output committed in HEAD (above)"
   fi
   if git grep -n -E 'org\.lamaral\.wger|HG522KG7YY|<string>Freya</string>' HEAD -- ios; then
@@ -184,6 +184,6 @@ case "$cmd" in
   checks) mode_checks ;;
   suite) mode_suite ;;
   verify-known) mode_verify_known ;;
-  reminders|live_activity|widget|passkeys) mode_feature "$cmd" ;;
-  *) echo "usage: $0 [all|py|apply|analyze|leak|drift|core|swift [<feature>]|checks|suite|verify-known|reminders|live_activity|widget|passkeys]" >&2; exit 2 ;;
+  reminders|live_activity|widget|passkeys|app_lock) mode_feature "$cmd" ;;
+  *) echo "usage: $0 [all|py|apply|analyze|leak|drift|core|swift [<feature>]|checks|suite|verify-known|reminders|live_activity|widget|passkeys|app_lock]" >&2; exit 2 ;;
 esac

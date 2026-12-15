@@ -97,13 +97,28 @@ final freyaNavigatorProvider = Provider<NavigatorState? Function()>(
       () => navigatorKey.currentState,
 );
 
-/// authProvider: loading → pending, loggedIn → open, anything else → closed.
+/// True while a running module hides the app (FreyaFeatureModule.locksUi, e.g. the app lock).
+final freyaUiLockedProvider = Provider<bool>((ref) {
+  var locked = false;
+  for (final m in runningFreyaModules) {
+    // every module is asked (no short-circuit), so each one's watches stay registered
+    locked = m.locksUi(ref) || locked;
+  }
+  return locked;
+});
+
+/// authProvider: loading → pending, loggedIn → open, anything else → closed; a locked UI → pending (targets wait
+/// until the unlock, erratum v3.3-c).
 final freyaAuthGateProvider = Provider<FreyaAuthGate>((ref) {
+  final locked = ref.watch(freyaUiLockedProvider);
   final auth = ref.watch(authProvider);
   if (!auth.hasValue) {
     return auth.hasError ? FreyaAuthGate.closed : FreyaAuthGate.pending;
   }
-  return auth.value!.status == AuthStatus.loggedIn ? FreyaAuthGate.open : FreyaAuthGate.closed;
+  if (auth.value!.status != AuthStatus.loggedIn) {
+    return FreyaAuthGate.closed;
+  }
+  return locked ? FreyaAuthGate.pending : FreyaAuthGate.open;
 });
 
 /// What the default gym handler does with a gym link (DG9).

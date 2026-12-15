@@ -1,4 +1,4 @@
-"""20_hooks: the shared hook layer H1–H6 + the three Swift appends (freya-SHARED-CONTRACT.md v3).
+"""20_hooks: the shared hook layer H1–H7 + the three Swift appends (freya-SHARED-CONTRACT.md v3).
 
 Only this file may touch the shared anchors. 20_hooks.py never changes per feature. Features add tagged lines to
 the committed snippets (DG4), e.g.
@@ -91,6 +91,17 @@ insert_after(SETTINGS, L10N_IMPORT,
 insert_after(SETTINGS, "            const HealthSyncSettingsTile(),\n",
              "            const FreyaSettingsSection(), // lamaral:hooks:h6-section\n",
              'lamaral:hooks:h6-section')
+
+# H7 — the Freya app shell around MaterialApp's child: module overlays (app lock) + offstage while locked
+insert_before(MAIN, "import 'package:wger/theme/dynamic_color.dart';\n",
+             "import 'package:wger/lamaral/shell.dart'; // lamaral:hooks:h7-import\n",
+             'lamaral:hooks:h7-import')
+replace(MAIN,
+        "              builder: (context, child) => LegacyMaterialScope(ink: false, child: child!),\n",
+        "              // lamaral:hooks:h7-shell Freya app shell (lib/lamaral/shell.dart)\n"
+        "              builder: (context, child) =>\n"
+        "                  FreyaAppShell(child: LegacyMaterialScope(ink: false, child: child!)),\n",
+        'lamaral:hooks:h7-shell')
 
 # S1–S3 — Swift appends (tag-filtered by features.conf)
 append_file('ios/RestActivity/RestAttributes.swift', 'swift/freya_shared_attributes.swift',

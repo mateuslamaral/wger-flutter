@@ -20,6 +20,7 @@
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:wger/lamaral/app_lock/module.dart';
 import 'package:wger/lamaral/live_activity/module.dart';
 import 'package:wger/lamaral/passkeys/module.dart';
 import 'package:wger/lamaral/reminders/module.dart';
@@ -67,6 +68,13 @@ abstract class FreyaFeatureModule {
   /// Features with dynamic lock-screen content (Live Activity) return [] and police that content with their own
   /// byte caps + sentinel-weight test instead.
   List<String> get lockScreenTexts => const [];
+
+  /// A widget FreyaAppShell (hook H7) stacks above the whole app, e.g. the app lock's overlay. Null = none.
+  Widget? appOverlay(BuildContext context, WidgetRef ref) => null;
+
+  /// True while this feature hides the app (app lock). Watched by freyaUiLockedProvider: the app goes offstage
+  /// and freyaAuthGateProvider reads pending, so router targets wait (erratum v3.3-c). Use ref.watch.
+  bool locksUi(Ref ref) => false;
 }
 
 /// Every feature module that has landed, in features.conf order, UNCONDITIONALLY (convention 2 as amended in v3:
@@ -83,6 +91,7 @@ List<FreyaFeatureModule> get freyaModules => [
   const LiveActivityModule(),
   const WidgetModule(),
   const PasskeysModule(),
+  const AppLockModule(),
 ];
 
 /// Tests override the module list here; tearDown resets it to null.
