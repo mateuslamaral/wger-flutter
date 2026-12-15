@@ -21,6 +21,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:wger/lamaral/lamaral.dart';
+import 'package:wger/lamaral/theme/freya_theme.dart';
 
 /// Hook H7: wraps MaterialApp's child (the navigator). Running modules may put an overlay above the app
 /// (appOverlay); while any of them locks the UI (freyaUiLockedProvider) the app below is offstage and excluded
@@ -43,21 +44,24 @@ class FreyaAppShell extends ConsumerWidget {
       for (final m in runningFreyaModules) ?m.appOverlay(context, ref),
     ];
     // One tree shape whatever the state, so locking never rebuilds the navigator from scratch.
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        ExcludeFocus(
-          excluding: locked,
-          child: ExcludeSemantics(
+    // Freya's visual language (health runbooks/freya-visual-redesign-PLAN.md §2) over every route and overlay.
+    return FreyaTheme(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ExcludeFocus(
             excluding: locked,
-            child: Offstage(
-              offstage: locked,
-              child: TickerMode(enabled: !locked, child: child),
+            child: ExcludeSemantics(
+              excluding: locked,
+              child: Offstage(
+                offstage: locked,
+                child: TickerMode(enabled: !locked, child: child),
+              ),
             ),
           ),
-        ),
-        ...overlays,
-      ],
+          ...overlays,
+        ],
+      ),
     );
   }
 }

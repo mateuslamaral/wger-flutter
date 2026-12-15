@@ -36,6 +36,7 @@ import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/features/routines/providers/routines_notifier.dart';
 import 'package:wger/features/routines/screens/gym_mode.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
+import 'package:wger/lamaral/gym/freya_gym.dart'; // lamaral:gym_ui:import
 
 import 'exercise_overview.dart';
 import 'log_page.dart';
@@ -148,6 +149,13 @@ class _GymModeState extends ConsumerState<GymMode> {
     // Sets
     for (final page in state.pages) {
       for (final slotPage in page.slotPages) {
+        // lamaral:gym_ui:pages Freya rest/log pages (lib/lamaral/gym)
+        final freyaPage = freyaGymPage(_controller, slotPage);
+        if (freyaPage != null) {
+          out.add(freyaPage);
+          continue;
+        }
+
         if (slotPage.type == SlotPageType.exerciseOverview) {
           out.add(ExerciseOverview(_controller, slotPage.key));
         }
