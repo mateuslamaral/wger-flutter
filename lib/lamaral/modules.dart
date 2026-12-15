@@ -21,6 +21,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:wger/lamaral/live_activity/module.dart';
+import 'package:wger/lamaral/passkeys/module.dart';
 import 'package:wger/lamaral/reminders/module.dart';
 import 'package:wger/lamaral/router.dart';
 import 'package:wger/lamaral/surfaces.dart';
@@ -81,6 +82,7 @@ List<FreyaFeatureModule> get freyaModules => [
   const RemindersModule(),
   const LiveActivityModule(),
   const WidgetModule(),
+  const PasskeysModule(),
 ];
 
 /// Tests override the module list here; tearDown resets it to null.
