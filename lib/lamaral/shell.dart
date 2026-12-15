@@ -33,6 +33,12 @@ class FreyaAppShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final locked = ref.watch(freyaUiLockedProvider);
+    // Review fix 4: no keyboard or focused field survives a lock (the focus would otherwise stay in the hidden app).
+    ref.listen<bool>(freyaUiLockedProvider, (_, now) {
+      if (now) {
+        FocusManager.instance.primaryFocus?.unfocus();
+      }
+    });
     final overlays = <Widget>[
       for (final m in runningFreyaModules) ?m.appOverlay(context, ref),
     ];
@@ -40,11 +46,14 @@ class FreyaAppShell extends ConsumerWidget {
     return Stack(
       fit: StackFit.expand,
       children: [
-        ExcludeSemantics(
+        ExcludeFocus(
           excluding: locked,
-          child: Offstage(
-            offstage: locked,
-            child: TickerMode(enabled: !locked, child: child),
+          child: ExcludeSemantics(
+            excluding: locked,
+            child: Offstage(
+              offstage: locked,
+              child: TickerMode(enabled: !locked, child: child),
+            ),
           ),
         ),
         ...overlays,

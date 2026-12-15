@@ -58,8 +58,8 @@ struct AppLockLogicTests {
       var c = FreyaLockCover(now: 0, covered: false)
       check(c.backgroundFor(now: 5) == nil, "none yet")
       c.deactivate(now: 9, enabled: true)
-      c.enterBackground(now: 10)
-      c.enterBackground(now: 50)  // a second one does not move the start
+      c.enterBackground(now: 10, enabled: true)
+      c.enterBackground(now: 50, enabled: true)  // a second one does not move the start
       check(c.backgroundFor(now: 310) == 300, "300 s")
       check(c.backgroundFor(now: 5) == 0, "never negative")
       _ = c.uncover(seq: c.seq, mode: .notRequired)
@@ -83,11 +83,24 @@ struct AppLockLogicTests {
       check(FreyaLockCover.errorCode(laCode: -1) == "FAILED", "failed")
       check(FreyaLockCover.errorCode(laCode: -6) == "NOT_AVAILABLE", "no biometry")
       check(FreyaLockCover.errorCode(laCode: 42) == "FAILED", "unknown")
+      check(FreyaLockCover.errorCode(laCode: -1004) == "CANCELED", "notInteractive is a retry, not unavailable")
+      check(FreyaLockCover.errorCode(laCode: -7) == "NOT_AVAILABLE", "not enrolled")
     }
     run("SL9 the monotonic clock advances") {
       let a = FreyaLockCover.now()
       let b = FreyaLockCover.now()
       check(a > 0 && b >= a, "\(a) \(b)")
+    }
+    run("SL10 review fix 2: no stale background from a time the lock was off") {
+      var c = FreyaLockCover(now: 0, covered: false)
+      c.enterBackground(now: 1, enabled: false)  // lock off: not recorded
+      check(c.backgroundFor(now: 1000) == nil, "off → nothing")
+      c.enterBackground(now: 2, enabled: true)
+      check(!c.covered && c.uncover(seq: c.seq, mode: .notRequired), "no cover to lower")
+      check(c.backgroundFor(now: 1000) == nil, "an uncover with no cover still ends the absence")
+      // enabled later: a Control Center pull (deactivate, no background) must not inherit an old start
+      c.deactivate(now: 2000, enabled: true)
+      check(c.backgroundFor(now: 2001) == nil, "no stale backgroundedAt")
     }
     print("app lock logic: \(passed) passed, \(failures) failures")
     if failures > 0 { exit(1) }

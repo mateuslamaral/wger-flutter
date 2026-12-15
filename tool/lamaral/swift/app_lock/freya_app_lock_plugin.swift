@@ -46,8 +46,9 @@ final class FreyaAppLockPlugin: NSObject, FlutterPlugin {
       })
     observers.append(
       nc.addObserver(forName: UIScene.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-        self?.cover.enterBackground(now: FreyaLockCover.now())
-        self?.syncView()
+        guard let self = self else { return }
+        self.cover.enterBackground(now: FreyaLockCover.now(), enabled: self.enabled)
+        self.syncView()
       })
     // A window may appear after registration (scene connect): put the cover on it.
     for name in [UIWindow.didBecomeKeyNotification, UIScene.willEnterForegroundNotification] {

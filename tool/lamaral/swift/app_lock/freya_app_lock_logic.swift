@@ -52,8 +52,10 @@ struct FreyaLockCover: Equatable {
     }
   }
 
-  mutating func enterBackground(now: Double) {
-    if backgroundedAt == nil {
+  /// Recorded only while the lock is on: a background from before the lock was enabled must never count later
+  /// (review fix 2: a stale start would lock on the next Control Center pull or passkey sheet).
+  mutating func enterBackground(now: Double, enabled: Bool) {
+    if enabled && backgroundedAt == nil {
       backgroundedAt = now
     }
   }
@@ -70,6 +72,7 @@ struct FreyaLockCover: Equatable {
   /// True = the cover is (now) down.
   mutating func uncover(seq requested: Int, mode: UncoverMode) -> Bool {
     guard covered else {
+      backgroundedAt = nil  // nothing to lower, but the absence is over
       return true
     }
     guard requested == seq else {
@@ -101,7 +104,9 @@ struct FreyaLockCover: Equatable {
       return "FAILED"
     case -8:  // biometryLockout (deviceOwnerAuthentication falls back to the passcode; reported anyway)
       return "LOCKOUT"
-    case -6, -7, -1004:  // biometryNotAvailable, biometryNotEnrolled, notInteractive
+    case -1004:  // notInteractive (the app was not active): try again, never "unavailable"
+      return "CANCELED"
+    case -6, -7:  // biometryNotAvailable, biometryNotEnrolled (the passcode still works)
       return "NOT_AVAILABLE"
     default:
       return "FAILED"

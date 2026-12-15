@@ -153,7 +153,9 @@ class FreyaAppLockController extends Notifier<FreyaLockUi> {
   }
 
   Future<void> _onResumed() async {
-    if (_prompting || !_started) {
+    // Review fix 3: before start() has read the setting nothing may lower the cover; start() itself prompts (or
+    // leaves _promptOnResume) once it has decided.
+    if (_prompting || !_started || !state.ready) {
       return;
     }
     final fromBackground = _fromBackground;
@@ -181,11 +183,13 @@ class FreyaAppLockController extends Notifier<FreyaLockUi> {
   /// Lock or lower the cover. Never unlocks a locked app (only [unlock] does).
   Future<void> _evaluate({required bool coldStart}) async {
     var cover = await _channel.getState();
+    final loggedIn = await _loggedIn();
+    // read after the awaits: the setting may have changed meanwhile
     final now = clock.now();
     final gym = ref.read(freyaGymActivityProvider);
     final due = freyaLockDue(
       enabled: state.enabled,
-      loggedIn: await _loggedIn(),
+      loggedIn: loggedIn,
       coldStart: coldStart,
       background: freyaBackgroundFor(native: cover.background, pausedAt: _pausedAt, now: now),
       now: now,
@@ -224,8 +228,9 @@ class FreyaAppLockController extends Notifier<FreyaLockUi> {
         if (!cover.covered || await _channel.lower(cover.seq, unlocked: true)) {
           _unlocked();
         }
-      } else if (r == FreyaLockAuthResult.passcodeNotSet || r == FreyaLockAuthResult.unavailable) {
-        // No passcode (or no LocalAuthentication at all): the lock cannot work; never trap the user (plan §8.2).
+      } else if (r == FreyaLockAuthResult.passcodeNotSet) {
+        // No passcode: the lock cannot work; never trap the user (plan §8.2). Anything else (unavailable, failed,
+        // canceled) stays locked; the cover's own "Desbloquear" (device passcode) remains the way out.
         final cover = await _channel.getState();
         if (!cover.covered || await _channel.lower(cover.seq, unlocked: false)) {
           _unlocked();

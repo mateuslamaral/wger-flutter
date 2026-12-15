@@ -18,6 +18,8 @@
 
 // Freya app lock S5 (health runbooks/freya-login-passkey-PLAN.md §8.2, §10.1 D-L1..D-L6).
 
+import 'dart:async';
+
 import 'package:clock/clock.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -132,9 +134,13 @@ class MemoryLockStore extends FreyaAppLockStore {
   int writes = 0;
   int reads = 0;
 
+  /// When set, read() waits for it (a slow first read at cold start).
+  Completer<void>? gate;
+
   @override
   Future<bool> read() async {
     reads++;
+    await gate?.future;
     return value;
   }
 
@@ -320,6 +326,48 @@ void main() {
         expect(c.read(freyaAppLockControllerProvider).locked, isFalse);
       },
     );
+
+    test(
+      'review fix 1: NOT_AVAILABLE (and FAILED) stay locked; only no-passcode unlocks without auth',
+      () async {
+        store.value = true;
+        native = FakeNative(enabled: true)..install();
+        native.authAnswer = 'NOT_AVAILABLE';
+        final c = container();
+        final ctl = await started(c);
+        ctl.debugLifecycle(AppLifecycleState.resumed);
+        await _drain();
+        expect(native.authCount, 1);
+        expect(native.covered, isTrue);
+        expect(native.lowers, isEmpty);
+        expect(c.read(freyaAppLockControllerProvider).locked, isTrue);
+        native.authAnswer = 'FAILED';
+        await ctl.unlock();
+        expect(native.covered, isTrue);
+        expect(c.read(freyaAppLockControllerProvider).locked, isTrue);
+      },
+    );
+
+    test('review fix 3: a resume before the setting is read never lowers the cover', () async {
+      store
+        ..value = true
+        ..gate = Completer<void>();
+      native = FakeNative(enabled: true)..install();
+      final c = container();
+      final ctl = c.read(freyaAppLockControllerProvider.notifier);
+      final starting = ctl.start();
+      await _drain();
+      ctl.debugLifecycle(AppLifecycleState.resumed); // before start() has read the setting
+      await _drain();
+      expect(native.lowers, isEmpty);
+      expect(native.covered, isTrue);
+      expect(native.authCount, 0);
+      store.gate!.complete();
+      await starting;
+      await _drain();
+      expect(c.read(freyaAppLockControllerProvider).locked, isTrue);
+      expect(native.lowers, isEmpty, reason: 'still locked: only an authentication lowers it');
+    });
 
     test('no passcode set → never trapped', () async {
       store.value = true;
@@ -514,6 +562,10 @@ void main() {
               .first,
         );
         expect(exclude.excluding, isTrue);
+        final focus = tester.widget<ExcludeFocus>(
+          find.ancestor(of: find.byType(Offstage).last, matching: find.byType(ExcludeFocus)).first,
+        );
+        expect(focus.excluding, isTrue, reason: 'review fix 4');
         await tester.tap(find.text('Desbloquear'));
         await tester.pumpAndSettle();
         expect(find.text('SEGREDO'), findsOneWidget);
