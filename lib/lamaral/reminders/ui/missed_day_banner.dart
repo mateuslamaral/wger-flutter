@@ -25,6 +25,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:wger/lamaral/reminders/providers.dart';
 import 'package:wger/lamaral/reminders/settings.dart';
 import 'package:wger/lamaral/reminders/strings.dart';
+import 'package:wger/lamaral/reminders/ui/week_hero.dart';
 import 'package:wger/lamaral/reminders/ui/weekly_summary_screen.dart';
 import 'package:wger/lamaral/theme/freya_theme.dart';
 
@@ -39,7 +40,11 @@ class FreyaMissedDayBanner extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final banner = ref.watch(missedBannerProvider);
     if (banner == null) {
-      return child;
+      // Direction A: the week hero (nothing without training days) above the routines card.
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [const FreyaWeekHero(), child],
+      );
     }
     final l = reminderLangOf(context);
     // V1.1 "red is reserved for the primary action": a missed day is information, not an error, so the banner is a
@@ -87,6 +92,7 @@ class FreyaMissedDayBanner extends ConsumerWidget {
             ],
           ),
         ),
+        const FreyaWeekHero(),
         child,
       ],
     );

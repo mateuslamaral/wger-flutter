@@ -39,6 +39,7 @@ import 'package:wger/features/routines/widgets/gym_mode/log_page.dart' show Logs
 import 'package:wger/features/routines/widgets/gym_mode/navigation.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/lamaral/theme/freya_theme.dart';
+import 'package:wger/lamaral/theme/freya_widgets.dart';
 
 import 'freya_gym.dart';
 
@@ -91,8 +92,11 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
     final header = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(data.exercise.getTranslation(lang).name, style: text.headlineMedium),
-        const SizedBox(height: 10),
+        Text(
+          data.exercise.getTranslation(lang).name,
+          style: text.headlineMedium!.copyWith(fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: 12),
         Row(
           children: [
             for (final p in logPages) ...[
@@ -100,7 +104,7 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
                 done: gymState.progressOf(p.key).done,
                 current: p.key == slotPage.key,
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 8),
             ],
             const SizedBox(width: 4),
             Flexible(
@@ -111,14 +115,14 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
             ),
           ],
         ),
-        const SizedBox(height: 6),
+        const SizedBox(height: 8),
         Text.rich(
           TextSpan(
             children: [
-              const TextSpan(text: 'Meta '),
+              const TextSpan(text: 'Meta  '),
               TextSpan(
                 text: target,
-                style: freyaNumberStyle(15, color: c.secondaryLabel, weight: FontWeight.w500),
+                style: freyaNumberStyle(17, color: c.label, weight: FontWeight.w600),
               ),
               if (data.type != SlotEntryType.normal) TextSpan(text: data.type.typeLabel),
             ],
@@ -163,10 +167,10 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
           const FreyaGymTopBar(),
           Expanded(
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
               children: [
                 header,
-                const SizedBox(height: 20),
+                const SizedBox(height: 24),
                 form,
                 const SizedBox(height: 16),
                 if (logs.isNotEmpty) _history(context, logs),
@@ -175,15 +179,15 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
           ),
           if (log != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  FilledButton(
+                  FreyaPrimaryButton(
                     key: const ValueKey('freya-log-set-button'),
-                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(56)),
                     onPressed: () => _save(log),
-                    child: Text(isNewEntry ? 'Registrar série' : 'Salvar alterações'),
+                    icon: Icons.check_rounded,
+                    label: isNewEntry ? 'Registrar série' : 'Salvar alterações',
                   ),
                   if (!isNewEntry)
                     TextButton(
@@ -283,62 +287,65 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
     // As upstream's RiR slider: the draft's rir is set directly (no notifier setter exists).
     void set(num? v) => setState(() => log.rir = v);
     String chipText(int v) => v == 4 ? '4+' : '$v';
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 8, 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(child: Text('Reps em reserva (RiR)', style: text.titleSmall)),
-                Semantics(
-                  toggled: half,
-                  label: 'Mais meia repetição em reserva',
-                  excludeSemantics: true,
-                  child: TextButton(
-                    style: TextButton.styleFrom(
-                      foregroundColor: half ? c.onProgress : c.progress,
-                      backgroundColor: half ? c.progress : null,
-                      minimumSize: const Size(56, 40),
-                    ),
-                    onPressed: whole == null ? null : () => set(half ? whole : whole + 0.5),
-                    child: Text('+½', style: freyaNumberStyle(17)),
+    return FreyaChamferCard(
+      padding: const EdgeInsets.fromLTRB(16, 8, 8, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text('Reps em reserva (RiR)', style: text.titleSmall)),
+              Semantics(
+                toggled: half,
+                label: 'Mais meia repetição em reserva',
+                excludeSemantics: true,
+                child: TextButton(
+                  style: TextButton.styleFrom(
+                    // On: an outlined toggle (the chip below already carries the filled crimson).
+                    foregroundColor: c.progress,
+                    backgroundColor: half ? c.fill : null,
+                    side: half ? BorderSide(color: c.progress, width: 1.5) : null,
+                    minimumSize: const Size(56, 44),
                   ),
+                  onPressed: whole == null ? null : () => set(half ? whole : whole + 0.5),
+                  child: Text('+½', style: freyaNumberStyle(17)),
                 ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: Row(
-                children: [
-                  for (var v = 0; v <= 4; v++) ...[
-                    if (v > 0) const SizedBox(width: 8),
-                    Expanded(
-                      child: Semantics(
-                        selected: whole == v,
-                        button: true,
-                        label: v == 4
-                            ? '4 ou mais repetições em reserva'
-                            : '$v repetições em reserva',
-                        excludeSemantics: true,
-                        child: Material(
-                          color: whole == v ? c.progress : c.fill,
-                          borderRadius: BorderRadius.circular(12),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(12),
-                            onTap: () => set(whole == v ? null : (half ? v + 0.5 : v)),
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(minHeight: 48),
-                              child: Center(
-                                child: Text(
-                                  whole == v && half ? '$v½' : chipText(v),
-                                  style: freyaNumberStyle(
-                                    20,
-                                    color: whole == v ? c.onProgress : c.label,
-                                  ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Row(
+              children: [
+                for (var v = 0; v <= 4; v++) ...[
+                  if (v > 0) const SizedBox(width: 8),
+                  Expanded(
+                    child: Semantics(
+                      selected: whole == v,
+                      button: true,
+                      label: v == 4
+                          ? '4 ou mais repetições em reserva'
+                          : '$v repetições em reserva',
+                      excludeSemantics: true,
+                      child: Material(
+                        color: whole == v ? c.progress : c.fill,
+                        shape: freyaChamfer(
+                          c,
+                          cut: freyaCutSmall,
+                          edge: whole == v ? Colors.transparent : c.label.withValues(alpha: 0.06),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () => set(whole == v ? null : (half ? v + 0.5 : v)),
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(minHeight: 48),
+                            child: Center(
+                              child: Text(
+                                whole == v && half ? '$v½' : chipText(v),
+                                style: freyaNumberStyle(
+                                  20,
+                                  color: whole == v ? c.onProgress : c.label,
                                 ),
                               ),
                             ),
@@ -346,12 +353,12 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
                         ),
                       ),
                     ),
-                  ],
+                  ),
                 ],
-              ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -368,8 +375,9 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
       <= 30 => 'há\u00A0$days\u00A0dias',
       _ => dateFormat.format(last.date),
     };
-    return Card(
-      margin: EdgeInsets.zero,
+    return FreyaChamferCard(
+      padding: EdgeInsets.zero,
+      cut: freyaCutSmall,
       child: Column(
         children: [
           InkWell(
@@ -442,13 +450,17 @@ class _SetDot extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = FreyaColors.of(context);
     final color = done ? c.success : (current ? c.progress : null);
-    return Container(
-      width: 12,
-      height: 12,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: color,
-        border: color == null ? Border.all(color: c.secondaryLabel, width: 1.5) : null,
+    // A rune-like diamond: filled = done (green) / current (crimson), outlined = still to do.
+    return Transform.rotate(
+      angle: math.pi / 4,
+      child: Container(
+        width: current ? 12 : 10,
+        height: current ? 12 : 10,
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: const BorderRadius.all(Radius.circular(2)),
+          border: color == null ? Border.all(color: c.secondaryLabel, width: 1.5) : null,
+        ),
       ),
     );
   }
@@ -506,56 +518,57 @@ class _StepperTile extends StatelessWidget {
     final c = FreyaColors.of(context);
     final text = Theme.of(context).textTheme;
     final shown = value == null ? '–' : freyaNum(context, value!);
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 14),
-        child: Column(
-          children: [
-            Text(
-              label,
-              style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
-              textAlign: TextAlign.center,
+    return FreyaChamferCard(
+      padding: const EdgeInsets.fromLTRB(12, 14, 12, 14),
+      child: Column(
+        children: [
+          Text(
+            label.toUpperCase(),
+            style: text.bodySmall!.copyWith(
+              color: c.secondaryLabel,
+              letterSpacing: 0.6,
+              fontWeight: FontWeight.w600,
             ),
-            Semantics(
-              button: true,
-              label: '$label: $shown $unitForSpeech. Toque para digitar',
-              excludeSemantics: true,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(12),
-                onTap: () => _keypad(context),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(shown, style: freyaNumberStyle(48, color: c.label)),
-                    ),
+            textAlign: TextAlign.center,
+          ),
+          Semantics(
+            button: true,
+            label: '$label: $shown $unitForSpeech. Toque para digitar',
+            excludeSemantics: true,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => _keypad(context),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(shown, style: freyaNumberStyle(60, color: c.label)),
                   ),
                 ),
               ),
             ),
-            const SizedBox(height: 6),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-              children: [
-                _RoundButton(
-                  icon: Icons.remove_rounded,
-                  label: 'Diminuir $label',
-                  onTap: value == null
-                      ? null
-                      : () => onChanged(_round((value! - step) < 0 ? 0 : value! - step)),
-                ),
-                _RoundButton(
-                  icon: Icons.add_rounded,
-                  label: 'Aumentar $label',
-                  onTap: () => onChanged(_round((value ?? 0) + step)),
-                ),
-              ],
-            ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              _RoundButton(
+                icon: Icons.remove_rounded,
+                label: 'Diminuir $label',
+                onTap: value == null
+                    ? null
+                    : () => onChanged(_round((value! - step) < 0 ? 0 : value! - step)),
+              ),
+              _RoundButton(
+                icon: Icons.add_rounded,
+                label: 'Aumentar $label',
+                onTap: () => onChanged(_round((value ?? 0) + step)),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -579,9 +592,12 @@ class _RoundButton extends StatelessWidget {
       excludeSemantics: true,
       child: Material(
         color: c.fill,
-        shape: const CircleBorder(),
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.all(Radius.circular(12)),
+          side: BorderSide(color: c.label.withValues(alpha: 0.08)),
+        ),
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
-          customBorder: const CircleBorder(),
           onTap: onTap == null
               ? null
               : () {

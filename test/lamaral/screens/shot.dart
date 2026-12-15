@@ -13,11 +13,12 @@ import 'package:wger/theme/theme.dart';
 
 import 'shot_globals.dart';
 
-/// V1 mockups (health runbooks/freya-visual-redesign-PLAN.md): `--dart-define=FREYA_V1=A|B` renders with Freya's
-/// theme and accent A (crimson), B (teal) or C (crimson + teal) into screens/v1_1/<name>__<A|B|C>__<variant>.png.
+/// Freya mockups (health runbooks/freya-visual-redesign-PLAN.md): `--dart-define=FREYA_V1=vA` renders with Freya's
+/// direction A "neon runic" theme into screens/vA/<name>__<variant>.png (dark-1x, light-1x, dark-2x). The V1/V1.1
+/// accent modes (A/B/C) are gone with the accent switch.
 const freyaV1 = String.fromEnvironment('FREYA_V1');
 const _baseDir = '/private/tmp/claude-501/s/854358103073/scratchpad/screens';
-const outDir = freyaV1 == '' ? _baseDir : '$_baseDir/v1_1';
+const outDir = freyaV1 == '' ? _baseDir : '$_baseDir/$freyaV1';
 const ptBR = Locale('pt', 'BR');
 const shotKey = Key('shot-boundary');
 
@@ -31,7 +32,8 @@ class Variant {
 const light1 = Variant('light-1x', false, 1.0);
 const dark1 = Variant('dark-1x', true, 1.0);
 const light2 = Variant('light-2x', false, 2.0);
-const allVariants = [light1, dark1, light2];
+const dark2 = Variant('dark-2x', true, 2.0);
+const allVariants = freyaV1 == '' ? [light1, dark1, light2] : [dark1, light1, dark2];
 
 bool _fontsLoaded = false;
 
@@ -79,11 +81,6 @@ void applyVariant(WidgetTester tester, Variant v) {
     shotTheme = wgerLightTheme;
     shotDarkTheme = wgerDarkTheme;
   } else {
-    freyaAccentOverride = switch (freyaV1) {
-      'B' => FreyaAccent.teal,
-      'C' => FreyaAccent.crimsonTeal,
-      _ => FreyaAccent.crimson,
-    };
     shotTheme = freyaTheme(Brightness.light);
     shotDarkTheme = freyaTheme(Brightness.dark);
   }
@@ -113,7 +110,7 @@ Future<void> capture(WidgetTester tester, String file) async {
     return data!.buffer.asUint8List();
   });
   Directory(outDir).createSync(recursive: true);
-  final name = freyaV1 == '' ? file : file.replaceFirst('__', '__${freyaV1}__');
+  final name = file;
   File('$outDir/$name.png').writeAsBytesSync(bytes!);
 }
 
@@ -133,6 +130,8 @@ void shot(
     testWidgets('$name ${v.name}', (tester) async {
       await tester.runAsync(loadFonts);
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      // flutter_test flattens BoxShadows (no blur); the glow is part of the design under review.
+      debugDisableShadows = false;
       currentVariant = v;
       applyVariant(tester, v);
       final origOnError = FlutterError.onError;
@@ -155,6 +154,7 @@ void shot(
           f.writeAsStringSync('${name}__${v.name}: ${errors.join(' | ')}\n', mode: FileMode.append);
         }
         debugDefaultTargetPlatformOverride = null;
+        debugDisableShadows = true;
       }
     });
   }

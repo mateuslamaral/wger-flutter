@@ -29,7 +29,7 @@ import 'package:wger/features/routines/providers/gym_state.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/features/routines/widgets/gym_mode/elapsed_time.dart';
 import 'package:wger/features/routines/widgets/gym_mode/workout_menu.dart';
-import 'package:wger/lamaral/theme/freya_theme.dart';
+import 'package:wger/lamaral/theme/freya_widgets.dart';
 
 import 'freya_log_page.dart';
 import 'freya_rest_page.dart';
@@ -58,63 +58,18 @@ String? freyaSetText(BuildContext context, num? reps, num? weight, String? unit)
   return '$r\u00A0×\u00A0${freyaNum(context, weight)}\u00A0${unit ?? 'kg'}';
 }
 
-/// Gym-mode top bar: close, a centred [title] over "Treino m:ss", the workout menu.
-class FreyaGymTopBar extends StatelessWidget {
+/// Gym-mode top bar (direction A): the workout clock as an elapsed chip at the left, square menu and close
+/// buttons at the right. [title] is read by VoiceOver only (the page's name, e.g. "Descanso").
+class FreyaGymTopBar extends ConsumerStatefulWidget {
   const FreyaGymTopBar({super.key, this.title});
 
   final String? title;
 
   @override
-  Widget build(BuildContext context) {
-    final c = FreyaColors.of(context);
-    final text = Theme.of(context).textTheme;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: Row(
-        children: [
-          IconButton(
-            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-            icon: Icon(Icons.close_rounded, color: c.secondaryLabel),
-            onPressed: () => Navigator.of(context).pop(),
-          ),
-          Expanded(
-            child: Column(
-              children: [
-                if (title != null)
-                  Text(
-                    title!,
-                    style: text.titleMedium,
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                const _WorkoutClock(),
-              ],
-            ),
-          ),
-          IconButton(
-            tooltip: MaterialLocalizations.of(context).showMenuTooltip,
-            icon: Icon(Icons.more_horiz_rounded, color: c.secondaryLabel),
-            onPressed: () => showDialog<void>(
-              context: context,
-              builder: (ctx) => const WorkoutMenuDialog(),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  ConsumerState<FreyaGymTopBar> createState() => _FreyaGymTopBarState();
 }
 
-/// "Treino 32:10": the workout clock, small, in the top bar.
-class _WorkoutClock extends ConsumerStatefulWidget {
-  const _WorkoutClock();
-
-  @override
-  ConsumerState<_WorkoutClock> createState() => _WorkoutClockState();
-}
-
-class _WorkoutClockState extends ConsumerState<_WorkoutClock> {
+class _FreyaGymTopBarState extends ConsumerState<FreyaGymTopBar> {
   late final Timer _tick;
 
   @override
@@ -136,27 +91,28 @@ class _WorkoutClockState extends ConsumerState<_WorkoutClock> {
   @override
   Widget build(BuildContext context) {
     final gymState = ref.watch(gymStateProvider);
-    if (!gymState.showWorkoutDuration) {
-      return const SizedBox.shrink();
-    }
     final elapsed = clock.now().difference(gymState.workoutStart);
-    final c = FreyaColors.of(context);
-    final style = Theme.of(context).textTheme.bodySmall!.copyWith(color: c.secondaryLabel);
-    return Text.rich(
-      TextSpan(
-        children: [
-          const TextSpan(text: 'Treino '),
-          TextSpan(
-            text: ElapsedWorkoutTimer.format(elapsed.isNegative ? Duration.zero : elapsed),
-            style: freyaNumberStyle(
-              style.fontSize!,
-              color: c.secondaryLabel,
-              weight: FontWeight.w500,
-            ),
+    final shown = elapsed.isNegative ? Duration.zero : elapsed;
+    final bar = FreyaTopBar(
+      elapsed: gymState.showWorkoutDuration ? ElapsedWorkoutTimer.format(shown) : null,
+      elapsedLabel: 'Treino, ${shown.inMinutes} minutos',
+      actions: [
+        FreyaSquareButton(
+          icon: Icons.more_horiz_rounded,
+          tooltip: MaterialLocalizations.of(context).showMenuTooltip,
+          onPressed: () => showDialog<void>(
+            context: context,
+            builder: (ctx) => const WorkoutMenuDialog(),
           ),
-        ],
-      ),
-      style: style,
+        ),
+        FreyaSquareButton(
+          icon: Icons.close_rounded,
+          tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+      ],
     );
+    final title = widget.title;
+    return title == null ? bar : Semantics(header: true, label: title, child: bar);
   }
 }

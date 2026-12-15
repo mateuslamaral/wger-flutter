@@ -1,6 +1,7 @@
 // Scratch (spike/screens): dashboard, login, MFA.
 import 'dart:convert';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +13,7 @@ import 'package:wger/core/network/secure_token_storage.dart';
 import 'package:wger/core/shared_preferences.dart';
 import 'package:wger/features/auth/screens/auth_screen.dart';
 import 'package:wger/features/auth/screens/mfa_challenge_screen.dart';
+import 'package:wger/lamaral/reminders/settings.dart' show kPrefDays, kPrefDaysSince;
 
 import '../../helpers/fake_auth_environment.dart';
 import '../../helpers/fake_connectivity.dart';
@@ -44,6 +46,11 @@ void main() {
   });
 
   shot('03-dashboard', (tester, v) async {
+    // Training days Tue/Thu/Sat, so the direction A week hero has a week to show.
+    SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.withData({
+      kPrefDays: '2,4,6',
+      kPrefDaysSince: '2026-11-01',
+    });
     await tester.pumpWidget(boundary(createDashboardScreen(locale: ptBR)));
     await settle(tester);
     await snap(tester, '03a-dashboard');
@@ -69,6 +76,10 @@ void main() {
       await settle(tester);
       await snap(tester, t.$2);
     }
+    // The week hero's today provider keeps a midnight timer: dispose the container before the test ends.
+    final container = ProviderScope.containerOf(tester.element(find.byType(Scaffold).first));
+    await tester.pumpWidget(const SizedBox());
+    container.dispose();
   }, autoCapture: false);
 
   shot('01-login', (tester, v) async {

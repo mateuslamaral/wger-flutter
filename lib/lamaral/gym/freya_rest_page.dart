@@ -32,6 +32,7 @@ import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/features/routines/widgets/gym_mode/elapsed_time.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/lamaral/theme/freya_theme.dart';
+import 'package:wger/lamaral/theme/freya_widgets.dart';
 
 import 'freya_gym.dart';
 
@@ -125,88 +126,80 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
       progress = 0;
     }
 
-    final ringColor = over ? c.success : c.progress;
+    final ringColor = over ? c.success : c.accentBright;
     final timeText = ElapsedWorkoutTimer.format(Duration(seconds: shownSeconds));
     final totalText = duration == null
         ? null
         : ElapsedWorkoutTimer.format(end!.difference(startedAt));
+    final glow = FreyaGlow.enabled(context);
 
-    // 280 pt at the default text size; it grows with Dynamic Type (up to the screen width), never shrinks.
+    // 300 pt at the default text size; it grows with Dynamic Type (up to the screen width), never shrinks.
     final textScale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.5);
     final screen = MediaQuery.sizeOf(context);
-    final size = math.min(280.0 * (1 + (textScale - 1) * 0.35), screen.width - 48);
-    // Ring centre at about 40 % of the page height (V1.1): measured from the top of the scroll area, below the
-    // top bar (estimated from its two text lines).
-    final topBar = 20 + MediaQuery.textScalerOf(context).scale(17 + 13) * 1.25;
-    final topGap = math.max(8.0, screen.height * 0.40 - topBar - size / 2);
+    final size = math.min(300.0 * (1 + (textScale - 1) * 0.35), screen.width - 56);
     final ring = Semantics(
       label: over ? 'Descanso terminado' : 'Descanso, faltam $timeText',
       excludeSemantics: true,
-      child: Builder(
-        builder: (context) {
-          return SizedBox.square(
-            dimension: size,
-            child: CustomPaint(
-              painter: _RingPainter(
-                progress: progress,
-                color: ringColor,
-                track: c.fill,
-                stroke: 14,
-              ),
-              child: Padding(
-                padding: EdgeInsets.all(size * 0.16),
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (over)
-                        Icon(Icons.check_rounded, size: 56, color: c.success)
-                      else
-                        Text(timeText, style: freyaNumberStyle(72, color: c.label)),
-                      const SizedBox(height: 4),
-                      Text(
-                        over
-                            ? 'Descanso terminado'
-                            : (totalText == null ? i18n.pause : 'de $totalText'),
-                        style: text.bodySmall!.copyWith(
-                          color: over ? c.label : c.secondaryLabel,
-                          fontSize: over ? 17 : 13,
-                          fontWeight: over ? FontWeight.w600 : null,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+      child: SizedBox.square(
+        dimension: size,
+        child: CustomPaint(
+          painter: _RingPainter(
+            progress: progress,
+            color: ringColor,
+            track: c.separator.withValues(alpha: 0.8),
+            glow: glow ? (over ? c.success : c.glow) : null,
+            stroke: 14,
+          ),
+          child: Padding(
+            padding: EdgeInsets.all(size * 0.15),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (over)
+                    Icon(Icons.check_rounded, size: 64, color: c.success)
+                  else
+                    FreyaDumbbellIcon(size: 30, color: c.secondaryLabel),
+                  SizedBox(height: over ? 8 : 4),
+                  if (over)
+                    Text(
+                      'Descanso terminado',
+                      style: text.titleLarge!.copyWith(fontWeight: FontWeight.w700),
+                    )
+                  else
+                    Text(timeText, style: freyaNumberStyle(92, color: c.label)),
+                  if (!over) ...[
+                    const SizedBox(height: 6),
+                    _RuledCaption(totalText == null ? i18n.pause : 'de $totalText'),
+                  ],
+                ],
               ),
             ),
-          );
-        },
+          ),
+        ),
       ),
     );
 
     final bigText = MediaQuery.textScalerOf(context).scale(17) > 17 * 1.35;
     final canExtend = duration != null;
-    final extend = FilledButton(
-      style: FilledButton.styleFrom(
-        backgroundColor: c.fill,
-        foregroundColor: c.label,
-        minimumSize: const Size.fromHeight(56),
-      ),
+    final extend = FreyaSecondaryButton(
       onPressed: () => notifier.extendRest(REST_EXTENSION),
-      child: Text(i18n.workoutNotificationExtendRest(REST_EXTENSION.inSeconds)),
+      label: i18n.workoutNotificationExtendRest(REST_EXTENSION.inSeconds),
     );
-    final skip = FilledButton(
-      style: FilledButton.styleFrom(
-        backgroundColor: over ? c.success : c.accent,
-        foregroundColor: over
-            ? (Theme.of(context).brightness == Brightness.dark ? Colors.black : Colors.white)
-            : c.onAccent,
-        minimumSize: const Size.fromHeight(56),
-      ),
-      onPressed: notifier.skipRest,
-      child: Text(over ? 'Começar série' : 'Pular descanso', textAlign: TextAlign.center),
-    );
+    final skip = over
+        ? FreyaPrimaryButton(
+            onPressed: notifier.skipRest,
+            label: 'Começar série',
+            icon: Icons.play_arrow_rounded,
+            color: c.success,
+            foregroundColor: c.onSuccess,
+          )
+        : FreyaPrimaryButton(
+            onPressed: notifier.skipRest,
+            label: 'Pular descanso',
+            icon: Icons.fast_forward_rounded,
+          );
 
     return ColoredBox(
       color: c.groupedBackground,
@@ -215,25 +208,47 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
           FreyaGymTopBar(title: i18n.pause),
           Expanded(
             child: LayoutBuilder(
-              builder: (context, box) => SingleChildScrollView(
-                child: Padding(
-                  padding: EdgeInsets.fromLTRB(16, math.min(topGap, box.maxHeight * 0.5), 16, 16),
-                  child: Column(
+              builder: (context, box) {
+                // Ring and card share the free height: 40 % of what is left above the ring, the rest below the card
+                // (the card's height is estimated from the text size).
+                final cardEstimate = 190 * textScale;
+                final topGap = math.max(12.0, (box.maxHeight - size - 32 - cardEstimate) * 0.4);
+                return SingleChildScrollView(
+                  child: Stack(
                     children: [
-                      ring,
-                      const SizedBox(height: 24),
-                      _UpNextCard(widget.slotKey),
+                      // The rune pattern spans the page width behind the ring only.
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        top: 0,
+                        height: topGap + size + 24,
+                        child: FreyaRunePattern(
+                          focus: Offset(box.maxWidth / 2, topGap + size / 2),
+                          radius: size / 2,
+                        ),
+                      ),
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(20, topGap, 20, 16),
+                        child: Column(
+                          children: [
+                            Center(child: ring),
+                            const SizedBox(height: 32),
+                            _UpNextCard(widget.slotKey),
+                          ],
+                        ),
+                      ),
                     ],
                   ),
-                ),
-              ),
+                );
+              },
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
             child: bigText || !canExtend || over
                 ? Column(
                     mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       skip,
                       if (canExtend && !over) ...[const SizedBox(height: 12), extend],
@@ -253,7 +268,33 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
   }
 }
 
-/// "A seguir": the set after this rest. Nothing after the day's last set.
+/// "—— de 2:00 ——": the planned rest under the countdown, between two short rules.
+class _RuledCaption extends StatelessWidget {
+  const _RuledCaption(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = FreyaColors.of(context);
+    final rule = Container(width: 28, height: 1.5, color: c.secondaryLabel.withValues(alpha: 0.5));
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        rule,
+        const SizedBox(width: 10),
+        Text(
+          text,
+          style: freyaNumberStyle(22, color: c.secondaryLabel, weight: FontWeight.w600),
+        ),
+        const SizedBox(width: 10),
+        rule,
+      ],
+    );
+  }
+}
+
+/// "A seguir": the set after this rest, as a chamfered card. Nothing after the day's last set.
 class _UpNextCard extends ConsumerWidget {
   const _UpNextCard(this.slotKey);
 
@@ -261,6 +302,7 @@ class _UpNextCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final i18n = AppLocalizations.of(context);
     final c = FreyaColors.of(context);
     final text = Theme.of(context).textTheme;
     final gymState = ref.watch(gymStateProvider);
@@ -279,42 +321,89 @@ class _UpNextCard extends ConsumerWidget {
     final setText =
         freyaSetText(context, data.repetitions, data.weight, data.weightUnit?.name) ??
         data.textRepr;
-    final body = text.bodyLarge!;
+    final caption = text.bodySmall!.copyWith(
+      color: c.secondaryLabel,
+      letterSpacing: 0.6,
+      fontWeight: FontWeight.w600,
+    );
+    final scaled = MediaQuery.textScalerOf(context).scale(17) > 17 * 1.35;
+    final rule = Container(width: 1, color: c.edge);
 
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: SizedBox(
-          width: double.infinity,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'A SEGUIR',
-                style: text.bodySmall!.copyWith(color: c.secondaryLabel, letterSpacing: 0.4),
-              ),
-              const SizedBox(height: 4),
-              Text(name, style: text.headlineSmall),
-              const SizedBox(height: 4),
-              Text.rich(
-                TextSpan(
-                  children: [
-                    if (total != null)
-                      TextSpan(
-                        text:
-                            '${AppLocalizations.of(context).workoutNotificationSetOf(next.setIndex + 1, total)} · ',
-                      ),
-                    TextSpan(
-                      text: setText,
-                      style: freyaNumberStyle(body.fontSize!, color: c.label),
+    Widget stat(String label, String value) => Column(
+      children: [
+        Text(label.toUpperCase(), style: caption, textAlign: TextAlign.center),
+        const SizedBox(height: 4),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(value, style: freyaNumberStyle(30, color: c.label)),
+        ),
+      ],
+    );
+
+    final setStat = stat(
+      i18n.set,
+      total == null ? '${next.setIndex + 1}' : '${next.setIndex + 1}/$total',
+    );
+    final targetStat = stat('Meta', setText);
+
+    return Semantics(
+      container: true,
+      label:
+          'A seguir: $name, ${total == null ? '' : i18n.workoutNotificationSetOf(next.setIndex + 1, total)}, $setText',
+      excludeSemantics: true,
+      child: FreyaChamferCard(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            IntrinsicHeight(
+              child: Row(
+                children: [
+                  Container(
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(
+                      color: c.fill,
+                      borderRadius: const BorderRadius.all(Radius.circular(12)),
+                      border: Border.all(color: c.label.withValues(alpha: 0.06)),
                     ),
+                    child: Center(child: FreyaDumbbellIcon(size: 30, color: c.label)),
+                  ),
+                  const SizedBox(width: 14),
+                  rule,
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text('A SEGUIR', style: caption),
+                        const SizedBox(height: 2),
+                        Text(name, style: text.headlineSmall),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            Divider(height: 1, thickness: 1, color: c.separator),
+            const SizedBox(height: 12),
+            if (scaled) ...[
+              setStat,
+              const SizedBox(height: 12),
+              targetStat,
+            ] else
+              IntrinsicHeight(
+                child: Row(
+                  children: [
+                    Expanded(flex: 2, child: setStat),
+                    rule,
+                    Expanded(flex: 3, child: targetStat),
                   ],
                 ),
-                style: body,
               ),
-            ],
-          ),
+          ],
         ),
       ),
     );
@@ -326,17 +415,21 @@ class _RingPainter extends CustomPainter {
     required this.progress,
     required this.color,
     required this.track,
+    required this.glow,
     required this.stroke,
   });
 
   final double progress;
   final Color color;
   final Color track;
+
+  /// The glow colour, or null (light mode, Increase Contrast).
+  final Color? glow;
   final double stroke;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final rect = (Offset.zero & size).deflate(stroke / 2);
+    final rect = (Offset.zero & size).deflate(stroke / 2 + 4);
     final base = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = stroke
@@ -344,12 +437,43 @@ class _RingPainter extends CustomPainter {
     canvas.drawArc(rect, 0, 2 * math.pi, false, base..color = track);
     // The remaining rest: a full ring at the start that runs down; full and green once over.
     final remaining = progress >= 1 ? 1.0 : 1 - progress;
-    if (remaining > 0) {
-      canvas.drawArc(rect, -math.pi / 2, 2 * math.pi * remaining, false, base..color = color);
+    if (remaining <= 0) {
+      return;
     }
+    const start = -math.pi / 2;
+    final sweep = 2 * math.pi * remaining;
+    final g = glow;
+    if (g != null) {
+      // The glow, as the spec's two shadows: a wide soft halo and a tight one.
+      canvas.drawArc(
+        rect,
+        start,
+        sweep,
+        false,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = stroke + 6
+          ..strokeCap = StrokeCap.round
+          ..color = g.withValues(alpha: 0.55)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12),
+      );
+      canvas.drawArc(
+        rect,
+        start,
+        sweep,
+        false,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = stroke
+          ..strokeCap = StrokeCap.round
+          ..color = g.withValues(alpha: 0.8)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3),
+      );
+    }
+    canvas.drawArc(rect, start, sweep, false, base..color = color);
   }
 
   @override
   bool shouldRepaint(_RingPainter old) =>
-      old.progress != progress || old.color != color || old.track != track;
+      old.progress != progress || old.color != color || old.track != track || old.glow != glow;
 }
