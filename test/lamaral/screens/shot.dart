@@ -14,10 +14,10 @@ import 'package:wger/theme/theme.dart';
 import 'shot_globals.dart';
 
 /// V1 mockups (health runbooks/freya-visual-redesign-PLAN.md): `--dart-define=FREYA_V1=A|B` renders with Freya's
-/// theme and accent A (crimson) or B (teal) into screens/v1/<name>__<A|B>__<variant>.png.
+/// theme and accent A (crimson), B (teal) or C (crimson + teal) into screens/v1_1/<name>__<A|B|C>__<variant>.png.
 const freyaV1 = String.fromEnvironment('FREYA_V1');
 const _baseDir = '/private/tmp/claude-501/s/854358103073/scratchpad/screens';
-const outDir = freyaV1 == '' ? _baseDir : '$_baseDir/v1';
+const outDir = freyaV1 == '' ? _baseDir : '$_baseDir/v1_1';
 const ptBR = Locale('pt', 'BR');
 const shotKey = Key('shot-boundary');
 
@@ -79,7 +79,11 @@ void applyVariant(WidgetTester tester, Variant v) {
     shotTheme = wgerLightTheme;
     shotDarkTheme = wgerDarkTheme;
   } else {
-    freyaAccentOverride = freyaV1 == 'B' ? FreyaAccent.teal : FreyaAccent.crimson;
+    freyaAccentOverride = switch (freyaV1) {
+      'B' => FreyaAccent.teal,
+      'C' => FreyaAccent.crimsonTeal,
+      _ => FreyaAccent.crimson,
+    };
     shotTheme = freyaTheme(Brightness.light);
     shotDarkTheme = freyaTheme(Brightness.dark);
   }

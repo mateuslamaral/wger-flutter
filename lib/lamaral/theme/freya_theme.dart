@@ -22,12 +22,18 @@
 import 'package:material_ui/material_ui.dart';
 
 /// The two accent candidates the V1 mockups compare (plan §2). Mateus picks one; the other goes.
-enum FreyaAccent { crimson, teal }
+///   A crimson: crimson for everything.
+///   B teal: teal for everything.
+///   C crimsonTeal (V1.1): crimson brand + primary actions, teal for live progress and selection.
+enum FreyaAccent { crimson, teal, crimsonTeal }
 
 /// Build-time pick: `--dart-define=FREYA_ACCENT=B` gives teal, anything else crimson.
-const FreyaAccent _accentFromEnv = String.fromEnvironment('FREYA_ACCENT') == 'B'
-    ? FreyaAccent.teal
-    : FreyaAccent.crimson;
+const String _accentEnv = String.fromEnvironment('FREYA_ACCENT');
+final FreyaAccent _accentFromEnv = switch (_accentEnv) {
+  'B' => FreyaAccent.teal,
+  'C' => FreyaAccent.crimsonTeal,
+  _ => FreyaAccent.crimson,
+};
 
 /// Test/mockup override of the accent; null = [_accentFromEnv].
 @visibleForTesting
@@ -46,6 +52,8 @@ class FreyaColors extends ThemeExtension<FreyaColors> {
   const FreyaColors({
     required this.accent,
     required this.onAccent,
+    required this.progress,
+    required this.onProgress,
     required this.success,
     required this.groupedBackground,
     required this.card,
@@ -58,6 +66,10 @@ class FreyaColors extends ThemeExtension<FreyaColors> {
   /// The one accent: primary action and live progress only.
   final Color accent;
   final Color onAccent;
+
+  /// Live progress and selection (rest ring, set dots, selected chips, progress bars, switches).
+  final Color progress;
+  final Color onProgress;
 
   /// System green, only for "set done" / "rest over".
   final Color success;
@@ -79,6 +91,8 @@ class FreyaColors extends ThemeExtension<FreyaColors> {
   FreyaColors copyWith({Color? accent}) => FreyaColors(
     accent: accent ?? this.accent,
     onAccent: onAccent,
+    progress: progress,
+    onProgress: onProgress,
     success: success,
     groupedBackground: groupedBackground,
     card: card,
@@ -92,11 +106,27 @@ class FreyaColors extends ThemeExtension<FreyaColors> {
   FreyaColors lerp(FreyaColors? other, double t) => t < 0.5 || other == null ? this : other;
 }
 
+const _crimsonLight = Color(0xFFC8102E);
+const _crimsonDark = Color(0xFFFF4D5E);
+// V1.1: #087F99 instead of the plan's #0A84A0 in light mode: white text on it is 4.66:1 (#0A84A0: 4.36:1).
+const _tealLight = Color(0xFF087F99);
+const _tealDark = Color(0xFF3CC8E0);
+
+/// The primary-action / brand colour.
 Color _accentColor(FreyaAccent a, Brightness b) {
   final dark = b == Brightness.dark;
   return switch (a) {
-    FreyaAccent.crimson => dark ? const Color(0xFFFF4D5E) : const Color(0xFFC8102E),
-    FreyaAccent.teal => dark ? const Color(0xFF3CC8E0) : const Color(0xFF0A84A0),
+    FreyaAccent.teal => dark ? _tealDark : _tealLight,
+    _ => dark ? _crimsonDark : _crimsonLight,
+  };
+}
+
+/// The live-progress / selection colour.
+Color _progressColor(FreyaAccent a, Brightness b) {
+  final dark = b == Brightness.dark;
+  return switch (a) {
+    FreyaAccent.crimson => dark ? _crimsonDark : _crimsonLight,
+    _ => dark ? _tealDark : _tealLight,
   };
 }
 
@@ -106,6 +136,8 @@ FreyaColors freyaColors(Brightness b, [FreyaAccent? accent]) {
     accent: _accentColor(accent ?? freyaAccent, b),
     // The dark accents are light tints: white text on them is ~3:1 (crimson) / ~1.9:1 (teal), black is ≥ 7:1.
     onAccent: dark ? Colors.black : Colors.white,
+    progress: _progressColor(accent ?? freyaAccent, b),
+    onProgress: dark ? Colors.black : Colors.white,
     success: dark ? const Color(0xFF30D158) : const Color(0xFF248A3D),
     groupedBackground: dark ? Colors.black : const Color(0xFFF2F2F7),
     card: dark ? const Color(0xFF1C1C1E) : Colors.white,
@@ -176,9 +208,13 @@ ThemeData _build(Brightness brightness, FreyaAccent accent) {
     onPrimary: c.onAccent,
     primaryContainer: accentTint,
     onPrimaryContainer: c.label,
-    // No second brand colour: what used to be wger's red secondary is the same accent.
-    secondary: c.accent,
-    onSecondary: c.onAccent,
+    // "Red is reserved for the primary action" (V1.1): wger's secondary paints non-error things (calendar weekend
+    // and selected day, chart lines, measurement values). It gets the progress colour when that isn't crimson,
+    // else a neutral grey.
+    secondary: accent == FreyaAccent.crimson ? c.secondaryLabel : c.progress,
+    onSecondary: accent == FreyaAccent.crimson
+        ? (dark ? Colors.black : Colors.white)
+        : c.onProgress,
     secondaryContainer: c.fill,
     onSecondaryContainer: c.label,
     tertiary: c.success,
@@ -187,7 +223,9 @@ ThemeData _build(Brightness brightness, FreyaAccent accent) {
     onTertiaryContainer: c.label,
     error: dark ? const Color(0xFFFF453A) : const Color(0xFFD70015),
     onError: dark ? Colors.black : Colors.white,
-    surface: c.card,
+    // Cards, dialogs, sheets, app bars and inputs set their own colour; wger paints the empty track of its goal
+    // bars with surface, which has to show on both a card and the grouped background (V1.1).
+    surface: c.fill,
     onSurface: c.label,
     onSurfaceVariant: c.secondaryLabel,
     surfaceDim: c.groupedBackground,
@@ -347,27 +385,49 @@ ThemeData _build(Brightness brightness, FreyaAccent accent) {
     ),
     chipTheme: ChipThemeData(
       backgroundColor: c.fill,
-      selectedColor: accentTint,
+      selectedColor: Color.alphaBlend(c.progress.withValues(alpha: dark ? 0.3 : 0.16), c.card),
       side: BorderSide.none,
       shape: const StadiumBorder(),
       labelStyle: text.bodyMedium,
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(
-      color: c.accent,
+      color: c.progress,
       linearTrackColor: c.fill,
       circularTrackColor: c.fill,
     ),
     sliderTheme: SliderThemeData(
-      activeTrackColor: c.accent,
+      activeTrackColor: c.progress,
       inactiveTrackColor: c.fill,
       thumbColor: Colors.white,
     ),
     switchTheme: SwitchThemeData(
       trackColor: WidgetStateProperty.resolveWith(
-        (s) => s.contains(WidgetState.selected) ? c.accent : c.fill,
+        (s) => s.contains(WidgetState.selected) ? c.progress : c.fill,
       ),
       thumbColor: const WidgetStatePropertyAll(Colors.white),
       trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+    ),
+    checkboxTheme: CheckboxThemeData(
+      fillColor: WidgetStateProperty.resolveWith(
+        (s) => s.contains(WidgetState.selected) ? c.progress : Colors.transparent,
+      ),
+      checkColor: WidgetStatePropertyAll(c.onProgress),
+    ),
+    radioTheme: RadioThemeData(
+      fillColor: WidgetStateProperty.resolveWith(
+        (s) => s.contains(WidgetState.selected) ? c.progress : c.secondaryLabel,
+      ),
+    ),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: ButtonStyle(
+        backgroundColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? c.progress : c.fill,
+        ),
+        foregroundColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? c.onProgress : c.label,
+        ),
+        side: const WidgetStatePropertyAll(BorderSide.none),
+      ),
     ),
     dialogTheme: DialogThemeData(
       backgroundColor: c.card,

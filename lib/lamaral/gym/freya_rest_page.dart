@@ -125,18 +125,25 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
       progress = 0;
     }
 
-    final ringColor = over ? c.success : c.accent;
+    final ringColor = over ? c.success : c.progress;
     final timeText = ElapsedWorkoutTimer.format(Duration(seconds: shownSeconds));
     final totalText = duration == null
         ? null
         : ElapsedWorkoutTimer.format(end!.difference(startedAt));
 
+    // 280 pt at the default text size; it grows with Dynamic Type (up to the screen width), never shrinks.
+    final textScale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.5);
+    final screen = MediaQuery.sizeOf(context);
+    final size = math.min(280.0 * (1 + (textScale - 1) * 0.35), screen.width - 48);
+    // Ring centre at about 40 % of the page height (V1.1): measured from the top of the scroll area, below the
+    // top bar (estimated from its two text lines).
+    final topBar = 20 + MediaQuery.textScalerOf(context).scale(17 + 13) * 1.25;
+    final topGap = math.max(8.0, screen.height * 0.40 - topBar - size / 2);
     final ring = Semantics(
       label: over ? 'Descanso terminado' : 'Descanso, faltam $timeText',
       excludeSemantics: true,
-      child: LayoutBuilder(
-        builder: (context, box) {
-          final size = math.min(280.0, box.maxWidth - 48);
+      child: Builder(
+        builder: (context) {
           return SizedBox.square(
             dimension: size,
             child: CustomPaint(
@@ -209,18 +216,14 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
           Expanded(
             child: LayoutBuilder(
               builder: (context, box) => SingleChildScrollView(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: box.maxHeight),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        ring,
-                        const SizedBox(height: 32),
-                        _UpNextCard(widget.slotKey),
-                      ],
-                    ),
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(16, math.min(topGap, box.maxHeight * 0.5), 16, 16),
+                  child: Column(
+                    children: [
+                      ring,
+                      const SizedBox(height: 24),
+                      _UpNextCard(widget.slotKey),
+                    ],
                   ),
                 ),
               ),

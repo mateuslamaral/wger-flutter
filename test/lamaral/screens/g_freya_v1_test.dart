@@ -103,7 +103,8 @@ void main() {
       ),
     ).thenAnswer((_) async => []);
 
-    var now = DateTime(2026, 12, 15, 18, 0);
+    // Three days after the test data's last logs (01/05/2021), so the history line reads "há 3 dias".
+    var now = DateTime(2021, 5, 4, 18, 0);
     Future<void> advance(Duration d) async {
       now = now.add(d);
       await tester.pump(const Duration(seconds: 1));

@@ -19,6 +19,8 @@
 // Freya log-set page, health runbooks/freya-visual-redesign-PLAN.md §3.2. Replaces upstream's LogPage
 // (log_page.dart) with the same state calls: gymLogProvider setters/copyValuesFrom, logCurrentSet, startNewEntry.
 
+import 'dart:math' as math;
+
 import 'package:clock/clock.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -274,43 +276,69 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
         ),
       );
     }
-    final selected = log.rir == null ? null : (log.rir! >= 4 ? 4 : log.rir!.round());
+    // Whole chips 0 1 2 3 4+ plus a "+½" toggle: upstream's half steps (0.5 … 4.5) stay reachable in two taps.
+    final rir = log.rir;
+    final whole = rir == null ? null : math.min(4, rir.floor());
+    final half = rir != null && rir != rir.floor();
+    // As upstream's RiR slider: the draft's rir is set directly (no notifier setter exists).
+    void set(num? v) => setState(() => log.rir = v);
+    String chipText(int v) => v == 4 ? '4+' : '$v';
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        padding: const EdgeInsets.fromLTRB(16, 8, 8, 16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Reps em reserva (RiR)', style: text.titleSmall),
-            const SizedBox(height: 10),
             Row(
               children: [
-                for (var v = 0; v <= 4; v++) ...[
-                  if (v > 0) const SizedBox(width: 8),
-                  Expanded(
-                    child: Semantics(
-                      selected: selected == v,
-                      button: true,
-                      label: v == 4
-                          ? '4 ou mais repetições em reserva'
-                          : '$v repetições em reserva',
-                      excludeSemantics: true,
-                      child: Material(
-                        color: selected == v ? c.accent : c.fill,
-                        borderRadius: BorderRadius.circular(12),
-                        child: InkWell(
+                Expanded(child: Text('Reps em reserva (RiR)', style: text.titleSmall)),
+                Semantics(
+                  toggled: half,
+                  label: 'Mais meia repetição em reserva',
+                  excludeSemantics: true,
+                  child: TextButton(
+                    style: TextButton.styleFrom(
+                      foregroundColor: half ? c.onProgress : c.progress,
+                      backgroundColor: half ? c.progress : null,
+                      minimumSize: const Size(56, 40),
+                    ),
+                    onPressed: whole == null ? null : () => set(half ? whole : whole + 0.5),
+                    child: Text('+½', style: freyaNumberStyle(17)),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: Row(
+                children: [
+                  for (var v = 0; v <= 4; v++) ...[
+                    if (v > 0) const SizedBox(width: 8),
+                    Expanded(
+                      child: Semantics(
+                        selected: whole == v,
+                        button: true,
+                        label: v == 4
+                            ? '4 ou mais repetições em reserva'
+                            : '$v repetições em reserva',
+                        excludeSemantics: true,
+                        child: Material(
+                          color: whole == v ? c.progress : c.fill,
                           borderRadius: BorderRadius.circular(12),
-                          // As upstream's RiR slider: the draft's rir is set directly (no notifier setter exists).
-                          onTap: () => setState(() => log.rir = selected == v ? null : v),
-                          child: SizedBox(
-                            height: 48,
-                            child: Center(
-                              child: Text(
-                                v == 4 ? '4+' : '$v',
-                                style: freyaNumberStyle(
-                                  20,
-                                  color: selected == v ? c.onAccent : c.label,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: () => set(whole == v ? null : (half ? v + 0.5 : v)),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(minHeight: 48),
+                              child: Center(
+                                child: Text(
+                                  whole == v && half ? '$v½' : chipText(v),
+                                  style: freyaNumberStyle(
+                                    20,
+                                    color: whole == v ? c.onProgress : c.label,
+                                  ),
                                 ),
                               ),
                             ),
@@ -318,9 +346,9 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
                         ),
                       ),
                     ),
-                  ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ],
         ),
@@ -337,7 +365,7 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
     final when = switch (days) {
       <= 0 => 'hoje',
       1 => 'ontem',
-      < 14 => 'há $days dias',
+      <= 30 => 'há\u00A0$days\u00A0dias',
       _ => dateFormat.format(last.date),
     };
     return Card(
@@ -358,7 +386,7 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
                         children: [
                           const TextSpan(text: 'Última vez: '),
                           TextSpan(
-                            text: last.repTextNoNl(context),
+                            text: _logText(context, last),
                             style: freyaNumberStyle(text.bodyLarge!.fontSize!, color: c.label),
                           ),
                           TextSpan(
@@ -383,7 +411,7 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
               Divider(indent: 16, color: c.separator),
               ListTile(
                 key: ValueKey('freya-past-log-${l.id}'),
-                title: Text(l.repTextNoNl(context)),
+                title: Text(_logText(context, l)),
                 subtitle: Text(dateFormat.format(l.date)),
                 onTap: () {
                   ref.read(gymLogProvider.notifier).copyValuesFrom(l);
@@ -398,6 +426,12 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
   }
 }
 
+/// "10 × 60 kg (1,5 RiR)": a past log the pt_BR way (upstream's repText prints "1.5").
+String _logText(BuildContext context, Log l) {
+  final set = freyaSetText(context, l.repetitions, l.weight, l.weightUnitObj?.name) ?? '';
+  return l.rir == null ? set : '$set (${freyaNum(context, l.rir!)}\u00A0RiR)';
+}
+
 class _SetDot extends StatelessWidget {
   const _SetDot({required this.done, required this.current});
 
@@ -407,7 +441,7 @@ class _SetDot extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = FreyaColors.of(context);
-    final color = done ? c.success : (current ? c.accent : null);
+    final color = done ? c.success : (current ? c.progress : null);
     return Container(
       width: 12,
       height: 12,
@@ -537,6 +571,8 @@ class _RoundButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = FreyaColors.of(context);
+    // Glyph and tap target grow with the user's text size (V1.1), up to 1.5×.
+    final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.5);
     return Semantics(
       button: true,
       label: label,
@@ -552,7 +588,10 @@ class _RoundButton extends StatelessWidget {
                   HapticFeedback.selectionClick();
                   onTap!();
                 },
-          child: SizedBox.square(dimension: 56, child: Icon(icon, size: 28, color: c.label)),
+          child: SizedBox.square(
+            dimension: 56 * scale,
+            child: Icon(icon, size: 28 * scale, color: c.label),
+          ),
         ),
       ),
     );

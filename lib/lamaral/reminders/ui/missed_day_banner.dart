@@ -26,6 +26,7 @@ import 'package:wger/lamaral/reminders/providers.dart';
 import 'package:wger/lamaral/reminders/settings.dart';
 import 'package:wger/lamaral/reminders/strings.dart';
 import 'package:wger/lamaral/reminders/ui/weekly_summary_screen.dart';
+import 'package:wger/lamaral/theme/freya_theme.dart';
 
 /// Wraps the dashboard routines card (private anchor, 30_reminders.py): a missed-day card above it once the
 /// first sync of this open is in; otherwise only the child (freya-reminders-PLAN.md §9.2).
@@ -41,21 +42,21 @@ class FreyaMissedDayBanner extends ConsumerWidget {
       return child;
     }
     final l = reminderLangOf(context);
-    final scheme = Theme.of(context).colorScheme;
-    final onColor = scheme.onErrorContainer;
-    final buttonStyle = TextButton.styleFrom(foregroundColor: onColor);
+    // V1.1 "red is reserved for the primary action": a missed day is information, not an error, so the banner is a
+    // neutral card (was errorContainer); "Ver semana" keeps the theme's action colour.
+    final c = FreyaColors.of(context);
+    final buttonStyle = TextButton.styleFrom(foregroundColor: c.secondaryLabel);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Card(
           key: const ValueKey('freya-banner'),
-          color: scheme.errorContainer,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               ListTile(
-                iconColor: onColor,
-                textColor: onColor,
+                iconColor: c.secondaryLabel,
+                textColor: c.label,
                 leading: const Icon(Icons.event_busy),
                 title: Text(bannerMissed(l, banner.missed)),
               ),
@@ -64,7 +65,6 @@ class FreyaMissedDayBanner extends ConsumerWidget {
                 children: [
                   TextButton(
                     key: const ValueKey('freya-banner-view'),
-                    style: buttonStyle,
                     onPressed: () => unawaited(
                       Navigator.of(context).push(
                         FreyaWeeklySummaryScreen.route(weekStart: banner.weekStart),
