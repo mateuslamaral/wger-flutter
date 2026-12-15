@@ -28,6 +28,7 @@ import 'package:wger/features/measurements/screens/measurement_categories_screen
 import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/l10n/localizations_delegates.dart';
 import 'package:wger/theme/theme.dart';
+import '../lamaral/screens/shot_globals.dart';
 
 import '../../test_data/profile.dart';
 import '../../test_data/screenshots/measurements.dart';
@@ -70,7 +71,7 @@ Widget createMeasurementScreen({Locale? locale}) {
         debugShowCheckedModeBanner: false,
         localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        theme: wgerLightTheme,
+        theme: shotTheme, darkTheme: shotDarkTheme, themeMode: shotThemeMode,
         home: const MeasurementCategoriesScreen(),
       ),
     ),

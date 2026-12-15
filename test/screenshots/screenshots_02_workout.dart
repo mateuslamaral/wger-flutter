@@ -27,6 +27,7 @@ import 'package:wger/features/routines/screens/routine_screen.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/l10n/localizations_delegates.dart';
 import 'package:wger/theme/theme.dart';
+import '../lamaral/screens/shot_globals.dart';
 
 import '../../test_data/screenshots/routines.dart';
 import 'screenshots_02_workout.mocks.dart';
@@ -62,7 +63,7 @@ Widget createWorkoutDetailScreen({Locale? locale}) {
         debugShowCheckedModeBanner: false,
         localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        theme: wgerLightTheme,
+        theme: shotTheme, darkTheme: shotDarkTheme, themeMode: shotThemeMode,
         navigatorKey: key,
         home: TextButton(
           onPressed: () => key.currentState!.push(

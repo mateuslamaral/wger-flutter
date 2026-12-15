@@ -24,6 +24,11 @@ import 'package:wger/core/widgets/legacy_material_scope.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/l10n/localizations_delegates.dart';
 
+import 'package:wger/lamaral/theme/freya_theme.dart';
+
+import '../lamaral/screens/shot.dart' show freyaV1;
+import '../lamaral/screens/shot_globals.dart';
+
 /// The app shell a widget test needs: a provider scope and a localized
 /// [MaterialApp] around [home].
 ///
@@ -49,6 +54,10 @@ Widget testApp(
   );
 
   final app = MaterialApp(
+    debugShowCheckedModeBanner: false,
+    theme: shotTheme,
+    darkTheme: shotDarkTheme,
+    themeMode: shotThemeMode,
     locale: locale,
     localizationsDelegates: appLocalizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
@@ -59,7 +68,11 @@ Widget testApp(
     home: home,
     // As in main.dart: routes pushed by SDK-Material packages (dialogs of
     // multi_select_flutter, ...) need the bridge above the navigator
-    builder: (context, child) => LegacyMaterialScope(ink: false, child: child!),
+    // Scratch (spike/screens): V1 mockups get FreyaTheme, the widget FreyaAppShell wraps the app in (the shell's
+    // app-lock overlay would cover screens whose test starts the lock).
+    builder: (context, child) => freyaV1 == ''
+        ? LegacyMaterialScope(ink: false, child: child!)
+        : FreyaTheme(child: LegacyMaterialScope(ink: false, child: child!)),
   );
 
   return container != null

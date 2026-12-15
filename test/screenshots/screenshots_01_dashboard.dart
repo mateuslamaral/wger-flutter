@@ -41,6 +41,7 @@ import 'package:wger/features/trophies/providers/trophy_repository.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/l10n/localizations_delegates.dart';
 import 'package:wger/theme/theme.dart';
+import '../lamaral/screens/shot_globals.dart';
 
 import '../../test_data/body_weight.dart';
 import '../../test_data/gallery.dart';
@@ -163,7 +164,7 @@ Widget createDashboardScreen({Locale? locale}) {
         debugShowCheckedModeBanner: false,
         localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        theme: wgerLightTheme,
+        theme: shotTheme, darkTheme: shotDarkTheme, themeMode: shotThemeMode,
         home: const HomeTabsScreen(),
       ),
     ),

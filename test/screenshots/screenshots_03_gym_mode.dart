@@ -32,6 +32,7 @@ import 'package:wger/features/routines/widgets/gym_mode/summary.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/l10n/localizations_delegates.dart';
 import 'package:wger/theme/theme.dart';
+import '../lamaral/screens/shot_globals.dart';
 
 import '../../test_data/screenshots/exercises.dart';
 import '../../test_data/screenshots/routines.dart';
@@ -79,7 +80,7 @@ Widget createGymModeScreen({Locale? locale}) {
         localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         navigatorKey: key,
-        theme: wgerLightTheme,
+        theme: shotTheme, darkTheme: shotDarkTheme, themeMode: shotThemeMode,
         home: TextButton(
           onPressed: () => key.currentState!.push(
             MaterialPageRoute<void>(
@@ -133,7 +134,7 @@ Widget createGymModeResultsScreen({Locale? locale}) {
       localizationsDelegates: appLocalizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
       navigatorKey: key,
-      theme: wgerLightTheme,
+      theme: shotTheme, darkTheme: shotDarkTheme, themeMode: shotThemeMode,
       home: Scaffold(
         body: PageView(
           controller: controller,
