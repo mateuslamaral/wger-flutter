@@ -18,8 +18,10 @@
 
 // Freya (lamaral fork) — see tool/lamaral and health runbooks/freya-login-passkey-PLAN.md
 
+import 'package:flutter/widgets.dart';
 import 'package:wger/lamaral/feature_roster.dart';
 import 'package:wger/lamaral/modules.dart';
+import 'package:wger/lamaral/passkeys/passkey_settings_screen.dart';
 
 /// Passkeys (sign-in, second factor, create/list/delete) and login AutoFill (health
 /// runbooks/freya-login-passkey-PLAN.md). The sign-in button and the 2FA option live in the patched auth screens
@@ -32,6 +34,10 @@ class PasskeysModule extends FreyaFeatureModule {
 
   @override
   bool get enabled => FreyaFeatures.passkeys;
+
+  /// "Chaves-senha": list, create on this iPhone, delete (plan §3.3 S4).
+  @override
+  List<Widget> settingsTiles(BuildContext context) => const [FreyaPasskeyTile()];
 
   // start / janitor: nothing to keep alive or clean (keys live in the OS password manager and on the server).
   // lockScreenTexts: none.
