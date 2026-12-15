@@ -107,7 +107,7 @@ final freyaPasskeyDeviceEligibleProvider = FutureProvider.autoDispose.family<boo
 });
 
 /// "Entrar com chave-senha" on the login form (patch P3 in auth_card.dart, login mode only). Hidden unless
-/// [freyaPasskeyLoginEligibleProvider]. Success = [AuthNotifier.completeExternalLogin]; main.dart then swaps the
+/// [freyaPasskeyLoginEligibleProvider]. Success = `AuthNotifier.completeExternalLogin` (patched in, handed over as [complete]); main.dart then swaps the
 /// home screen as for a password login.
 class FreyaPasskeyLoginButton extends ConsumerStatefulWidget {
   const FreyaPasskeyLoginButton({
