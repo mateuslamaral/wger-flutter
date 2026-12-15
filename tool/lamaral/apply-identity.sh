@@ -117,7 +117,7 @@ if grep -rn "de\.wger\.flutter\.community\|U92KZ4HZ4C" ios/ --exclude-dir=metada
 fi
 # Per-count marker assert (convention 7): every comment marker occurs exactly `count` times in lib/ + ios/.
 expected=$(python3 tool/lamaral/patchlib.py markers ${ONLY:+--only "$ONLY"} | sort)
-actual=$(grep -rhoE 'lamaral:(identity|l10n|hooks|reminders|live_activity|widget):[a-z0-9-]+' lib ios 2>/dev/null \
+actual=$(grep -rhoE 'lamaral:(identity|l10n|hooks|reminders|live_activity|widget|passkeys):[a-z0-9-]+' lib ios 2>/dev/null \
          | sort | uniq -c | awk '{print $1 "\t" $2}' | sort || true)
 if [ "$expected" != "$actual" ]; then
   echo "marker mismatch (expected < > actual):"; diff <(echo "$expected") <(echo "$actual") || true; fail=1
