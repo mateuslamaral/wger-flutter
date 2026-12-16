@@ -124,53 +124,51 @@ class DashboardNutritionWidget extends ConsumerWidget {
               ),
               LayoutBuilder(
                 builder: (context, constraints) {
-                  return SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(minWidth: constraints.maxWidth),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.max,
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          TextButton(
-                            child: Text(i18n.goToDetailPage),
-                            onPressed: () {
-                              Navigator.of(context).pushNamed(
-                                NutritionalPlanScreen.routeName,
-                                arguments: plan.id,
-                              );
-                            },
-                          ),
-                          Row(
-                            children: [
-                              IconButton(
-                                icon: const SvgIcon('assets/icons/ingredient-diary.svg'),
-                                tooltip: i18n.logIngredient,
-                                onPressed: () {
-                                  Navigator.pushNamed(
-                                    context,
-                                    FormScreen.routeName,
-                                    arguments: FormScreenArguments(
-                                      i18n.logIngredient,
-                                      getIngredientLogForm(plan),
-                                      hasListView: true,
-                                    ),
-                                  );
-                                },
-                              ),
-                              IconButton(
-                                icon: const SvgIcon('assets/icons/meal-diary.svg'),
-                                tooltip: i18n.logMeal,
-                                onPressed: () {
-                                  Navigator.of(
-                                    context,
-                                  ).pushNamed(LogMealsScreen.routeName, arguments: plan);
-                                },
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
+                  return SizedBox(
+                    // lamaral:a11y:detail-link-wrap — wraps under large text instead of scrolling sideways.
+                    width: constraints.maxWidth,
+                    child: Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        TextButton(
+                          child: Text(i18n.goToDetailPage),
+                          onPressed: () {
+                            Navigator.of(context).pushNamed(
+                              NutritionalPlanScreen.routeName,
+                              arguments: plan.id,
+                            );
+                          },
+                        ),
+                        Row(
+                          children: [
+                            IconButton(
+                              icon: const SvgIcon('assets/icons/ingredient-diary.svg'),
+                              tooltip: i18n.logIngredient,
+                              onPressed: () {
+                                Navigator.pushNamed(
+                                  context,
+                                  FormScreen.routeName,
+                                  arguments: FormScreenArguments(
+                                    i18n.logIngredient,
+                                    getIngredientLogForm(plan),
+                                    hasListView: true,
+                                  ),
+                                );
+                              },
+                            ),
+                            IconButton(
+                              icon: const SvgIcon('assets/icons/meal-diary.svg'),
+                              tooltip: i18n.logMeal,
+                              onPressed: () {
+                                Navigator.of(
+                                  context,
+                                ).pushNamed(LogMealsScreen.routeName, arguments: plan);
+                              },
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                   );
                 },

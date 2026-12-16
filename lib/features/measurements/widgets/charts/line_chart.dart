@@ -83,7 +83,10 @@ class MeasurementChartWidgetFl extends StatelessWidget {
       // Dot size is in pixels, so it has to follow from how many points share
       // the available space, otherwise they merge into a blob
       child: LayoutBuilder(
-        builder: (context, constraints) => LineChart(mainData(context, constraints.maxWidth)),
+        builder: (context, constraints) => MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.15,
+          child: LineChart(mainData(context, constraints.maxWidth)),
+        ),
       ),
     );
   }
@@ -364,8 +367,13 @@ class MeasurementChartWidgetFl extends StatelessWidget {
                 DateFormat.Md(formatLocale(context).languageCode).format(date),
               );
             },
+            // lamaral:a11y:chart-date-spacing — with large text, half as many date labels so they never overlap.
             interval: dates.isNotEmpty
-                ? chartGetInterval(dates.first, dates.last)
+                ? chartGetInterval(
+                    dates.first,
+                    dates.last,
+                    divider: MediaQuery.textScalerOf(context).scale(17) > 17 * 1.35 ? 2 : 3,
+                  )
                 : CHART_MILLISECOND_FACTOR,
           ),
         ),

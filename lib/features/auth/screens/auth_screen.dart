@@ -27,15 +27,17 @@ class AuthScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final deviceSize = MediaQuery.sizeOf(context);
+    final bigText = MediaQuery.textScalerOf(context).scale(17) > 17 * 1.35;
     final scheme = Theme.of(context).colorScheme;
     // The banner carries the white logo, so it has to stay dark in both modes.
     // primary is the dark tone in light mode, primaryContainer in dark mode.
     final isDark = scheme.brightness == Brightness.dark;
-    final bannerColor = isDark ? scheme.primaryContainer : scheme.primary;
-    final onBannerColor = isDark ? scheme.onPrimaryContainer : scheme.onPrimary;
+    // lamaral:oled:login-banner — true black in dark mode: OLED pixels off, and the runic heart glows on it.
+    final bannerColor = isDark ? Colors.black : scheme.primary;
+    final onBannerColor = isDark ? Colors.white : scheme.onPrimary;
 
     return Scaffold(
-      backgroundColor: scheme.surface,
+      backgroundColor: isDark ? Colors.black : scheme.surface, // lamaral:oled:login-banner
       body: Stack(
         children: [
           Positioned(
@@ -55,12 +57,13 @@ class AuthScreen extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.start,
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  SizedBox(height: 0.15 * deviceSize.height),
+                  // lamaral:a11y:login-top-gap — less air above the logo with large text, so the form keeps room.
+                  SizedBox(height: (bigText ? 0.05 : 0.15) * deviceSize.height),
                   // lamaral:identity:logo-login — the app icon's runic heart, on its own black tile so it reads
                   // on the crimson banner too.
-                  ClipRRect(
-                    borderRadius: const BorderRadius.all(Radius.circular(26)),
-                    child: const Image(
+                  const ClipRRect(
+                    borderRadius: BorderRadius.all(Radius.circular(26)),
+                    child: Image(
                       image: AssetImage('assets/images/freya-heart.png'),
                       width: 112,
                       height: 112,

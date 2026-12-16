@@ -106,40 +106,39 @@ class CategoriesCard extends ConsumerWidget {
             const Divider(),
             LayoutBuilder(
               builder: (context, constraints) {
-                return SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minWidth: constraints.maxWidth),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        TextButton(
-                          onPressed:
-                              onShowDetails ??
-                              () {
-                                Navigator.pushNamed(
-                                  context,
-                                  MeasurementEntriesScreen.routeName,
-                                  arguments: currentCategory.id,
-                                );
-                              },
-                          child: Text(AppLocalizations.of(context).goToDetailPage),
-                        ),
-                        IconButton(
-                          onPressed: () async {
-                            await Navigator.pushNamed(
-                              context,
-                              FormScreen.routeName,
-                              arguments: FormScreenArguments(
-                                AppLocalizations.of(context).newEntry,
-                                newEntryForm ?? MeasurementEntryForm(currentCategory.id!),
-                              ),
-                            );
-                          },
-                          icon: const Icon(Icons.add),
-                        ),
-                      ],
-                    ),
+                return SizedBox(
+                  // lamaral:a11y:detail-link-wrap — wraps under large text instead of scrolling sideways.
+                  width: constraints.maxWidth,
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      TextButton(
+                        onPressed:
+                            onShowDetails ??
+                            () {
+                              Navigator.pushNamed(
+                                context,
+                                MeasurementEntriesScreen.routeName,
+                                arguments: currentCategory.id,
+                              );
+                            },
+                        child: Text(AppLocalizations.of(context).goToDetailPage),
+                      ),
+                      IconButton(
+                        onPressed: () async {
+                          await Navigator.pushNamed(
+                            context,
+                            FormScreen.routeName,
+                            arguments: FormScreenArguments(
+                              AppLocalizations.of(context).newEntry,
+                              newEntryForm ?? MeasurementEntryForm(currentCategory.id!),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.add),
+                      ),
+                    ],
                   ),
                 );
               },

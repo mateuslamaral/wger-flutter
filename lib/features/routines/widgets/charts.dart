@@ -48,7 +48,7 @@ class _LogChartWidgetFlState extends State<LogChartWidgetFl> {
       aspectRatio: 1.70,
       child: Padding(
         padding: const EdgeInsets.only(top: 24, bottom: 12),
-        child: LineChart(mainData()),
+        child: MediaQuery.withClampedTextScaling(maxScaleFactor: 1.15, child: LineChart(mainData())),
       ),
     );
   }

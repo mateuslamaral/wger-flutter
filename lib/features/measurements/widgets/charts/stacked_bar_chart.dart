@@ -45,7 +45,10 @@ class MeasurementStackedBarChartWidgetFl extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.all(4),
       child: LayoutBuilder(
-        builder: (context, constraints) => BarChart(mainData(context, constraints.maxWidth)),
+        builder: (context, constraints) => MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.15,
+          child: BarChart(mainData(context, constraints.maxWidth)),
+        ),
       ),
     );
   }

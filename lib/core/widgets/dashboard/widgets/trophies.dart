@@ -65,8 +65,9 @@ class DashboardTrophiesWidget extends ConsumerWidget {
               ),
             )
           else
+            // lamaral:a11y:trophy-carousel — the carousel and its cards grow with the text size.
             SizedBox(
-              height: 140,
+              height: 140 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.75),
               child: ListView.separated(
                 padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 8.0),
                 scrollDirection: Axis.horizontal,
@@ -76,7 +77,10 @@ class DashboardTrophiesWidget extends ConsumerWidget {
                   final userTrophy = trophiesState.nonPrTrophies[index];
 
                   return SizedBox(
-                    width: 220,
+                    width: (220 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.6)).clamp(
+                      0.0,
+                      MediaQuery.sizeOf(context).width * 0.8,
+                    ),
                     child: TrophyCard(trophy: userTrophy.trophy),
                   );
                 },
@@ -131,7 +135,7 @@ class TrophyCard extends StatelessWidget {
                         Text(
                           trophy.name,
                           style: Theme.of(context).textTheme.titleMedium,
-                          maxLines: 1,
+                          maxLines: 2, // lamaral:a11y:trophy-name — 'First workout' no longer cut at the default size.
                           overflow: TextOverflow.ellipsis,
                         ),
                         const SizedBox(height: 4),

@@ -134,8 +134,9 @@ FreyaColors freyaColors(Brightness b) {
     onProgress: dark ? Colors.black : Colors.white,
     success: dark ? const Color(0xFF30D158) : const Color(0xFF1E7B34),
     onSuccess: dark ? Colors.black : Colors.white,
-    groupedBackground: dark ? const Color(0xFF0D090A) : const Color(0xFFF8F4F3),
-    card: dark ? const Color(0xFF171113) : Colors.white,
+    // OLED: true black lets the iPhone switch those pixels off; cards sit just above it.
+    groupedBackground: dark ? const Color(0xFF000000) : const Color(0xFFF8F4F3),
+    card: dark ? const Color(0xFF0E0A0B) : Colors.white,
     label: dark ? const Color(0xFFF7F3F3) : const Color(0xFF17110F),
     secondaryLabel: dark ? const Color(0xFFADA3A6) : const Color(0xFF5F5557),
     fill: dark ? const Color(0xFF241B1E) : const Color(0xFFEFE8E7),
@@ -362,7 +363,7 @@ ThemeData _build(Brightness brightness) {
     ),
     dividerTheme: DividerThemeData(color: c.separator, thickness: 0.5, space: 1),
     navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: dark ? const Color(0xFF120D0E) : const Color(0xFFFCF9F8),
+      backgroundColor: dark ? const Color(0xFF000000) : const Color(0xFFFCF9F8),
       surfaceTintColor: Colors.transparent,
       indicatorColor: Colors.transparent,
       elevation: 0,
@@ -381,7 +382,7 @@ ThemeData _build(Brightness brightness) {
       ),
     ),
     bottomNavigationBarTheme: BottomNavigationBarThemeData(
-      backgroundColor: dark ? const Color(0xFF120D0E) : const Color(0xFFFCF9F8),
+      backgroundColor: dark ? const Color(0xFF000000) : const Color(0xFFFCF9F8),
       selectedItemColor: c.accentBright,
       unselectedItemColor: c.secondaryLabel,
       elevation: 0,

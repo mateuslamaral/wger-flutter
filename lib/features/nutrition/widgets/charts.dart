@@ -406,58 +406,61 @@ class NutritionalDiaryChartWidgetFlState extends State<NutritionalDiaryChartWidg
         return Column(
           children: [
             Expanded(
-              child: BarChart(
-                BarChartData(
-                  alignment: BarChartAlignment.center,
-                  barTouchData: const BarTouchData(enabled: false),
-                  titlesData: FlTitlesData(
-                    show: true,
-                    bottomTitles: AxisTitles(
-                      sideTitles: SideTitles(
-                        showTitles: true,
-                        reservedSize: 48,
-                        getTitlesWidget: bottomTitles,
+              child: MediaQuery.withClampedTextScaling(
+                maxScaleFactor: 1.15,
+                child: BarChart(
+                  BarChartData(
+                    alignment: BarChartAlignment.center,
+                    barTouchData: const BarTouchData(enabled: false),
+                    titlesData: FlTitlesData(
+                      show: true,
+                      bottomTitles: AxisTitles(
+                        sideTitles: SideTitles(
+                          showTitles: true,
+                          reservedSize: 48,
+                          getTitlesWidget: bottomTitles,
+                        ),
+                      ),
+                      leftTitles: AxisTitles(
+                        sideTitles: SideTitles(
+                          showTitles: true,
+                          reservedSize: 40,
+                          getTitlesWidget: leftTitles,
+                        ),
+                      ),
+                      topTitles: const AxisTitles(
+                        sideTitles: SideTitles(showTitles: false),
+                      ),
+                      rightTitles: const AxisTitles(
+                        sideTitles: SideTitles(showTitles: false),
                       ),
                     ),
-                    leftTitles: AxisTitles(
-                      sideTitles: SideTitles(
-                        showTitles: true,
-                        reservedSize: 40,
-                        getTitlesWidget: leftTitles,
+                    gridData: FlGridData(
+                      show: true,
+                      checkToShowHorizontalLine: (value) => value % 10 == 0,
+                      getDrawingHorizontalLine: (value) => FlLine(
+                        color: Theme.of(context).colorScheme.outlineVariant,
+                        strokeWidth: 1,
                       ),
+                      drawVerticalLine: false,
                     ),
-                    topTitles: const AxisTitles(
-                      sideTitles: SideTitles(showTitles: false),
-                    ),
-                    rightTitles: const AxisTitles(
-                      sideTitles: SideTitles(showTitles: false),
-                    ),
+                    borderData: FlBorderData(show: false),
+                    groupsSpace: 30,
+                    barGroups: [
+                      barchartGroup(0, barsSpace, barsWidth, 'protein'),
+                      barchartGroup(1, barsSpace, barsWidth, 'carbohydrates'),
+                      barchartGroup(
+                        2,
+                        barsSpace,
+                        barsWidth,
+                        'carbohydratesSugar',
+                      ),
+                      barchartGroup(3, barsSpace, barsWidth, 'fat'),
+                      barchartGroup(4, barsSpace, barsWidth, 'fatSaturated'),
+                      if (widget._nutritionalPlan.nutritionalGoals.fiber != null)
+                        barchartGroup(5, barsSpace, barsWidth, 'fiber'),
+                    ],
                   ),
-                  gridData: FlGridData(
-                    show: true,
-                    checkToShowHorizontalLine: (value) => value % 10 == 0,
-                    getDrawingHorizontalLine: (value) => FlLine(
-                      color: Theme.of(context).colorScheme.outlineVariant,
-                      strokeWidth: 1,
-                    ),
-                    drawVerticalLine: false,
-                  ),
-                  borderData: FlBorderData(show: false),
-                  groupsSpace: 30,
-                  barGroups: [
-                    barchartGroup(0, barsSpace, barsWidth, 'protein'),
-                    barchartGroup(1, barsSpace, barsWidth, 'carbohydrates'),
-                    barchartGroup(
-                      2,
-                      barsSpace,
-                      barsWidth,
-                      'carbohydratesSugar',
-                    ),
-                    barchartGroup(3, barsSpace, barsWidth, 'fat'),
-                    barchartGroup(4, barsSpace, barsWidth, 'fatSaturated'),
-                    if (widget._nutritionalPlan.nutritionalGoals.fiber != null)
-                      barchartGroup(5, barsSpace, barsWidth, 'fiber'),
-                  ],
                 ),
               ),
             ),
@@ -553,94 +556,97 @@ class MealDiaryBarChartWidgetState extends State<MealDiaryBarChartWidget> {
           builder: (context, constraints) {
             final barsSpace = 1.0 * constraints.maxWidth / 400;
             final barsWidth = 10.0 * constraints.maxWidth / 400;
-            return BarChart(
-              BarChartData(
-                alignment: BarChartAlignment.center,
-                barTouchData: const BarTouchData(enabled: false),
-                titlesData: FlTitlesData(
-                  show: true,
-                  bottomTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      reservedSize: 48,
-                      getTitlesWidget: bottomTitles,
+            return MediaQuery.withClampedTextScaling(
+              maxScaleFactor: 1.15,
+              child: BarChart(
+                BarChartData(
+                  alignment: BarChartAlignment.center,
+                  barTouchData: const BarTouchData(enabled: false),
+                  titlesData: FlTitlesData(
+                    show: true,
+                    bottomTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        reservedSize: 48,
+                        getTitlesWidget: bottomTitles,
+                      ),
+                    ),
+                    leftTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        reservedSize: 40,
+                        getTitlesWidget: leftTitles,
+                      ),
+                    ),
+                    topTitles: const AxisTitles(
+                      sideTitles: SideTitles(showTitles: false),
+                    ),
+                    rightTitles: const AxisTitles(
+                      sideTitles: SideTitles(showTitles: false),
                     ),
                   ),
-                  leftTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      reservedSize: 40,
-                      getTitlesWidget: leftTitles,
+                  gridData: FlGridData(
+                    show: true,
+                    getDrawingHorizontalLine: (value) => FlLine(
+                      color: Theme.of(context).colorScheme.outlineVariant,
+                      strokeWidth: 1,
                     ),
+                    drawVerticalLine: false,
                   ),
-                  topTitles: const AxisTitles(
-                    sideTitles: SideTitles(showTitles: false),
-                  ),
-                  rightTitles: const AxisTitles(
-                    sideTitles: SideTitles(showTitles: false),
-                  ),
-                ),
-                gridData: FlGridData(
-                  show: true,
-                  getDrawingHorizontalLine: (value) => FlLine(
-                    color: Theme.of(context).colorScheme.outlineVariant,
-                    strokeWidth: 1,
-                  ),
-                  drawVerticalLine: false,
-                ),
-                borderData: FlBorderData(show: false),
-                groupsSpace: 60,
-                // groupsSpace: barsSpace,
-                barGroups: [
-                  BarChartGroupData(
-                    x: 3,
-                    barsSpace: barsSpace,
-                    barRods: [
-                      BarChartRodData(
-                        toY: _safePercent(widget._logged.energy, widget._planned.energy),
-                        color: Theme.of(context).colorScheme.primary,
-                        width: barsWidth,
-                      ),
-                    ],
-                  ),
-                  BarChartGroupData(
-                    x: 0,
-                    barsSpace: barsSpace,
-                    barRods: [
-                      BarChartRodData(
-                        toY: _safePercent(widget._logged.protein, widget._planned.protein),
-                        color: Theme.of(context).colorScheme.primary,
-                        width: barsWidth,
-                      ),
-                    ],
-                  ),
-                  BarChartGroupData(
-                    x: 1,
-                    barsSpace: barsSpace,
-                    barRods: [
-                      BarChartRodData(
-                        toY: _safePercent(
-                          widget._logged.carbohydrates,
-                          widget._planned.carbohydrates,
+                  borderData: FlBorderData(show: false),
+                  groupsSpace: 60,
+                  // groupsSpace: barsSpace,
+                  barGroups: [
+                    BarChartGroupData(
+                      x: 3,
+                      barsSpace: barsSpace,
+                      barRods: [
+                        BarChartRodData(
+                          toY: _safePercent(widget._logged.energy, widget._planned.energy),
+                          color: Theme.of(context).colorScheme.primary,
+                          width: barsWidth,
                         ),
-                        color: Theme.of(context).colorScheme.primary,
-                        width: barsWidth,
-                      ),
-                    ],
-                  ),
-                  BarChartGroupData(
-                    x: 2,
-                    barsSpace: barsSpace,
-                    barRods: [
-                      BarChartRodData(
-                        toY: _safePercent(widget._logged.fat, widget._planned.fat),
-                        color: Theme.of(context).colorScheme.primary,
-                        width: barsWidth,
-                      ),
-                    ],
-                  ),
-                ],
-                // barGroups: getData(barsWidth, barsSpace),
+                      ],
+                    ),
+                    BarChartGroupData(
+                      x: 0,
+                      barsSpace: barsSpace,
+                      barRods: [
+                        BarChartRodData(
+                          toY: _safePercent(widget._logged.protein, widget._planned.protein),
+                          color: Theme.of(context).colorScheme.primary,
+                          width: barsWidth,
+                        ),
+                      ],
+                    ),
+                    BarChartGroupData(
+                      x: 1,
+                      barsSpace: barsSpace,
+                      barRods: [
+                        BarChartRodData(
+                          toY: _safePercent(
+                            widget._logged.carbohydrates,
+                            widget._planned.carbohydrates,
+                          ),
+                          color: Theme.of(context).colorScheme.primary,
+                          width: barsWidth,
+                        ),
+                      ],
+                    ),
+                    BarChartGroupData(
+                      x: 2,
+                      barsSpace: barsSpace,
+                      barRods: [
+                        BarChartRodData(
+                          toY: _safePercent(widget._logged.fat, widget._planned.fat),
+                          color: Theme.of(context).colorScheme.primary,
+                          width: barsWidth,
+                        ),
+                      ],
+                    ),
+                  ],
+                  // barGroups: getData(barsWidth, barsSpace),
+                ),
               ),
             );
           },

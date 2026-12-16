@@ -33,6 +33,7 @@ import 'package:wger/core/widgets/server_config_warning_dialog.dart';
 import 'package:wger/features/auth/screens/mfa_challenge_screen.dart';
 import 'package:wger/features/auth/widgets/advanced_sheet.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
+import 'package:wger/lamaral/passkeys/passkey_login.dart'; // lamaral:passkeys:card-import
 
 import 'advanced_footer.dart';
 import 'auth_mode_switch_link.dart';
@@ -357,6 +358,14 @@ class _AuthCardState extends ConsumerState<AuthCard> {
                     WebHandoffLink(
                       onTap: _isLoading ? null : _launchWebHandoff,
                     ),
+                  if (_authMode == AuthMode.login) // lamaral:passkeys:login-button
+                    FreyaPasskeyLoginButton(
+                      serverUrl: _serverUrlController.text,
+                      busy: _isLoading,
+                      complete: (obtain, server) => ref
+                          .read(authProvider.notifier)
+                          .completeExternalLogin(obtain, serverUrl: server),
+                    ),
 
                   const SizedBox(height: 20),
                   // Bespoke submit:  the shared FormSubmitButton only surfaces
@@ -367,9 +376,9 @@ class _AuthCardState extends ConsumerState<AuthCard> {
                   // the better probe and a wrong status would lock the user
                   // out of the app. A failure lands in the error message
                   // above.
-                  SizedBox(
-                    width: double.infinity,
-                    height: 45,
+                  // lamaral:a11y:login-button — grows with large text instead of clipping the label.
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minWidth: double.infinity, minHeight: 45),
                     child: ElevatedButton(
                       key: const Key('actionButton'),
                       onPressed: () {
@@ -397,10 +406,11 @@ class _AuthCardState extends ConsumerState<AuthCard> {
                   ),
 
                   const SizedBox(height: 12),
-                  AuthModeSwitchLink(
-                    isLogin: _authMode == AuthMode.login,
-                    onTap: _switchAuthMode,
-                  ),
+                  if (SHOW_REGISTER_LINK) // lamaral:identity:register-link
+                    AuthModeSwitchLink(
+                      isLogin: _authMode == AuthMode.login,
+                      onTap: _switchAuthMode,
+                    ),
                   const SizedBox(height: 4),
                   AdvancedFooter(
                     isCustomServer: !_hideCustomServer,

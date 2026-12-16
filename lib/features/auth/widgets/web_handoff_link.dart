@@ -51,11 +51,15 @@ class WebHandoffLink extends StatelessWidget {
                     color: theme.colorScheme.primary,
                   ),
                   const SizedBox(width: 6),
-                  Text(
-                    i18n.webHandoffLinkLabel,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.primary,
-                      fontWeight: FontWeight.w500,
+                  Flexible(
+                    // lamaral:a11y:handoff-wrap — wraps with large text instead of overflowing.
+                    child: Text(
+                      i18n.webHandoffLinkLabel,
+                      textAlign: TextAlign.center,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.primary,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ),
                 ],
@@ -63,6 +67,7 @@ class WebHandoffLink extends StatelessWidget {
               const SizedBox(height: 2),
               Text(
                 i18n.webHandoffLinkSubtitle,
+                textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),

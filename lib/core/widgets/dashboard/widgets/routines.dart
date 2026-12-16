@@ -187,16 +187,18 @@ class _DashboardRoutineWidgetState extends ConsumerState<DashboardRoutineWidget>
               Row(
                 mainAxisAlignment: MainAxisAlignment.start,
                 children: [
-                  TextButton(
-                    onPressed: detailsLocked
-                        ? null
-                        : () {
-                            Navigator.of(context).pushNamed(
-                              RoutineScreen.routeName,
-                              arguments: routine.id,
-                            );
-                          },
-                    child: Text(i18n.goToDetailPage),
+                  Flexible(
+                    child: TextButton(
+                      onPressed: detailsLocked
+                          ? null
+                          : () {
+                              Navigator.of(context).pushNamed(
+                                RoutineScreen.routeName,
+                                arguments: routine.id,
+                              );
+                            },
+                      child: Text(i18n.goToDetailPage),
+                    ),
                   ),
                 ],
               ),
@@ -226,22 +228,41 @@ class DetailContentWidget extends StatelessWidget {
                 child: Row(
                   children: [
                     if (dayData.date.isSameDayAs(clock.now())) const Icon(Icons.today),
-                    Expanded(
-                      child: Text(
-                        dayData.day == null || dayData.day!.isRest
-                            ? AppLocalizations.of(context).restDay
-                            : dayData.day!.nameWithType,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                        overflow: TextOverflow.ellipsis,
+                    // lamaral:a11y:routine-day-row — with large text the description moves under the day name.
+                    if (MediaQuery.textScalerOf(context).scale(17) > 17 * 1.35)
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              dayData.day == null || dayData.day!.isRest
+                                  ? AppLocalizations.of(context).restDay
+                                  : dayData.day!.nameWithType,
+                              style: const TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            if ((dayData.day?.description ?? '').isNotEmpty)
+                              MutedText(dayData.day!.description),
+                          ],
+                        ),
+                      )
+                    else ...[
+                      Expanded(
+                        child: Text(
+                          dayData.day == null || dayData.day!.isRest
+                              ? AppLocalizations.of(context).restDay
+                              : dayData.day!.nameWithType,
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                    ),
-                    Expanded(
-                      child: MutedText(
-                        dayData.day != null ? dayData.day!.description : '',
-                        textAlign: TextAlign.right,
-                        overflow: TextOverflow.ellipsis,
+                      Expanded(
+                        child: MutedText(
+                          dayData.day != null ? dayData.day!.description : '',
+                          textAlign: TextAlign.right,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                    ),
+                    ],
                     if (dayData.day == null || dayData.day!.isRest)
                       const Icon(Icons.hotel)
                     else
