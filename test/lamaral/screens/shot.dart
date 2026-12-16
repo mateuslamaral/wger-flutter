@@ -93,6 +93,11 @@ void applyVariant(WidgetTester tester, Variant v) {
 }
 
 Future<void> capture(WidgetTester tester, String file) async {
+  // Asset images decode off the fake clock: let them finish, or the first shot misses them.
+  for (final el in find.byType(Image).evaluate()) {
+    final w = el.widget as Image;
+    await tester.runAsync(() => precacheImage(w.image, el));
+  }
   await tester.pump(const Duration(milliseconds: 50));
   final RenderRepaintBoundary boundary;
   final byKey = find.byKey(shotKey);

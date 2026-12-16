@@ -136,7 +136,11 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
     // 300 pt at the default text size; it grows with Dynamic Type (up to the screen width), never shrinks.
     final textScale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.5);
     final screen = MediaQuery.sizeOf(context);
-    final size = math.min(300.0 * (1 + (textScale - 1) * 0.35), screen.width - 56);
+    // With large text the ring gives up height so the "A seguir" card stays above the buttons.
+    final bigTextRing = MediaQuery.textScalerOf(context).scale(17) > 17 * 1.35;
+    final size = bigTextRing
+        ? math.min(screen.width - 120, screen.height * 0.3)
+        : math.min(300.0 * (1 + (textScale - 1) * 0.35), screen.width - 56);
     final ring = Semantics(
       label: over ? 'Descanso terminado' : 'Descanso, faltam $timeText',
       excludeSemantics: true,
@@ -326,7 +330,6 @@ class _UpNextCard extends ConsumerWidget {
       letterSpacing: 0.6,
       fontWeight: FontWeight.w600,
     );
-    final scaled = MediaQuery.textScalerOf(context).scale(17) > 17 * 1.35;
     final rule = Container(width: 1, color: c.edge);
 
     Widget stat(String label, String value) => Column(
@@ -389,12 +392,8 @@ class _UpNextCard extends ConsumerWidget {
             const SizedBox(height: 14),
             Divider(height: 1, thickness: 1, color: c.separator),
             const SizedBox(height: 12),
-            if (scaled) ...[
-              setStat,
-              const SizedBox(height: 12),
-              targetStat,
-            ] else
-              IntrinsicHeight(
+            // Side by side at every text size: FittedBox scales the numbers down instead of stacking them.
+            IntrinsicHeight(
                 child: Row(
                   children: [
                     Expanded(flex: 2, child: setStat),

@@ -56,10 +56,16 @@ class AuthScreen extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   SizedBox(height: 0.15 * deviceSize.height),
-                  const Image(
-                    image: AssetImage('assets/images/logo-white.png'),
-                    width: 85,
-                    height: 85,
+                  // lamaral:identity:logo-login — the app icon's runic heart, on its own black tile so it reads
+                  // on the crimson banner too.
+                  ClipRRect(
+                    borderRadius: const BorderRadius.all(Radius.circular(26)),
+                    child: const Image(
+                      image: AssetImage('assets/images/freya-heart.png'),
+                      width: 112,
+                      height: 112,
+                      semanticLabel: 'Freya',
+                    ),
                   ),
                   Container(
                     margin: const EdgeInsets.only(bottom: 20.0),
@@ -68,7 +74,7 @@ class AuthScreen extends StatelessWidget {
                       horizontal: 94.0,
                     ),
                     child: Text(
-                      'wger',
+                      'Freya', // lamaral:identity:name-login
                       style: TextStyle(
                         color: onBannerColor.withValues(alpha: 0.7),
                         fontSize: 30,

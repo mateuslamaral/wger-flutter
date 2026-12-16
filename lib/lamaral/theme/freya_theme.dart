@@ -142,7 +142,7 @@ FreyaColors freyaColors(Brightness b) {
     separator: dark ? const Color(0xFF3A2C30) : const Color(0xFFDDD2D2),
     glow: dark ? _crimsonBright : const Color(0x00000000),
     edge: (dark ? _crimsonBright : _crimsonCore).withValues(alpha: dark ? 0.28 : 0.22),
-    pattern: (dark ? _crimsonBright : _crimsonCore).withValues(alpha: dark ? 0.09 : 0.06),
+    pattern: (dark ? _crimsonBright : _crimsonCore).withValues(alpha: dark ? 0.18 : 0.12),
   );
 }
 

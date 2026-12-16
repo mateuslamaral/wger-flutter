@@ -123,7 +123,7 @@ class _RunePainter extends CustomPainter {
     final fadeEnd = math.min(h, cy + r + 40);
     final paint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1
+      ..strokeWidth = 1.25
       ..isAntiAlias = true
       ..shader = LinearGradient(
         begin: Alignment.topCenter,
@@ -406,7 +406,7 @@ class FreyaTopBar extends StatelessWidget {
   }
 }
 
-/// Material's fitness_center glyph is drawn on the diagonal; the spec's dumbbell lies flat.
+/// A flat dumbbell drawn in code: Material's fitness_center glyph reads as an arrow ("↔") once rotated flat.
 class FreyaDumbbellIcon extends StatelessWidget {
   const FreyaDumbbellIcon({super.key, required this.size, required this.color});
 
@@ -414,8 +414,37 @@ class FreyaDumbbellIcon extends StatelessWidget {
   final Color color;
 
   @override
-  Widget build(BuildContext context) => Transform.rotate(
-    angle: -math.pi / 4,
-    child: Icon(Icons.fitness_center_rounded, size: size, color: color),
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: CustomPaint(size: Size(size * 1.4, size), painter: _DumbbellPainter(color)),
   );
+}
+
+class _DumbbellPainter extends CustomPainter {
+  _DumbbellPainter(this.color);
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final p = Paint()..color = color;
+    final cy = h / 2;
+    RRect bar(double x, double bw, double bh) => RRect.fromRectAndRadius(
+      Rect.fromLTWH(x, cy - bh / 2, bw, bh),
+      Radius.circular(bw * 0.35),
+    );
+    // Handle across the middle.
+    canvas.drawRect(Rect.fromLTWH(w * 0.2, cy - h * 0.06, w * 0.6, h * 0.12), p);
+    for (final mirror in [false, true]) {
+      double x(double v, double bw) => mirror ? w - v - bw : v;
+      // Inner big plate, outer small plate, end cap.
+      canvas.drawRRect(bar(x(w * 0.2, w * 0.11), w * 0.11, h * 0.8), p);
+      canvas.drawRRect(bar(x(w * 0.08, w * 0.1), w * 0.1, h * 0.56), p);
+      canvas.drawRRect(bar(x(0, w * 0.06), w * 0.06, h * 0.22), p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DumbbellPainter old) => old.color != color;
 }
