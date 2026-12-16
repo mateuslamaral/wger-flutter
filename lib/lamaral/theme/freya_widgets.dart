@@ -200,9 +200,14 @@ class FreyaPrimaryButton extends StatelessWidget {
     final fg = enabled ? (foregroundColor ?? c.onAccent) : c.secondaryLabel;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final top = color == null && dark ? Color.lerp(c.accent, c.accentBright, 0.35)! : base;
-    final text = Theme.of(
-      context,
-    ).textTheme.labelLarge!.copyWith(color: fg, fontWeight: FontWeight.w700);
+    final text =
+        Theme.of(
+          context,
+        ).textTheme.labelLarge!.copyWith(
+          color: fg,
+          fontWeight: FontWeight.w700,
+          fontSize: freyaButtonTextSize,
+        );
     return Semantics(
       button: true,
       enabled: enabled,
@@ -254,9 +259,14 @@ class FreyaSecondaryButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = FreyaColors.of(context);
     final fg = onPressed == null ? c.secondaryLabel : c.label;
-    final text = Theme.of(
-      context,
-    ).textTheme.labelLarge!.copyWith(color: fg, fontWeight: FontWeight.w700);
+    final text =
+        Theme.of(
+          context,
+        ).textTheme.labelLarge!.copyWith(
+          color: fg,
+          fontWeight: FontWeight.w700,
+          fontSize: freyaButtonTextSize,
+        );
     return Semantics(
       button: true,
       enabled: onPressed != null,
@@ -447,4 +457,24 @@ class _DumbbellPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_DumbbellPainter old) => old.color != color;
+}
+
+/// A text link's label: the text in the label colour, then a crimson chevron (audit A-009). Use inside TextButton.
+class FreyaLinkLabel extends StatelessWidget {
+  const FreyaLinkLabel(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = FreyaColors.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(child: Text(text)),
+        const SizedBox(width: 2),
+        ExcludeSemantics(child: Icon(Icons.chevron_right_rounded, color: c.accentBright, size: 22)),
+      ],
+    );
+  }
 }

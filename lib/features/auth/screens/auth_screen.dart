@@ -67,21 +67,23 @@ class AuthScreen extends StatelessWidget {
                       image: AssetImage('assets/images/freya-heart.png'),
                       width: 112,
                       height: 112,
-                      semanticLabel: 'Freya',
+                      excludeFromSemantics: true, // the title below already reads "Freya"
                     ),
                   ),
                   Container(
                     margin: const EdgeInsets.only(bottom: 20.0),
-                    padding: const EdgeInsets.symmetric(
-                      vertical: 8.0,
-                      horizontal: 94.0,
-                    ),
-                    child: Text(
-                      'Freya', // lamaral:identity:name-login
-                      style: TextStyle(
-                        color: onBannerColor.withValues(alpha: 0.7),
-                        fontSize: 30,
-                        fontWeight: FontWeight.bold,
+                    // lamaral:a11y:login-title — full-strength colour (the 70 % white was 3.4:1 on crimson) and no
+                    // fixed side padding, so large text scales the word down instead of breaking it (audit A-002).
+                    padding: const EdgeInsets.symmetric(vertical: 8.0, horizontal: 24.0),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        'Freya', // lamaral:identity:name-login
+                        style: TextStyle(
+                          color: onBannerColor,
+                          fontSize: 30,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                     ),
                   ),

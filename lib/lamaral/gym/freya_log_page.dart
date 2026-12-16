@@ -169,7 +169,9 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
               children: [
-                header,
+                // The header is already display-sized: past 1.6x it would push the steppers below the fold
+                // (accessibility audit A-004). The steppers themselves scale fully.
+                MediaQuery.withClampedTextScaling(maxScaleFactor: 1.6, child: header),
                 const SizedBox(height: 24),
                 form,
                 const SizedBox(height: 16),
@@ -308,7 +310,8 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
                     minimumSize: const Size(56, 44),
                   ),
                   onPressed: whole == null ? null : () => set(half ? whole : whole + 0.5),
-                  child: Text('+½', style: freyaNumberStyle(17)),
+                  // 19 pt bold: large text, so crimson on the fill (4.7-4.9:1) meets 4.5:1 (audit A-009).
+                  child: Text('+½', style: freyaNumberStyle(freyaButtonTextSize)),
                 ),
               ),
             ],

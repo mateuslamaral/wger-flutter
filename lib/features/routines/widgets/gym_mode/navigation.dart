@@ -38,6 +38,7 @@ class NavigationHeader extends StatelessWidget {
     return Row(
       children: [
         IconButton(
+          tooltip: 'Fechar', // lamaral:a11y:gym-nav-labels
           icon: const Icon(Icons.close),
           onPressed: () {
             Navigator.of(context).pop();
@@ -54,6 +55,7 @@ class NavigationHeader extends StatelessWidget {
           ),
         ),
         IconButton(
+          tooltip: 'Menu do treino', // lamaral:a11y:gym-nav-labels
           icon: const Icon(Icons.menu),
           onPressed: () {
             showDialog(
@@ -88,6 +90,7 @@ class NavigationFooter extends ConsumerWidget {
       children: [
         if (showPrevious)
           IconButton(
+            tooltip: 'Anterior', // lamaral:a11y:gym-nav-labels
             icon: const Icon(Icons.chevron_left),
             onPressed: () {
               // On the summary the workout is already cleared and the gym
@@ -109,22 +112,31 @@ class NavigationFooter extends ConsumerWidget {
           const SizedBox(width: 8),
         ],
         Expanded(
-          child: GestureDetector(
-            onTap: () => showDialog(
-              context: context,
-              builder: (ctx) => const WorkoutMenuDialog(initialIndex: 1),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 15),
-              child: LinearProgressIndicator(
-                minHeight: 3,
-                value: gymState.ratioCompleted,
+          // lamaral:a11y:gym-progress — a named button with a 44 pt hit area (audit A-006/A-007).
+          child: Semantics(
+            button: true,
+            label: 'Progresso do treino. Abrir a lista de exercícios',
+            value: '${(gymState.ratioCompleted * 100).round()} %',
+            excludeSemantics: true,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => showDialog(
+                context: context,
+                builder: (ctx) => const WorkoutMenuDialog(initialIndex: 1),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 20.5),
+                child: LinearProgressIndicator(
+                  minHeight: 3,
+                  value: gymState.ratioCompleted,
+                ),
               ),
             ),
           ),
         ),
         if (showNext)
           IconButton(
+            tooltip: 'Próximo', // lamaral:a11y:gym-nav-labels
             icon: const Icon(Icons.chevron_right),
             // Reads the state on tap, not the one this build saw: a second tap
             // can arrive before the rebuild

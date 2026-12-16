@@ -87,7 +87,7 @@ class AboutPage extends ConsumerWidget {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       const Text(
-                        'wger',
+                        'Freya', // lamaral:identity:name-about
                         style: TextStyle(
                           fontSize: 23,
                           fontWeight: FontWeight.w600,
@@ -239,7 +239,7 @@ class AboutPage extends ConsumerWidget {
                 onTap: () {
                   showLicensePage(
                     context: context,
-                    applicationName: 'wger',
+                    applicationName: 'Freya (wger)', // lamaral:identity:name-licenses
                     applicationVersion:
                         'App: ${authState?.applicationVersion?.version ?? 'N/A'} / '
                         'Server: ${authState?.serverVersion ?? 'N/A'}',

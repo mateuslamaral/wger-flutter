@@ -30,6 +30,7 @@ import 'package:wger/features/measurements/screens/measurement_entries_screen.da
 import 'package:wger/features/measurements/widgets/charts/overall_change.dart';
 import 'package:wger/features/measurements/widgets/helpers.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
+import 'package:wger/lamaral/theme/freya_widgets.dart';
 
 import 'forms/entry.dart';
 import 'forms/group_entry.dart';
@@ -123,9 +124,14 @@ class CategoriesCard extends ConsumerWidget {
                                 arguments: currentCategory.id,
                               );
                             },
-                        child: Text(AppLocalizations.of(context).goToDetailPage),
+                        child: FreyaLinkLabel(
+                          AppLocalizations.of(context).goToDetailPage,
+                        ), // lamaral:a11y:link-label
                       ),
                       IconButton(
+                        tooltip: AppLocalizations.of(
+                          context,
+                        ).newEntry, // lamaral:a11y:new-entry-label
                         onPressed: () async {
                           await Navigator.pushNamed(
                             context,
@@ -271,9 +277,9 @@ class CategoriesCard extends ConsumerWidget {
                 // narrow on tablets, where the dashboard lays it out in columns
                 Expanded(
                   child: TextButton(
-                    child: Text(
+                    child: FreyaLinkLabel(
+                      // lamaral:a11y:link-label
                       AppLocalizations.of(context).goToDetailPage,
-                      overflow: TextOverflow.ellipsis,
                     ),
                     onPressed: () {
                       Navigator.pushNamed(
@@ -285,6 +291,7 @@ class CategoriesCard extends ConsumerWidget {
                   ),
                 ),
                 IconButton(
+                  tooltip: AppLocalizations.of(context).newEntry, // lamaral:a11y:new-entry-label
                   onPressed: () async {
                     await Navigator.pushNamed(
                       context,

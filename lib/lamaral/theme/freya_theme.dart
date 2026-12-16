@@ -138,7 +138,8 @@ FreyaColors freyaColors(Brightness b) {
     groupedBackground: dark ? const Color(0xFF000000) : const Color(0xFFF8F4F3),
     card: dark ? const Color(0xFF0E0A0B) : Colors.white,
     label: dark ? const Color(0xFFF7F3F3) : const Color(0xFF17110F),
-    secondaryLabel: dark ? const Color(0xFFADA3A6) : const Color(0xFF5F5557),
+    // ≥ 7:1 on card, fill and page in both modes (accessibility audit A-010).
+    secondaryLabel: dark ? const Color(0xFFBCB3B5) : const Color(0xFF4D4446),
     fill: dark ? const Color(0xFF241B1E) : const Color(0xFFEFE8E7),
     separator: dark ? const Color(0xFF3A2C30) : const Color(0xFFDDD2D2),
     glow: dark ? _crimsonBright : const Color(0x00000000),
@@ -160,6 +161,9 @@ TextStyle freyaNumberStyle(double size, {Color? color, FontWeight weight = FontW
       letterSpacing: size >= 40 ? -1 : 0,
       color: color,
     );
+
+/// Primary and secondary button labels: 19 pt bold, WCAG large text.
+const double freyaButtonTextSize = 19;
 
 /// The chamfer (45° cut) of cards and panels.
 const double freyaCut = 12;
@@ -243,7 +247,8 @@ ThemeData _build(Brightness brightness) {
     surfaceContainer: c.card,
     surfaceContainerHigh: c.fill,
     surfaceContainerHighest: c.fill,
-    outline: c.separator,
+    // Upstream draws muted text in `outline` (MutedText), so it must read as text, not as a divider (audit A-001).
+    outline: c.secondaryLabel,
     outlineVariant: c.separator,
     shadow: Colors.black,
     scrim: Colors.black,
@@ -263,7 +268,12 @@ ThemeData _build(Brightness brightness) {
   const r12 = BorderRadius.all(Radius.circular(12));
   // Buttons are rounded rectangles (spec); cards and panels are chamfered.
   const r14 = BorderRadius.all(Radius.circular(14));
-  final buttonText = text.labelLarge!.copyWith(color: null);
+  // 19 pt bold is WCAG "large": white on crimson (5.3-5.9:1) then meets the 4.5:1 rule (audit A-008).
+  final buttonText = text.labelLarge!.copyWith(
+    color: null,
+    fontSize: freyaButtonTextSize,
+    fontWeight: FontWeight.w700,
+  );
 
   ButtonStyle filled(Color bg, Color fg) => ButtonStyle(
     backgroundColor: WidgetStateProperty.resolveWith(
@@ -320,9 +330,13 @@ ThemeData _build(Brightness brightness) {
     outlinedButtonTheme: OutlinedButtonThemeData(style: filled(c.fill, c.label)),
     textButtonTheme: TextButtonThemeData(
       style: ButtonStyle(
-        foregroundColor: WidgetStatePropertyAll(c.accentBright),
+        // Text links read in the label colour; crimson body text can't reach 7:1 (audit A-009). FreyaLinkLabel adds
+        // the crimson chevron where a link leads somewhere.
+        foregroundColor: WidgetStatePropertyAll(c.label),
         minimumSize: const WidgetStatePropertyAll(Size(44, 44)),
-        textStyle: WidgetStatePropertyAll(buttonText.copyWith(fontWeight: FontWeight.w400)),
+        textStyle: WidgetStatePropertyAll(
+          text.labelLarge!.copyWith(color: null, fontWeight: FontWeight.w600),
+        ),
         shape: const WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: r12)),
       ),
     ),

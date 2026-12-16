@@ -21,6 +21,7 @@ import 'package:wger/features/nutrition/models/nutritional_plan.dart';
 import 'package:wger/features/nutrition/screens/nutritional_plan_screen.dart';
 import 'package:wger/features/nutrition/widgets/meal.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
+import 'package:wger/lamaral/theme/freya_widgets.dart';
 
 class LogMealsScreen extends StatefulWidget {
   const LogMealsScreen();
@@ -78,7 +79,9 @@ class _LogMealsScreenState extends State<LogMealsScreen> {
                 ),
                 const SizedBox(height: 8),
                 TextButton(
-                  child: Text(AppLocalizations.of(context).goToDetailPage),
+                  child: FreyaLinkLabel(
+                    AppLocalizations.of(context).goToDetailPage,
+                  ), // lamaral:a11y:link-label
                   onPressed: () {
                     Navigator.of(context).pushReplacementNamed(
                       NutritionalPlanScreen.routeName,

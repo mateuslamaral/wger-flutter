@@ -33,6 +33,7 @@ import 'package:wger/features/routines/screens/gym_mode.dart';
 import 'package:wger/features/routines/screens/routine_screen.dart';
 import 'package:wger/features/routines/widgets/forms/routine.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
+import 'package:wger/lamaral/theme/freya_widgets.dart';
 
 class DashboardRoutineWidget extends ConsumerStatefulWidget {
   const DashboardRoutineWidget();
@@ -197,7 +198,7 @@ class _DashboardRoutineWidgetState extends ConsumerState<DashboardRoutineWidget>
                                 arguments: routine.id,
                               );
                             },
-                      child: Text(i18n.goToDetailPage),
+                      child: FreyaLinkLabel(i18n.goToDetailPage), // lamaral:a11y:link-label
                     ),
                   ),
                 ],

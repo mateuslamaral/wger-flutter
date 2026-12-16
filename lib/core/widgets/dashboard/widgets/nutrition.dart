@@ -31,6 +31,7 @@ import 'package:wger/features/nutrition/widgets/charts.dart';
 import 'package:wger/features/nutrition/widgets/forms/ingredient.dart';
 import 'package:wger/features/nutrition/widgets/forms/plan.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
+import 'package:wger/lamaral/theme/freya_widgets.dart';
 
 class DashboardNutritionWidget extends ConsumerWidget {
   const DashboardNutritionWidget();
@@ -132,7 +133,7 @@ class DashboardNutritionWidget extends ConsumerWidget {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         TextButton(
-                          child: Text(i18n.goToDetailPage),
+                          child: FreyaLinkLabel(i18n.goToDetailPage), // lamaral:a11y:link-label
                           onPressed: () {
                             Navigator.of(context).pushNamed(
                               NutritionalPlanScreen.routeName,

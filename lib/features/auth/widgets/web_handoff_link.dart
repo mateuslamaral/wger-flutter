@@ -57,8 +57,9 @@ class WebHandoffLink extends StatelessWidget {
                       i18n.webHandoffLinkLabel,
                       textAlign: TextAlign.center,
                       style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.primary,
-                        fontWeight: FontWeight.w500,
+                        // lamaral:a11y:link-label — text in the label colour; the icon keeps the crimson.
+                        color: theme.colorScheme.onSurface,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),

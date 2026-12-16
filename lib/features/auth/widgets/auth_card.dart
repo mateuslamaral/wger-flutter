@@ -34,6 +34,7 @@ import 'package:wger/features/auth/screens/mfa_challenge_screen.dart';
 import 'package:wger/features/auth/widgets/advanced_sheet.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/lamaral/passkeys/passkey_login.dart'; // lamaral:passkeys:card-import
+import 'package:wger/lamaral/theme/freya_theme.dart';
 
 import 'advanced_footer.dart';
 import 'auth_mode_switch_link.dart';
@@ -386,8 +387,10 @@ class _AuthCardState extends ConsumerState<AuthCard> {
                           _submit(context);
                         }
                       },
+                      // lamaral:a11y:login-button — the theme's accent (5.3:1 with white), not the bright
+                      // dark-mode primary (3.6:1); audit A-003.
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: Theme.of(context).colorScheme.primary,
+                        backgroundColor: FreyaColors.of(context).accent,
                       ),
                       child: _isLoading
                           ? const CircularProgressIndicator(
@@ -399,7 +402,8 @@ class _AuthCardState extends ConsumerState<AuthCard> {
                                   : (_useUsernameAndPassword ? i18n.login : i18n.signInWithToken),
                               style: const TextStyle(
                                 color: Colors.white,
-                                fontWeight: FontWeight.w600,
+                                fontSize: freyaButtonTextSize,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
                     ),

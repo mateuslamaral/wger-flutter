@@ -49,6 +49,7 @@ class _PasswordFieldState extends State<PasswordField> {
         labelText: AppLocalizations.of(context).password,
         prefixIcon: const Icon(Icons.password),
         suffixIcon: IconButton(
+          tooltip: isObscure ? 'Mostrar senha' : 'Ocultar senha', // lamaral:a11y:password-toggle
           icon: Icon(isObscure ? Icons.visibility_off : Icons.visibility),
           onPressed: () {
             setState(() {

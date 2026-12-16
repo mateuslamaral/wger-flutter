@@ -394,14 +394,14 @@ class _UpNextCard extends ConsumerWidget {
             const SizedBox(height: 12),
             // Side by side at every text size: FittedBox scales the numbers down instead of stacking them.
             IntrinsicHeight(
-                child: Row(
-                  children: [
-                    Expanded(flex: 2, child: setStat),
-                    rule,
-                    Expanded(flex: 3, child: targetStat),
-                  ],
-                ),
+              child: Row(
+                children: [
+                  Expanded(flex: 2, child: setStat),
+                  rule,
+                  Expanded(flex: 3, child: targetStat),
+                ],
               ),
+            ),
           ],
         ),
       ),

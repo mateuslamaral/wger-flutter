@@ -53,12 +53,14 @@ class MainAppBar extends ConsumerWidget implements PreferredSizeWidget {
       title: Text(_title),
       actions: [
         IconButton(
+          tooltip: 'Configurar painel', // lamaral:a11y:appbar-labels
           icon: const Icon(Icons.widgets_outlined),
           onPressed: () {
             Navigator.of(context).pushNamed(ConfigureDashboardWidgetsScreen.routeName);
           },
         ),
         IconButton(
+          tooltip: status.label, // lamaral:a11y:appbar-labels
           icon: Icon(status.icon),
           onPressed: () {
             // The dialog watches the sync state itself; the server URL and
@@ -104,6 +106,7 @@ class MainAppBar extends ConsumerWidget implements PreferredSizeWidget {
           },
         ),
         IconButton(
+          tooltip: 'Configurações', // lamaral:a11y:appbar-labels
           icon: const Icon(Icons.settings),
           onPressed: () async {
             return showDialog(

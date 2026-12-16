@@ -67,7 +67,7 @@ class DashboardTrophiesWidget extends ConsumerWidget {
           else
             // lamaral:a11y:trophy-carousel — the carousel and its cards grow with the text size.
             SizedBox(
-              height: 140 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.75),
+              height: 140 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0),
               child: ListView.separated(
                 padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 8.0),
                 scrollDirection: Axis.horizontal,
@@ -135,16 +135,21 @@ class TrophyCard extends StatelessWidget {
                         Text(
                           trophy.name,
                           style: Theme.of(context).textTheme.titleMedium,
-                          maxLines: 2, // lamaral:a11y:trophy-name — 'First workout' no longer cut at the default size.
+                          maxLines:
+                              2, // lamaral:a11y:trophy-name — 'First workout' no longer cut at the default size.
                           overflow: TextOverflow.ellipsis,
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          trophy.description,
-                          style: Theme.of(context).textTheme.bodySmall,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                        // lamaral:a11y:trophy-description — at accessibility text sizes the name alone fits the card
+                        // (audit A-005); the trophy screen has the description.
+                        if (MediaQuery.textScalerOf(context).scale(17) <= 17 * 1.35) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            trophy.description,
+                            style: Theme.of(context).textTheme.bodySmall,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
                       ],
                     ),
                   ),
