@@ -43,12 +43,7 @@ final _refProvider = Provider<Ref>((ref) => ref);
 /// Refs written into the ledger FILE (the janitor opens it from disk).
 Future<void> seedLedgerFile(WatchTestEnv env, String owner) async {
   final l = await WatchLedger.openFile(env.paths.ledger);
-  await l.addRefs(owner, {
-    WatchRefKind.routine: [3],
-    WatchRefKind.day: [11],
-    WatchRefKind.slot: [102],
-    WatchRefKind.exercise: [45],
-  }, testNow);
+  await l.addRefs(owner, fixtureRefs, testNow);
   await l.close();
 }
 

@@ -20,6 +20,7 @@
 // §3.5; SECURITY-REVIEW W-F2, W-F3, W-F4, W-F5, W-F9
 
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
 import 'package:drift/drift.dart' show Value, Variable;
@@ -71,6 +72,7 @@ class WatchImportReport {
     this.mismatched = 0,
     this.failed = 0,
     this.waiting = 0,
+    this.newer = 0,
   });
 
   final int imported;
@@ -87,6 +89,9 @@ class WatchImportReport {
   /// Files left in the inbox because no account is logged in.
   final int waiting;
 
+  /// Files from a newer watch app (unknown `v`): left in the inbox, no strike, never deleted by age.
+  final int newer;
+
   bool get changed => imported + review + quarantined + mismatched > 0;
 
   WatchImportReport operator +(WatchImportReport o) => WatchImportReport(
@@ -97,6 +102,7 @@ class WatchImportReport {
     mismatched: mismatched + o.mismatched,
     failed: failed + o.failed,
     waiting: waiting + o.waiting,
+    newer: newer + o.newer,
   );
 }
 
@@ -171,6 +177,24 @@ class WatchImporter {
     }
   }
 
+  /// True when the upload queue holds a local DELETE of [id] (the user deleted the imported row before the
+  /// server confirmed it).
+  Future<bool> _deletedLocally(String id) async {
+    try {
+      final r = await db
+          .customSelect(
+            r"SELECT 1 FROM ps_crud WHERE json_extract(data, '$.id') = ? "
+            r"AND json_extract(data, '$.op') = 'DELETE' LIMIT 1",
+            variables: [Variable(id)],
+          )
+          .getSingleOrNull();
+      return r != null;
+    } catch (e) {
+      _logger.fine('upload queue unreadable (${e.runtimeType})');
+      return false;
+    }
+  }
+
   // --- file moves ---------------------------------------------------------------------------------------------
 
   Future<File?> _moveTo(File f, Directory dir) async {
@@ -227,6 +251,11 @@ class WatchImporter {
       final parsed = parseWatchEvent(text);
       final e = parsed.event;
       if (e == null) {
+        if (parsed.error == WatchParseError.version) {
+          // A newer watch app: wait for a Freya update (Revisar says so); no strike, never deleted by age.
+          report += const WatchImportReport(newer: 1);
+          continue;
+        }
         final n = await ledger.addFailure(name, now);
         _logger.info('watch event failed the strict parse (${parsed.error!.name}, attempt $n)');
         if (n >= watchMaxParseFailures && await _moveTo(f, paths.quarantine) != null) {
@@ -263,40 +292,23 @@ class WatchImporter {
     return report;
   }
 
-  /// A crash between the drift commit and the ledger update (W-F3): a `pending` row whose file already sits in
-  /// `imported/` is finished (row present) or re-queued (row absent). A pending row whose file is still in the
-  /// inbox is handled by the scan (pending counts as ours).
+  /// A crash between the `pending` rows and the ledger update (W-F3): whether the drift transaction committed is
+  /// unknown (an update leaves no trace), so the event is simply redone. The file goes back to the inbox and its
+  /// rows stay `pending` (pending counts as ours): the next pass rewrites the same values and only then marks them
+  /// imported at the new rev. An embedded session's row carries its log's file, so it is redone with it. A pending
+  /// row whose file is gone can't be redone: it is dropped (the id is unknown again, never acked).
   Future<void> _recoverPending(DateTime now) async {
     for (final row in await ledger.rows(states: {WatchLedgerState.pending})) {
       final name = row.payload;
+      if (name != null && File(p.join(paths.inbox.path, name)).existsSync()) {
+        continue; // the scan redoes it
+      }
       final held = name == null ? null : File(p.join(paths.imported.path, name));
-      if (held == null || !held.existsSync()) {
-        if (name == null) {
-          // No file of its own (an embedded session record): finished if the row exists, else forgotten.
-          final present = row.subject == WatchSubject.log
-              ? await logExists(row.id)
-              : await sessionExists(row.id);
-          if (present) {
-            await ledger.put(
-              row.copyWith(state: WatchLedgerState.imported, importedAt: now, updatedAt: now),
-            );
-          } else {
-            await ledger.delete(row.id);
-          }
-        }
+      if (held != null && held.existsSync()) {
+        await _moveTo(held, paths.inbox);
         continue;
       }
-      final present = row.subject == WatchSubject.log
-          ? await logExists(row.id)
-          : await sessionExists(row.id);
-      if (present) {
-        await ledger.put(
-          row.copyWith(state: WatchLedgerState.imported, importedAt: now, updatedAt: now),
-        );
-      } else {
-        await ledger.delete(row.id);
-        await _moveTo(held, paths.inbox);
-      }
+      await ledger.delete(row.id);
     }
   }
 
@@ -349,13 +361,24 @@ class WatchImporter {
         WatchLedgerState.pending => false,
       };
       if (skip) {
-        if (main.state.isFinal) {
-          // Re-ack: the watch re-sent it, so it missed the earlier ack.
-          await ledger.put(main.copyWith(updatedAt: now));
+        if (main.state.isFinal || main.state == WatchLedgerState.rejected) {
+          // Re-ack at the highest rev seen: the watch deletes its copy only when ack rev >= its own rev.
+          await ledger.put(main.copyWith(rev: math.max(main.rev, e.rev), updatedAt: now));
         }
         await _deleteFile(file);
         return const WatchImportReport(skipped: 1);
       }
+    }
+
+    // 1b. W-F3: an id the ledger knows under another account is never touched by this one.
+    final sKnown = e.kind == WatchEventKind.logUpsert ? await ledger.get(e.session.id) : main;
+    if ((main != null && main.owner != e.owner) || (sKnown != null && sKnown.owner != e.owner)) {
+      _logger.info(
+        'watch ${e.kind.wire} id known under another account (idCollision): quarantined',
+      );
+      return await _moveTo(file, paths.quarantine) == null
+          ? const WatchImportReport(failed: 1)
+          : const WatchImportReport(quarantined: 1);
     }
 
     // 2. W-F5: no opt-in → Revisar, never silently imported.
@@ -379,7 +402,13 @@ class WatchImporter {
       return _hold(file, e, main, WatchReason.idCollision, now);
     }
     if (sDecision == _Gone.gone) {
-      await ledger.put(sRow!.copyWith(state: WatchLedgerState.tombstone, updatedAt: now));
+      await ledger.put(
+        sRow!.copyWith(
+          state: WatchLedgerState.tombstone,
+          rev: math.max(sRow.rev, e.session.rev),
+          updatedAt: now,
+        ),
+      );
       if (!isLog) {
         await _deleteFile(file);
         return const WatchImportReport(skipped: 1);
@@ -394,7 +423,13 @@ class WatchImporter {
       }
       if (lDecision == _Gone.gone) {
         // Ours, then deleted on the phone/web: a tombstone; the resend is acked and skipped (plan §3.3.7).
-        await ledger.put(main!.copyWith(state: WatchLedgerState.tombstone, updatedAt: now));
+        await ledger.put(
+          main!.copyWith(
+            state: WatchLedgerState.tombstone,
+            rev: math.max(main.rev, e.log!.rev),
+            updatedAt: now,
+          ),
+        );
         await _deleteFile(file);
         return const WatchImportReport(skipped: 1);
       }
@@ -436,7 +471,7 @@ class WatchImporter {
     if (sAct != _Act.none) {
       before[e.session.id] = sRow;
       pendings.add(
-        pendingOf(sRow, WatchSubject.session, e.session.id, e.session.rev, isLog ? null : name),
+        pendingOf(sRow, WatchSubject.session, e.session.id, e.session.rev, name),
       );
     }
     if (lAct != _Act.none) {
@@ -475,6 +510,13 @@ class WatchImporter {
       await _deletePayload(oldPayload);
     }
     final at = this.now;
+    // A log's embedded session borrowed the log's file only while pending (so a crash redoes both together).
+    bool embedded(WatchLedgerRow r) => isLog && r.subject == WatchSubject.session;
+    String? ownPayload(WatchLedgerRow r) {
+      final own = before[r.id]?.payload;
+      return own == name ? null : own;
+    }
+
     for (final r in pendings) {
       await ledger.put(
         r.copyWith(
@@ -482,7 +524,9 @@ class WatchImporter {
           importedAt: at,
           updatedAt: at,
           clearReason: true,
-          clearPayload: moved == null && r.payload == name,
+          clearQueueClear: true,
+          payload: embedded(r) ? ownPayload(r) : null,
+          clearPayload: embedded(r) ? ownPayload(r) == null : moved == null && r.payload == name,
         ),
       );
     }
@@ -598,15 +642,25 @@ class WatchImporter {
     // the exercise must be known (exported, or in the local catalogue).
     final owner = e.owner;
     final s = e.session;
+    // Pairs as exported: the day belongs to the routine, the slot entry to the day, the exercise to the slot entry.
     if (!await _exists('manager_routine', s.routineId) ||
         !await ledger.hasRef(owner, WatchRefKind.routine, s.routineId) ||
-        !await ledger.hasRef(owner, WatchRefKind.day, s.dayId)) {
+        !await ledger.hasRef(owner, WatchRefKind.day, s.dayId) ||
+        !await ledger.hasRef(owner, WatchRefKind.routineDay, watchRefPair(s.routineId, s.dayId))) {
       return WatchReason.unknownRef;
     }
     if (log != null &&
         (!await ledger.hasRef(owner, WatchRefKind.slot, log.slotEntryId) ||
-            !(await ledger.hasRef(owner, WatchRefKind.exercise, log.exerciseId) ||
-                await _exists('exercises_exercise', log.exerciseId)))) {
+            !await ledger.hasRef(
+              owner,
+              WatchRefKind.daySlot,
+              watchRefPair(s.dayId, log.slotEntryId),
+            ) ||
+            !await ledger.hasRef(
+              owner,
+              WatchRefKind.slotExercise,
+              watchRefPair(log.slotEntryId, log.exerciseId),
+            ))) {
       return WatchReason.unknownRef;
     }
     return null;
@@ -678,15 +732,13 @@ class WatchImporter {
 
   // --- server confirmation (plan §3.3.5, R2-1) --------------------------------------------------------------------
 
-  /// Re-checked on every sync status change. `uploaded` = no upload pending for the id, a checkpoint after the
-  /// import, the row present; `rejected` = the same but the row absent (a permanent refusal completes the upload
-  /// and the row leaves at the next checkpoint). An uploaded row that disappears later becomes a tombstone.
-  /// Returns true when a state changed.
+  /// Re-checked on every sync status change (R2-1). For an imported id: a local DELETE in the upload queue →
+  /// `tombstone` (the user deleted it; never shown as refused). Otherwise the first pass that sees the queue free
+  /// of the id records that time; only a checkpoint strictly after it decides: row present → `uploaded`, absent →
+  /// `rejected` (a permanent refusal completes the upload and the row leaves at the next checkpoint). An uploaded
+  /// row that disappears later becomes a tombstone. Returns true when a state changed.
   Future<bool> confirm({required String owner, required DateTime? lastSyncedAt}) async {
-    if (lastSyncedAt == null) {
-      return false;
-    }
-    final synced = lastSyncedAt.toUtc();
+    final synced = lastSyncedAt?.toUtc();
     var changed = false;
     final rows = await ledger.rows(
       owner: owner,
@@ -697,14 +749,43 @@ class WatchImporter {
           ? await logExists(row.id)
           : await sessionExists(row.id);
       if (row.state == WatchLedgerState.uploaded) {
-        if (!present && synced.isAfter(row.updatedAt) && !await _inUploadQueue(row.id)) {
+        if (synced != null &&
+            !present &&
+            synced.isAfter(row.updatedAt) &&
+            !await _inUploadQueue(row.id)) {
           await ledger.put(row.copyWith(state: WatchLedgerState.tombstone, updatedAt: now));
           changed = true;
         }
         continue;
       }
-      final at = row.importedAt;
-      if (at == null || !synced.isAfter(at) || await _inUploadQueue(row.id)) {
+      if (await _deletedLocally(row.id)) {
+        await _deletePayload(row.payload);
+        await ledger.put(
+          row.copyWith(
+            state: WatchLedgerState.tombstone,
+            clearPayload: true,
+            clearQueueClear: true,
+            updatedAt: now,
+          ),
+        );
+        changed = true;
+        continue;
+      }
+      if (row.importedAt == null) {
+        continue;
+      }
+      if (await _inUploadQueue(row.id)) {
+        if (row.queueClearAt != null) {
+          await ledger.put(row.copyWith(clearQueueClear: true));
+        }
+        continue;
+      }
+      final clearAt = row.queueClearAt;
+      if (clearAt == null) {
+        await ledger.put(row.copyWith(queueClearAt: now));
+        continue;
+      }
+      if (synced == null || !synced.isAfter(clearAt)) {
         continue;
       }
       if (present) {
@@ -757,13 +838,40 @@ class WatchImporter {
     return last;
   }
 
-  /// Items of [owner] waiting in Revisar, plus quarantined files (their owner is unknown).
+  /// Items of [owner] waiting in Revisar, plus quarantined files (their owner is unknown) and files of a newer
+  /// watch app waiting for a Freya update.
   Future<int> reviewCount(String owner) async {
     final held = await ledger.rows(
       owner: owner,
       states: {WatchLedgerState.rejected, WatchLedgerState.review},
     );
-    return held.length + (await watchEventFiles(paths.quarantine)).length;
+    return held.length +
+        (await watchEventFiles(paths.quarantine)).length +
+        await newerVersionCount(owner);
+  }
+
+  /// Inbox files of [owner] (or of no readable owner) that a newer watch app wrote (unknown protocol version).
+  Future<int> newerVersionCount(String owner) async {
+    var n = 0;
+    for (final f in await watchEventFiles(paths.inbox)) {
+      final text = await _read(f);
+      if (text == null || parseWatchEvent(text).error != WatchParseError.version) {
+        continue;
+      }
+      final o = watchLooseOwner(text);
+      if (o == null || o == owner) {
+        n++;
+      }
+    }
+    return n;
+  }
+
+  Future<String?> _read(File f) async {
+    try {
+      return await f.readAsString();
+    } on FileSystemException {
+      return null;
+    }
   }
 
   /// `Desligar relógio` (plan §14): everything not yet confirmed, any account — non-final ledger rows plus event
@@ -779,27 +887,44 @@ class WatchImporter {
     return rows.length + files;
   }
 
-  /// The logout warning's count (W-D11): this owner's sets not yet server-confirmed — non-final log rows plus log
-  /// events still in the inbox — and quarantined files (unreadable, they would be deleted too).
-  Future<int> unsyncedSetCount(String owner) async {
-    final ids = <String>{
-      for (final r in await ledger.rows(owner: owner, subject: WatchSubject.log))
-        if (!r.state.isFinal) r.id,
-    };
-    for (final f in await watchEventFiles(paths.inbox)) {
-      try {
-        final e = parseWatchEvent(await f.readAsString()).event;
-        if (e != null && e.owner == owner && e.kind == WatchEventKind.logUpsert) {
-          final known = await ledger.get(e.id);
-          if (known == null || !known.state.isFinal) {
-            ids.add(e.id);
-          }
-        }
-      } on FileSystemException {
-        continue;
+  /// The logout warning's count (W-D11): exactly what [wipeForLogout] deletes for [owner] — its sets and workouts
+  /// not yet server-confirmed (non-final ledger rows, events still in the inbox) and its unreadable files.
+  /// Other accounts' files are not counted (they are kept).
+  Future<WatchLogoutCount> logoutCount(String owner) async {
+    final sets = <String>{};
+    final sessions = <String>{};
+    for (final r in await ledger.rows(owner: owner)) {
+      if (!r.state.isFinal) {
+        (r.subject == WatchSubject.log ? sets : sessions).add(r.id);
       }
     }
-    return ids.length + (await watchEventFiles(paths.quarantine)).length;
+    for (final f in await watchEventFiles(paths.inbox)) {
+      final text = await _read(f);
+      if (text == null) {
+        continue;
+      }
+      final e = parseWatchEvent(text).event;
+      if (e == null) {
+        if (watchLooseOwner(text) == owner) {
+          sets.add('file:${p.basename(f.path)}');
+        }
+        continue;
+      }
+      if (e.owner != owner) {
+        continue;
+      }
+      final known = await ledger.get(e.id);
+      if (known == null || !known.state.isFinal) {
+        (e.kind == WatchEventKind.logUpsert ? sets : sessions).add(e.id);
+      }
+    }
+    for (final f in await watchEventFiles(paths.quarantine)) {
+      final text = await _read(f);
+      if (text != null && watchLooseOwner(text) == owner) {
+        sets.add('file:${p.basename(f.path)}');
+      }
+    }
+    return WatchLogoutCount(sets: sets.length, sessions: sessions.length);
   }
 
   /// `Treino em andamento no relógio` (plan §3.5): a watch session of [owner] in drift with no end, started less
@@ -839,20 +964,28 @@ class WatchImporter {
 
   // --- logout (W-D11, W-F4) and opt-in ----------------------------------------------------------------------------
 
-  /// The confirmed logout (`Sair e apagar`): every watch file goes (inbox, imported, quarantine, other accounts),
-  /// and every non-final ledger row becomes a `logout` tombstone (ids only), so nothing is re-imported even if a
-  /// resend races the wipe.
-  Future<void> wipeForLogout() async {
+  /// The confirmed logout of [owner] (`Sair e apagar`, W-D11/W-F4): that account's watch files go (inbox,
+  /// imported, quarantine — by their owner field), and its non-final ledger rows become `logout` tombstones (ids
+  /// only), so nothing is re-imported even if a resend races the wipe. Other accounts' files and rows (the 30-day
+  /// owner-mismatch hold) are kept.
+  Future<void> wipeForLogout(String owner) async {
     final now = this.now;
-    for (final d in [paths.inbox, paths.imported, paths.quarantine, paths.mismatch]) {
-      if (d.existsSync()) {
-        await d.delete(recursive: true);
+    for (final d in [paths.inbox, paths.imported, paths.quarantine]) {
+      for (final f in await watchEventFiles(d)) {
+        final text = await _read(f);
+        if (text != null && watchLooseOwner(text) == owner) {
+          await _deleteFile(f);
+        }
       }
     }
-    await paths.ensure();
-    for (final r in await ledger.rows(
-      states: WatchLedgerState.values.where((s) => !s.isFinal).toSet(),
-    )) {
+    for (final r in await ledger.rows(owner: owner)) {
+      await _deletePayload(r.payload);
+      if (r.state.isFinal) {
+        if (r.payload != null) {
+          await ledger.put(r.copyWith(clearPayload: true));
+        }
+        continue;
+      }
       await ledger.put(
         r.copyWith(
           state: WatchLedgerState.tombstone,
@@ -899,6 +1032,17 @@ class WatchImporter {
       ),
     );
   }
+}
+
+/// What the confirmed logout deletes (W-D11).
+@immutable
+class WatchLogoutCount {
+  const WatchLogoutCount({this.sets = 0, this.sessions = 0});
+
+  final int sets;
+  final int sessions;
+
+  bool get isEmpty => sets + sessions == 0;
 }
 
 class _Decision {

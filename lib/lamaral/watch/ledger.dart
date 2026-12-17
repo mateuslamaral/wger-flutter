@@ -97,6 +97,7 @@ class WatchLedgerRow {
     this.sessionId,
     this.payload,
     this.importedAt,
+    this.queueClearAt,
     this.reason,
   });
 
@@ -118,6 +119,10 @@ class WatchLedgerRow {
 
   /// The last drift commit for this id (server confirmation needs a checkpoint after it).
   final DateTime? importedAt;
+
+  /// When the upload queue was first seen without this id after [importedAt] (R2-1): confirmation needs a
+  /// checkpoint strictly after it. Reset when the id is queued again.
+  final DateTime? queueClearAt;
   final WatchReason? reason;
 
   WatchLedgerRow copyWith({
@@ -127,6 +132,8 @@ class WatchLedgerRow {
     bool clearPayload = false,
     DateTime? updatedAt,
     DateTime? importedAt,
+    DateTime? queueClearAt,
+    bool clearQueueClear = false,
     WatchReason? reason,
     bool clearReason = false,
   }) => WatchLedgerRow(
@@ -140,6 +147,7 @@ class WatchLedgerRow {
     firstSeen: firstSeen,
     updatedAt: updatedAt ?? this.updatedAt,
     importedAt: importedAt ?? this.importedAt,
+    queueClearAt: clearQueueClear ? null : (queueClearAt ?? this.queueClearAt),
     reason: clearReason ? null : (reason ?? this.reason),
   );
 }
@@ -179,6 +187,7 @@ const _schema = [
     first_seen INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     imported_at INTEGER,
+    queue_clear_at INTEGER,
     reason TEXT)''',
   'CREATE INDEX IF NOT EXISTS subjects_owner_state ON subjects (owner, state)',
   '''
@@ -206,7 +215,20 @@ const _schema = [
 ];
 
 /// Ids the phone exported to the watch for an owner (W-F3 referential check: the watch can only reference these).
-enum WatchRefKind { routine, day, slot, exercise }
+enum WatchRefKind {
+  routine,
+  day,
+  slot,
+  exercise,
+
+  /// Pairs (W-F3): [watchRefPair] of routine↔day, day↔slot entry and slot entry↔exercise as exported.
+  routineDay,
+  daySlot,
+  slotExercise,
+}
+
+/// One int for an (a, b) pair of server ids (both < 2³¹), stored like a single ref.
+int watchRefPair(int a, int b) => a * 0x100000000 + b;
 
 /// Final rows are pruned after this (plan §3.3.7).
 const Duration watchLedgerRetention = Duration(days: 180);
@@ -252,6 +274,9 @@ class WatchLedger {
     firstSeen: _at(r.read<int>('first_seen')),
     updatedAt: _at(r.read<int>('updated_at')),
     importedAt: r.readNullable<int>('imported_at') == null ? null : _at(r.read<int>('imported_at')),
+    queueClearAt: r.readNullable<int>('queue_clear_at') == null
+        ? null
+        : _at(r.read<int>('queue_clear_at')),
     reason: WatchReason.byName(r.readNullable<String>('reason')),
   );
 
@@ -264,7 +289,7 @@ class WatchLedger {
 
   Future<void> put(WatchLedgerRow row) => _db.customStatement(
     'INSERT OR REPLACE INTO subjects (id, subject, owner, rev, state, session_id, payload, first_seen, '
-    'updated_at, imported_at, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'updated_at, imported_at, queue_clear_at, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     [
       row.id,
       row.subject.name,
@@ -276,6 +301,7 @@ class WatchLedger {
       _ms(row.firstSeen),
       _ms(row.updatedAt),
       if (row.importedAt == null) null else _ms(row.importedAt!),
+      if (row.queueClearAt == null) null else _ms(row.queueClearAt!),
       row.reason?.name,
     ],
   );

@@ -333,6 +333,11 @@ WatchParseResult parseWatchEvent(String text) {
   } on FormatException {
     return const WatchParseResult.fail(WatchParseError.json);
   }
+  // A newer watch app (higher `v`) may also change the keys: report it as `version` before the key check, so
+  // the file waits for a Freya update instead of counting toward quarantine.
+  if (raw is Map && raw['v'] is int && (raw['v'] as int) > watchProtocolVersion) {
+    return const WatchParseResult.fail(WatchParseError.version);
+  }
   try {
     final m = _object(raw, _eventKeys);
     if (m['v'] != watchProtocolVersion) {
@@ -381,6 +386,18 @@ WatchParseResult parseWatchEvent(String text) {
 
 /// Only the owner of an event that passed [parseWatchEvent] (owner handling before the full checks).
 String? watchEventOwner(String text) => parseWatchEvent(text).event?.owner;
+
+/// The top-level `owner` of any JSON object file (also an unparseable or newer-version one), when it is a
+/// well-formed owner tag; else null. Used only to scope deletions, never to import.
+String? watchLooseOwner(String text) {
+  try {
+    final raw = jsonDecode(text);
+    final o = raw is Map ? raw['owner'] : null;
+    return o is String && _owner.hasMatch(o) ? o : null;
+  } on FormatException {
+    return null;
+  }
+}
 
 // --- phone → watch (PROTOCOL §2, §3) ------------------------------------------------------------------------------
 

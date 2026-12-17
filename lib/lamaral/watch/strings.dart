@@ -150,16 +150,33 @@ String watchTurnedOff(bool pt) => _t(pt, 'Relógio desligado', 'Watch turned off
 String watchCancel(bool pt) => _t(pt, 'Cancelar', 'Cancel');
 
 /// W-D11 logout warning (plural variants).
-String watchLogoutWarning(bool pt, int n) => n == 1
+/// W-D11: what the confirmed logout deletes — this account's unsynced sets, and its unsynced workouts if any.
+String watchLogoutWarning(bool pt, int n, {int sessions = 0}) {
+  final sets = n == 1
+      ? _t(pt, '1 série do relógio ainda não sincronizada', '1 watch set not synced yet')
+      : _t(pt, '$n séries do relógio ainda não sincronizadas', '$n watch sets not synced yet');
+  final workouts = sessions == 0
+      ? ''
+      : sessions == 1
+      ? _t(pt, ' e 1 treino', ' and 1 workout')
+      : _t(pt, ' e $sessions treinos', ' and $sessions workouts');
+  final plural = n + sessions > 1;
+  return pt
+      ? '$sets$workouts ${plural ? 'serão apagados' : 'será apagada'}'
+      : '$sets$workouts will be deleted';
+}
+
+/// Revisar: events from a newer watch app (unknown protocol version) wait in the inbox, untouched.
+String watchNewerVersion(bool pt, int n) => n == 1
     ? _t(
         pt,
-        '1 série do relógio ainda não sincronizada será apagada',
-        '1 watch set not synced yet will be deleted',
+        '1 registro de uma versão mais nova do relógio. Atualize a Freya.',
+        '1 record from a newer watch app. Update Freya.',
       )
     : _t(
         pt,
-        '$n séries do relógio ainda não sincronizadas serão apagadas',
-        '$n watch sets not synced yet will be deleted',
+        '$n registros de uma versão mais nova do relógio. Atualize a Freya.',
+        '$n records from a newer watch app. Update Freya.',
       );
 
 String watchLogoutConfirm(bool pt) => _t(pt, 'Sair e apagar', 'Log out and delete');

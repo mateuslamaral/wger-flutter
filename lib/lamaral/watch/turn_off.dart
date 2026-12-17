@@ -38,8 +38,8 @@ Future<bool> watchConfirmLogout(BuildContext context, WidgetRef ref) async {
   if (!sync.platformSupported) {
     return true;
   }
-  final n = await sync.unsyncedSetCount();
-  if (n == 0) {
+  final n = await sync.logoutCount();
+  if (n.isEmpty) {
     await sync.onLogoutConfirmed(wipeAll: false);
     return true;
   }
@@ -51,7 +51,7 @@ Future<bool> watchConfirmLogout(BuildContext context, WidgetRef ref) async {
     context: context,
     builder: (ctx) => AlertDialog(
       key: const ValueKey('watch-logout-warning'),
-      content: Text(watchLogoutWarning(pt, n)),
+      content: Text(watchLogoutWarning(pt, n.sets, sessions: n.sessions)),
       actions: [
         TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(watchCancel(pt))),
         TextButton(

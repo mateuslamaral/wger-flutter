@@ -90,7 +90,7 @@ sealed class WatchReviewItem {
 
 /// Rejected by the server or held by a phone check.
 final class WatchHeldItem extends WatchReviewItem {
-  const WatchHeldItem(this.row, this.log, this.when);
+  const WatchHeldItem(this.row, this.log, this.when, {this.rowExists = false});
 
   final WatchLedgerRow row;
 
@@ -98,8 +98,18 @@ final class WatchHeldItem extends WatchReviewItem {
   final WatchLogRec? log;
   final DateTime when;
 
-  /// Only a set can be copied to today's routine.
-  bool get canCopy => log != null;
+  /// The watch's drift row still exists (e.g. a newer rev held by a check): copying would duplicate it.
+  final bool rowExists;
+
+  /// Only a set whose watch row is not in the diary can be copied to today's routine.
+  bool get canCopy => log != null && !rowExists;
+}
+
+/// Files from a newer watch app, waiting in the inbox for a Freya update.
+final class WatchNewerVersionItem extends WatchReviewItem {
+  const WatchNewerVersionItem(this.count);
+
+  final int count;
 }
 
 final class WatchQuarantineItem extends WatchReviewItem {
@@ -182,8 +192,16 @@ Future<List<WatchReviewItem>> loadWatchReview(WatchImporter imp, String owner) a
     owner: owner,
     states: {WatchLedgerState.rejected, WatchLedgerState.review},
   )) {
-    final log = r.subject == WatchSubject.log ? await _payloadLog(imp, r) : null;
-    items.add(WatchHeldItem(r, log, log?.date ?? r.firstSeen));
+    final isLog = r.subject == WatchSubject.log;
+    final log = isLog ? await _payloadLog(imp, r) : null;
+    items.add(
+      WatchHeldItem(
+        r,
+        log,
+        log?.date ?? r.firstSeen,
+        rowExists: isLog && await imp.logExists(r.id),
+      ),
+    );
   }
   for (final f in await watchEventFiles(imp.paths.quarantine)) {
     final ms = watchFileMillis(p.basename(f.path));
@@ -193,6 +211,10 @@ Future<List<WatchReviewItem>> loadWatchReview(WatchImporter imp, String owner) a
         ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true),
       ),
     );
+  }
+  final newer = await imp.newerVersionCount(owner);
+  if (newer > 0) {
+    items.add(WatchNewerVersionItem(newer));
   }
   items.addAll(await loadWatchDuplicates(imp, owner));
   return items;
@@ -204,7 +226,8 @@ Future<List<WatchReviewItem>> loadWatchReview(WatchImporter imp, String owner) a
 /// there is none), then the watch id is resolved and acked.
 Future<void> watchActCopyToToday(WatchImporter imp, WatchHeldItem item) async {
   final l = item.log;
-  if (l == null) {
+  // Re-checked at run time: never a second copy of a set already in the diary.
+  if (l == null || await imp.logExists(item.row.id)) {
     return;
   }
   final db = imp.db;
@@ -295,13 +318,13 @@ class _WatchReviewScreenState extends ConsumerState<WatchReviewScreen> {
     setState(() {
       _items = owner == null
           ? Future.value(const [])
-          : sync.importer().then((imp) => loadWatchReview(imp, owner));
+          : sync.run((imp) => loadWatchReview(imp, owner));
     });
   }
 
   Future<void> _act(Future<void> Function(WatchImporter imp) action) async {
     final sync = ref.read(freyaWatchSyncProvider);
-    await action(await sync.importer());
+    await sync.run(action); // serialized with imports and confirmations
     await sync.refresh();
     if (mounted) {
       _reload();
@@ -392,6 +415,8 @@ class _WatchReviewScreenState extends ConsumerState<WatchReviewScreen> {
             ),
           ),
         );
+      case WatchNewerVersionItem():
+        return Card(child: ListTile(title: Text(watchNewerVersion(pt, it.count))));
       case WatchDuplicateItem():
         final name = _exerciseName(it.watch.exerciseId, pt);
         return Card(

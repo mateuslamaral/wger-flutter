@@ -369,14 +369,40 @@ void main() {
       expect(s.optedIn, isFalse);
     });
 
-    test('logout → routine wipe and the opt-in is cleared', () async {
+    test('fix 6: a forced logout sends the routine wipe but keeps the opt-in', () async {
       final s = await boot();
       await s.setOptIn(true);
       await settle();
       auth.set(loggedOut);
       await settle();
       expect(channel.contexts.last, fixture('wipe_routine'));
+      expect(await SharedPreferencesAsync().getString(WatchOptInStore.key), owner7);
+    });
+
+    test('the explicit logout clears the opt-in', () async {
+      final s = await boot();
+      await s.setOptIn(true);
+      await settle();
+      await s.onLogoutConfirmed(wipeAll: false);
       expect(await SharedPreferencesAsync().getString(WatchOptInStore.key), isNull);
+    });
+
+    test('fix 10: no inbox scan between the logout confirm and the auth change', () async {
+      final s = await boot();
+      await s.setOptIn(true);
+      await settle();
+      await s.onLogoutConfirmed(wipeAll: true);
+      final e = logEvent(owner: owner7!, logId: uuid(50));
+      env.drop(e);
+      s.scanNow();
+      await settle();
+      expect(await env.ledger.get(uuid(50)), isNull, reason: 'blocked: not even held');
+      expect(env.names(env.paths.inbox), hasLength(1));
+      auth.set(loggedOut); // the auth change lands; then the same account logs in again
+      await settle();
+      auth.set(loggedIn(user: '7'));
+      await settle();
+      expect(await env.ledger.get(uuid(50)), isNotNull, reason: 'scans run again');
     });
 
     test('a cold start in loggedOut sends the routine wipe once', () async {

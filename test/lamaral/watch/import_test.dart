@@ -156,7 +156,27 @@ void main() {
     final r = await env.scan();
     expect(r.skipped, 2);
     expect(await logRow(env.db, fixtureLogId), isNull);
-    expect(await imp.acked(fixtureOwner), contains(const WatchAck(fixtureLogId, 1)));
+    // Fix 1: the ack carries the highest rev seen, so the watch drops its rev-2 copy too.
+    expect(await imp.acked(fixtureOwner), [const WatchAck(fixtureLogId, 2)]);
+    expect((await env.ledger.get(fixtureLogId))!.state, WatchLedgerState.tombstone);
+  });
+
+  test('1b a rejected id re-sent at a higher rev is acked at that rev once resolved', () async {
+    env.drop(logEvent());
+    await env.scan();
+    final imp = env.importer();
+    await (env.db.delete(env.db.workoutLogTable)..where((t) => t.id.equals(fixtureLogId))).go();
+    await env.checkpoint(imp);
+    expect((await env.ledger.get(fixtureLogId))!.state, WatchLedgerState.rejected);
+    env.drop(logEvent(rev: 3));
+    await env.scan();
+    Future<List<WatchAck>> logAcks() async => [
+      for (final a in await imp.acked(fixtureOwner))
+        if (a.id == fixtureLogId) a,
+    ];
+    expect(await logAcks(), isEmpty, reason: 'rejected is never acked');
+    await imp.resolve(fixtureLogId);
+    expect(await logAcks(), [const WatchAck(fixtureLogId, 3)]);
   });
 
   test(
@@ -165,14 +185,16 @@ void main() {
       env.drop(logEvent());
       await env.scan();
       final imp = env.importer();
-      env.now = env.now.add(const Duration(minutes: 1));
-      await imp.confirm(owner: fixtureOwner, lastSyncedAt: env.now);
+      await env.checkpoint(imp);
       expect((await env.ledger.get(fixtureLogId))!.state, WatchLedgerState.uploaded);
       await (env.db.delete(env.db.workoutLogTable)..where((t) => t.id.equals(fixtureLogId))).go();
       env.drop(logEvent(rev: 2));
       await env.scan();
       expect(await logRow(env.db, fixtureLogId), isNull);
-      expect((await env.ledger.get(fixtureLogId))!.state, WatchLedgerState.tombstone);
+      final row = (await env.ledger.get(fixtureLogId))!;
+      expect(row.state, WatchLedgerState.tombstone);
+      expect(row.rev, 2, reason: 'fix 1: the tombstone acks the resend');
+      expect(await imp.acked(fixtureOwner), contains(const WatchAck(fixtureLogId, 2)));
     },
   );
 
@@ -220,8 +242,7 @@ void main() {
       final imp = env.importer();
       // The server refused it: the CRUD transaction completed and the row left at the next checkpoint.
       await (env.db.delete(env.db.workoutLogTable)..where((t) => t.id.equals(fixtureLogId))).go();
-      env.now = env.now.add(const Duration(minutes: 2));
-      expect(await imp.confirm(owner: fixtureOwner, lastSyncedAt: env.now), isTrue);
+      expect(await env.checkpoint(imp), isTrue);
       final row = (await env.ledger.get(fixtureLogId))!;
       expect(row.state, WatchLedgerState.rejected);
       expect(row.reason, WatchReason.server);
@@ -271,7 +292,18 @@ void main() {
         expect((await env.ledger.get(fixtureLogId))!.state, WatchLedgerState.imported);
         expect(await imp.acked(fixtureOwner), isEmpty);
         await env.db.customStatement('DELETE FROM ps_crud');
+        // Fix 4: the queue just emptied; a checkpoint not AFTER that moment proves nothing.
         await imp.confirm(owner: fixtureOwner, lastSyncedAt: env.now);
+        final seen = (await env.ledger.get(fixtureLogId))!;
+        expect(seen.state, WatchLedgerState.imported);
+        expect(seen.queueClearAt, env.now);
+        expect(await imp.confirm(owner: fixtureOwner, lastSyncedAt: env.now), isFalse);
+        // Queued again (a later local edit): the recorded moment is reset.
+        await queueUpload(env.db, fixtureLogId);
+        await imp.confirm(owner: fixtureOwner, lastSyncedAt: env.now);
+        expect((await env.ledger.get(fixtureLogId))!.queueClearAt, isNull);
+        await env.db.customStatement('DELETE FROM ps_crud');
+        expect(await env.checkpoint(imp), isTrue);
         expect((await env.ledger.get(fixtureLogId))!.state, WatchLedgerState.uploaded);
         expect(
           await imp.acked(fixtureOwner),
@@ -279,6 +311,23 @@ void main() {
         );
         expect(await imp.lastAckAt(fixtureOwner), isNotNull);
         expect(env.names(env.paths.imported), isEmpty, reason: 'deleted once uploaded');
+      },
+    );
+
+    test(
+      'fix 5: a local DELETE before confirmation → tombstone, never "Recusado pelo servidor"',
+      () async {
+        env.drop(logEvent());
+        await env.scan();
+        final imp = env.importer();
+        await (env.db.delete(env.db.workoutLogTable)..where((t) => t.id.equals(fixtureLogId))).go();
+        await env.db.customStatement('INSERT INTO ps_crud (data, tx_id) VALUES (?, 2)', [
+          jsonEncode({'op': 'DELETE', 'type': 'manager_workoutlog', 'id': fixtureLogId}),
+        ]);
+        expect(await imp.confirm(owner: fixtureOwner, lastSyncedAt: null), isTrue);
+        expect((await env.ledger.get(fixtureLogId))!.state, WatchLedgerState.tombstone);
+        expect(await loadWatchReview(imp, fixtureOwner), isEmpty);
+        expect(await imp.acked(fixtureOwner), contains(const WatchAck(fixtureLogId, 1)));
       },
     );
   });
@@ -292,14 +341,11 @@ void main() {
       await env.scan();
       env.drop(logEvent(logId: uuid(3), log: {'pageKey': '102:3'})); // still in the inbox
       final imp = env.importer();
-      expect(await imp.unsyncedSetCount(fixtureOwner), 3);
-      await imp.wipeForLogout();
-      for (final d in [
-        env.paths.inbox,
-        env.paths.imported,
-        env.paths.quarantine,
-        env.paths.mismatch,
-      ]) {
+      final count = await imp.logoutCount(fixtureOwner);
+      expect(count.sets, 3);
+      expect(count.sessions, 1, reason: 'the unconfirmed workout is deleted too, and said so');
+      await imp.wipeForLogout(fixtureOwner);
+      for (final d in [env.paths.inbox, env.paths.imported, env.paths.quarantine]) {
         expect(env.names(d), isEmpty);
       }
       final rows = await env.ledger.rows();
@@ -315,7 +361,7 @@ void main() {
       final r = await env.scan();
       expect(r.imported, 0);
       expect(await env.count('manager_workoutlog'), 0);
-      expect(await env.importer().unsyncedSetCount(fixtureOwner), 0);
+      expect((await env.importer().logoutCount(fixtureOwner)).isEmpty, isTrue);
     },
   );
 
@@ -520,8 +566,7 @@ void main() {
     final imp = env.importer();
     expect(await imp.acked(fixtureOwner), isEmpty, reason: 'imported is not confirmed');
     await (env.db.delete(env.db.workoutLogTable)..where((t) => t.id.equals(uuid(2)))).go();
-    env.now = env.now.add(const Duration(minutes: 1));
-    await imp.confirm(owner: fixtureOwner, lastSyncedAt: env.now);
+    await env.checkpoint(imp);
     final ids = (await imp.acked(fixtureOwner)).map((a) => a.id).toSet();
     expect(ids, contains(fixtureLogId)); // uploaded
     expect(ids, isNot(contains(uuid(2)))); // rejected
@@ -541,6 +586,183 @@ void main() {
     await env.scan();
     expect(await env.importer().sessionOpen(fixtureOwner), isFalse);
   });
+
+  test(
+    'fix 2: a crash before the drift commit redoes the embedded session update (end not lost)',
+    () async {
+      env.drop(sessionEvent('session_open'));
+      await env.scan();
+      final open = (await env.ledger.get(fixtureSessionId))!;
+      // A log whose embedded session is newer (rev 2, ended): the pending rows were written, then the app died
+      // before the drift transaction committed. The file is still in the inbox.
+      final e = logEvent(session: {'rev': 2, 'end': '2026-12-17T12:48:00.000Z'});
+      final f = env.drop(e);
+      final name = f.path.split('/').last;
+      await env.ledger.put(
+        open.copyWith(state: WatchLedgerState.pending, rev: 2, payload: name, updatedAt: env.now),
+      );
+      await env.ledger.put(
+        WatchLedgerRow(
+          id: fixtureLogId,
+          subject: WatchSubject.log,
+          owner: fixtureOwner,
+          rev: 1,
+          state: WatchLedgerState.pending,
+          sessionId: fixtureSessionId,
+          payload: name,
+          firstSeen: env.now,
+          updatedAt: env.now,
+        ),
+      );
+      final r = await env.scan();
+      expect(r.imported, 1);
+      expect(
+        (await sessionRow(env.db, fixtureSessionId))!.datetimeEnd!.toUtc(),
+        DateTime.utc(2026, 12, 17, 12, 48),
+      );
+      final s = (await env.ledger.get(fixtureSessionId))!;
+      expect((s.state, s.rev), (WatchLedgerState.imported, 2));
+      expect(s.payload, isNot(name), reason: "the log's file is not the session's");
+      expect(await logRow(env.db, fixtureLogId), isNotNull);
+    },
+  );
+
+  test(
+    'fix 2: a pending row whose file sits in imported/ is redone, never marked imported blind',
+    () async {
+      env.drop(logEvent());
+      await env.scan();
+      final row = (await env.ledger.get(fixtureLogId))!;
+      // Crash after the move, before the ledger update; and the drift write is NOT there.
+      await env.ledger.put(row.copyWith(state: WatchLedgerState.pending, rev: 2));
+      await (env.db.delete(env.db.workoutLogTable)..where((t) => t.id.equals(fixtureLogId))).go();
+      final r = await env.scan();
+      expect(r.imported, 1);
+      expect(await logRow(env.db, fixtureLogId), isNotNull);
+      expect((await env.ledger.get(fixtureLogId))!.state, WatchLedgerState.imported);
+    },
+  );
+
+  test('fix 3: the logout wipe keeps other accounts (mismatch hold, their rows)', () async {
+    env.drop(logEvent(owner: '8@3f2a9c1e', logId: uuid(80)));
+    await env.scan(); // → mismatch/
+    await env.ledger.put(
+      WatchLedgerRow(
+        id: uuid(81),
+        subject: WatchSubject.log,
+        owner: '8@3f2a9c1e',
+        rev: 1,
+        state: WatchLedgerState.review,
+        firstSeen: env.now,
+        updatedAt: env.now,
+      ),
+    );
+    env.drop(logEvent());
+    await env.scan();
+    final imp = env.importer();
+    expect(
+      (await imp.logoutCount(fixtureOwner)).sets,
+      1,
+      reason: "account 8's items are not counted",
+    );
+    await imp.wipeForLogout(fixtureOwner);
+    expect(env.names(env.paths.mismatch), hasLength(1));
+    expect((await env.ledger.get(uuid(81)))!.state, WatchLedgerState.review);
+    expect((await env.ledger.get(fixtureLogId))!.state, WatchLedgerState.tombstone);
+  });
+
+  test('fix 7: Copiar is blocked while the watch row is in the diary', () async {
+    env.drop(logEvent());
+    await env.scan();
+    env.drop(logEvent(rev: 2, log: {'weight': 900})); // a newer rev held by the bounds check
+    await env.scan();
+    final imp = env.importer();
+    final held = (await loadWatchReview(imp, fixtureOwner)).whereType<WatchHeldItem>().single;
+    expect(held.rowExists, isTrue);
+    expect(held.canCopy, isFalse);
+    await watchActCopyToToday(imp, held);
+    expect(await env.count('manager_workoutlog'), 1, reason: 'no second copy');
+    expect(
+      File('lib/lamaral/watch/review.dart').readAsStringSync(),
+      isNot(contains('sync.importer()')),
+      reason: 'Revisar runs through the serial queue',
+    );
+  });
+
+  group('fix 8: W-F3 pairs and owner', () {
+    Future<WatchReason?> reasonFor(Map<String, Object?> e) async {
+      env.drop(e);
+      await env.scan();
+      return (await env.ledger.get(e['id']! as String))?.reason;
+    }
+
+    test('an exercise not of that slot entry → Revisar', () async {
+      expect(await reasonFor(logEvent(log: {'exerciseId': 81})), WatchReason.unknownRef);
+    });
+
+    test('a slot entry of another day → Revisar', () async {
+      expect(
+        await reasonFor(logEvent(log: {'slotEntryId': 106, 'pageKey': '106:1', 'exerciseId': 31})),
+        WatchReason.unknownRef,
+      );
+    });
+
+    test('a day of another routine → Revisar', () async {
+      expect(
+        await reasonFor(logEvent(session: {'dayId': 12})),
+        WatchReason.unknownRef,
+      );
+    });
+
+    test(
+      'an id the ledger knows under another account is quarantined, its row untouched',
+      () async {
+        await env.ledger.put(
+          WatchLedgerRow(
+            id: fixtureLogId,
+            subject: WatchSubject.log,
+            owner: '8@3f2a9c1e',
+            rev: 1,
+            state: WatchLedgerState.uploaded,
+            firstSeen: env.now,
+            updatedAt: env.now,
+          ),
+        );
+        env.drop(logEvent(rev: 5));
+        final r = await env.scan();
+        expect(r.quarantined, 1);
+        final row = (await env.ledger.get(fixtureLogId))!;
+        expect((row.owner, row.rev, row.state), ('8@3f2a9c1e', 1, WatchLedgerState.uploaded));
+        expect(await env.count('manager_workoutlog'), 0);
+      },
+    );
+  });
+
+  test(
+    'fix 9: a newer protocol version waits in the inbox (no strikes, no age limit), listed in Revisar',
+    () async {
+      final e = logEvent()
+        ..['v'] = 2
+        ..['extra'] = 'a new field';
+      env.drop(e);
+      expect(parseWatchEvent(jsonEncode(e)).error, WatchParseError.version);
+      for (var i = 0; i < 4; i++) {
+        final r = await env.scan();
+        expect(r.newer, 1);
+      }
+      env.now = env.now.add(const Duration(days: 40));
+      await env.scan();
+      expect(env.names(env.paths.inbox), hasLength(1));
+      expect(env.names(env.paths.quarantine), isEmpty);
+      final imp = env.importer();
+      expect(await imp.newerVersionCount(fixtureOwner), 1);
+      expect(await imp.reviewCount(fixtureOwner), 1);
+      expect(
+        (await loadWatchReview(imp, fixtureOwner)).whereType<WatchNewerVersionItem>().single.count,
+        1,
+      );
+    },
+  );
 
   test('W-F9: the import source never logs an event, payload or value', () {
     final src = File('lib/lamaral/watch/import.dart').readAsStringSync();

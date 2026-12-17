@@ -225,16 +225,25 @@ List<WatchPage> watchPagesFor(DayData day, String Function(int exerciseId) nameO
 Map<WatchRefKind, Set<int>> watchCopyRefs(Map<String, Object?> copy) {
   final out = {for (final k in WatchRefKind.values) k: <int>{}};
   final r = copy['routine'];
-  if (r is Map && r['id'] is int) {
-    out[WatchRefKind.routine]!.add(r['id'] as int);
+  final routineId = r is Map && r['id'] is int ? r['id'] as int : null;
+  if (routineId != null) {
+    out[WatchRefKind.routine]!.add(routineId);
   }
   for (final d in (copy['days'] as List?) ?? const []) {
     final day = d as Map;
-    out[WatchRefKind.day]!.add(day['dayId'] as int);
+    final dayId = day['dayId'] as int;
+    out[WatchRefKind.day]!.add(dayId);
+    if (routineId != null) {
+      out[WatchRefKind.routineDay]!.add(watchRefPair(routineId, dayId));
+    }
     for (final pg in day['pages'] as List) {
       final page = pg as Map;
-      out[WatchRefKind.slot]!.add(page['slotEntryId'] as int);
-      out[WatchRefKind.exercise]!.add(page['exerciseId'] as int);
+      final slot = page['slotEntryId'] as int;
+      final exercise = page['exerciseId'] as int;
+      out[WatchRefKind.slot]!.add(slot);
+      out[WatchRefKind.exercise]!.add(exercise);
+      out[WatchRefKind.daySlot]!.add(watchRefPair(dayId, slot));
+      out[WatchRefKind.slotExercise]!.add(watchRefPair(slot, exercise));
     }
   }
   return out;

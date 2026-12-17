@@ -79,6 +79,32 @@ Map<String, Object?> sessionEvent(
 /// A synthetic UUID v7 for test ids.
 String uuid(int n) => '0193f1a2-7b40-7a11-9b22-${n.toRadixString(16).padLeft(12, '0')}';
 
+/// The refs (and W-F3 pairs) a copy of routine 3 (day 11: entries 101–105) and routine 4 (day 12: 106–108) records.
+final Map<WatchRefKind, List<int>> fixtureRefs = {
+  WatchRefKind.routine: [3, 4],
+  WatchRefKind.day: [11, 12],
+  WatchRefKind.slot: [101, 102, 103, 104, 105, 106, 107, 108],
+  WatchRefKind.exercise: [12, 31, 45, 70, 81, 82, 99],
+  WatchRefKind.routineDay: [watchRefPair(3, 11), watchRefPair(4, 12)],
+  WatchRefKind.daySlot: [
+    for (final e in [101, 102, 103, 104, 105]) watchRefPair(11, e),
+    for (final e in [106, 107, 108]) watchRefPair(12, e),
+  ],
+  WatchRefKind.slotExercise: [
+    for (final (e, x) in [
+      (101, 45),
+      (102, 45),
+      (103, 81),
+      (104, 82),
+      (105, 12),
+      (106, 31),
+      (107, 70),
+      (108, 99),
+    ])
+      watchRefPair(e, x),
+  ],
+};
+
 class WatchTestEnv {
   WatchTestEnv._(this.dir, this.paths, this.ledger, this.db);
 
@@ -104,12 +130,7 @@ class WatchTestEnv {
   Future<void> seed({String owner = fixtureOwner}) async {
     await seedRoutine(db, 3);
     await seedRoutine(db, 4);
-    await ledger.addRefs(owner, {
-      WatchRefKind.routine: [3, 4],
-      WatchRefKind.day: [11, 12],
-      WatchRefKind.slot: [101, 102, 103, 104, 105, 106, 107, 108],
-      WatchRefKind.exercise: [12, 31, 45, 70, 81, 82, 99],
-    }, now);
+    await ledger.addRefs(owner, fixtureRefs, now);
   }
 
   WatchImporter importer({Future<void> Function()? beforeLogWrite}) => WatchImporter(
@@ -119,6 +140,14 @@ class WatchTestEnv {
     now: () => now,
     debugBeforeLogWrite: beforeLogWrite,
   );
+
+  /// Two confirmation passes around a checkpoint (R2-1): the first records when the upload queue was seen free of
+  /// the ids, the second sees a checkpoint strictly after it. Returns whether the second pass changed a state.
+  Future<bool> checkpoint(WatchImporter imp, {String owner = fixtureOwner}) async {
+    await imp.confirm(owner: owner, lastSyncedAt: now);
+    now = now.add(const Duration(minutes: 1));
+    return imp.confirm(owner: owner, lastSyncedAt: now);
+  }
 
   Future<WatchImportReport> scan({String? owner = fixtureOwner, bool optedIn = true}) =>
       importer().scan(owner: owner, optedIn: optedIn);

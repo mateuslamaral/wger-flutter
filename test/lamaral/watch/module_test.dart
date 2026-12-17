@@ -26,6 +26,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:wger/lamaral/lamaral.dart';
 import 'package:wger/lamaral/logout.dart';
 import 'package:wger/lamaral/watch/export_sync.dart';
+import 'package:wger/lamaral/watch/import.dart';
 import 'package:wger/lamaral/watch/module.dart';
 import 'package:wger/lamaral/watch/settings_tile.dart';
 import 'package:wger/lamaral/watch/strings.dart';
@@ -40,7 +41,7 @@ class _ScriptedSync extends WatchSync {
   final wipes = <bool>[];
 
   @override
-  Future<int> unsyncedSetCount() async => unsynced;
+  Future<WatchLogoutCount> logoutCount() async => WatchLogoutCount(sets: unsynced);
 
   @override
   Future<void> onLogoutConfirmed({required bool wipeAll}) async => wipes.add(wipeAll);
@@ -151,6 +152,15 @@ void main() {
     expect(result, isTrue);
     expect(s.platformSupported, isFalse);
   }, skip: !FreyaFeatures.watch);
+
+  test('fix 3: the warning also names unsynced workouts', () {
+    expect(
+      watchLogoutWarning(true, 2, sessions: 1),
+      '2 séries do relógio ainda não sincronizadas e 1 treino serão apagados',
+    );
+    expect(watchLogoutWarning(false, 0, sessions: 2), contains('2 workouts'));
+    expect(watchLogoutWarning(true, 1), '1 série do relógio ainda não sincronizada será apagada');
+  });
 
   test('the logout warning names the count (PT/EN, plural)', () {
     expect(watchLogoutWarning(true, 3), contains('3'));

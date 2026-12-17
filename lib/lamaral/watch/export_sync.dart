@@ -199,6 +199,9 @@ class WatchSync {
   _Sent _lastSent = _Sent.none;
   String? _lastKey;
   DateTime? _lastSyncedAt;
+
+  /// Set by onLogoutConfirmed until the auth change lands (fix: no re-import between the wipe and the logout).
+  DateTime? _scanBlockedUntil;
   final _hydrateTried = <int>{};
   String? _deviceZone;
   WatchImporter? _importer;
@@ -299,6 +302,9 @@ class WatchSync {
   // --- auth (W-F4: routine wipe on owner change, logout and a cold start in loggedOut) ---------------------------
 
   void _onAuth(AsyncValue<AuthState>? _, AsyncValue<AuthState> next) {
+    if (next is AsyncData<AuthState>) {
+      _scanBlockedUntil = null; // the logout (or a new login) landed: scans may run again
+    }
     if (next is! AsyncData<AuthState>) {
       _writable = false;
       _debounce?.cancel();
@@ -325,15 +331,11 @@ class WatchSync {
         _writable = false;
         _debounce?.cancel();
         if (_owner != null) {
-          final was = _owner!;
           _owner = null;
           _lastKey = null;
-          unawaited(
-            _enqueue(() async {
-              await _sendWipe(WatchWipeScope.routine);
-              await _clearOptIn(was);
-            }),
-          );
+          // A forced logout (session expired, `clearSessionOnly`) keeps the opt-in: only the explicit logout
+          // (onLogoutConfirmed) or `Desligar relógio` clears it. The routine still leaves the watch (W-F4).
+          unawaited(_enqueue(() => _sendWipe(WatchWipeScope.routine)));
         } else if (!_clearedLoggedOutAtStart) {
           // W-F4 / widget F2: a process that starts loggedOut never saw an owner, but the watch may still hold the
           // last account's routine and weights.
@@ -505,10 +507,14 @@ class WatchSync {
   }
 
   Future<void> _scan() async {
+    final blocked = _scanBlockedUntil;
+    if (blocked != null && clock.now().isBefore(blocked)) {
+      return; // between `Sair e apagar` and the auth change: nothing may be imported again
+    }
     final importer = await this.importer();
     final owner = _writable ? _owner : null;
     final report = await importer.scan(owner: owner, optedIn: optedIn);
-    if (owner != null && _lastSyncedAt != null) {
+    if (owner != null) {
       await importer.confirm(owner: owner, lastSyncedAt: _lastSyncedAt);
     }
     await _refreshStatus();
@@ -608,31 +614,51 @@ class WatchSync {
 
   Future<WatchStartResult> startOnWatch() => _channel.startWatchApp();
 
-  /// W-D11 count for the logout warning (this account's sets not yet confirmed).
-  Future<int> unsyncedSetCount() async {
+  /// W-D11 count for the logout warning: what the confirmed logout deletes for this account.
+  Future<WatchLogoutCount> logoutCount() async {
     await _queue;
     final owner = _owner;
     if (owner == null) {
-      return 0;
+      return const WatchLogoutCount();
     }
-    return (await importer()).unsyncedSetCount(owner);
+    return (await importer()).logoutCount(owner);
+  }
+
+  /// A Revisar action, serialized with imports and confirmations (never concurrent with a scan).
+  Future<T> run<T>(Future<T> Function(WatchImporter importer) job) {
+    final done = Completer<T>();
+    unawaited(
+      _enqueue(() async {
+        try {
+          done.complete(await job(await importer()));
+        } catch (e, st) {
+          done.completeError(e, st);
+        }
+      }),
+    );
+    return done.future;
   }
 
   /// The explicit logout, after the warning (or with nothing to warn about). [wipeAll] only after `Sair e apagar`
-  /// (W-F4): it also clears the watch queue.
-  Future<void> onLogoutConfirmed({required bool wipeAll}) => _enqueue(() async {
-    final owner = _owner;
-    await (await importer()).wipeForLogout();
-    if (wipeAll) {
-      await _sendWipe(WatchWipeScope.all);
-    } else {
-      await _sendWipe(WatchWipeScope.routine);
-    }
-    if (owner != null) {
-      await _clearOptIn(owner);
-    }
-    await _refreshStatus();
-  });
+  /// (W-F4): it also clears the watch queue. Inbox scans stay blocked until the auth change lands (at most 1 min).
+  Future<void> onLogoutConfirmed({required bool wipeAll}) {
+    _scanBlockedUntil = clock.now().add(const Duration(minutes: 1));
+    return _enqueue(() async {
+      final owner = _owner;
+      if (owner != null) {
+        await (await importer()).wipeForLogout(owner);
+      }
+      if (wipeAll) {
+        await _sendWipe(WatchWipeScope.all);
+      } else {
+        await _sendWipe(WatchWipeScope.routine);
+      }
+      if (owner != null) {
+        await _clearOptIn(owner);
+      }
+      await _refreshStatus();
+    });
+  }
 
   /// `Desligar relógio` (plan §14): only at 0 unconfirmed items; sends `wipe:"all"` and turns the opt-in off.
   /// Returns the unconfirmed count (0 = done).
