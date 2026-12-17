@@ -14,6 +14,8 @@ final class AppModel: ObservableObject {
   @Published private(set) var session: SessionState?
   /// Set page whose Ajustar screen is pushed (W-D13).
   @Published var adjustingIndex: Int?
+  /// Bumped to pop the navigation back to Hoje (a start request on a rest day or without a copy).
+  @Published private(set) var homeRequest = 0
   /// DEBUG screenshot switches (always false in normal runs).
   @Published var debugDim = false
   @Published var debugShowControls = false
@@ -116,7 +118,10 @@ final class AppModel: ObservableObject {
 
   // MARK: Hoje
 
-  var homeState: HomeState { Home.state(data, queue: queue) }
+  var homeState: HomeState { Home.state(data, queue: queue, now: now) }
+
+  /// `N/M treinos esta semana` on Hoje (same week rules as the complication, D6).
+  var week: Week? { data.copy.map { Home.week($0, queue: queue, now: now) } }
 
   var syncLine: String? {
     Home.syncLine(pendingLogs: queue.pendingLogs, review: data.meta.review, lastAckAt: data.meta.lastAckAt, now: now,
@@ -160,8 +165,14 @@ final class AppModel: ObservableObject {
   }
 
   /// `handle(_ workoutConfiguration:)` (phone `startWatchApp`) and the Hoje button.
+  /// Today by local date (Home.today); on a rest day, an old copy or no copy: open on Hoje, start nothing.
   func startToday() {
-    guard session == nil, case .training(let d) = homeState else { return }
+    guard session == nil else { return }
+    guard case .training(let d) = homeState else {
+      homeRequest += 1
+      Log.code("start.today.none")
+      return
+    }
     start(dayId: d.dayId)
   }
 
@@ -255,6 +266,7 @@ final class AppModel: ObservableObject {
 
   func receive(_ msg: Inbound) {
     var q = queue
+    let ownerBefore = data.copy?.owner
     let effect = data.receive(msg, queue: &q, sessionRunning: session != nil)
     var wiped = false
     if let qs = queueStore {
@@ -284,7 +296,8 @@ final class AppModel: ObservableObject {
     persistMeta()
     writeSnapshot()
     // A wipe removes the snapshot: reload so the face drops the old account's day names now (privacy over budget).
-    if wiped { reloadComplications() }
+    // A copy of another account replaces the face's day names now (privacy over budget), like a wipe.
+    if wiped || (effect == .copyApplied && ownerBefore != nil && data.copy?.owner != ownerBefore) { reloadComplications() }
   }
 
   /// After WCSession activation: re-transfer every queued event WatchConnectivity does not hold (events created

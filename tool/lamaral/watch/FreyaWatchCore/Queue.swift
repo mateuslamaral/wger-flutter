@@ -25,6 +25,12 @@ public struct EventQueue: Codable, Equatable {
   /// Sessions finished on the watch and not confirmed (added to `N/M treinos`).
   public var unconfirmedClosedSessions: Int { entries.filter { $0.kind == .sessionClose }.count }
 
+  /// Start dates of the sessions closed here and not yet confirmed (D6: counted in the week they started).
+  public var closedSessionStarts: [Date] {
+    entries.filter { $0.kind == .sessionClose }
+      .compactMap { try? JSONDecoder().decode(WatchEvent.self, from: Data($0.json.utf8)).session.start }
+  }
+
   /// Adds (or supersedes, same id with a rev at least as high) an event; the caller sends it right away.
   @discardableResult
   public mutating func enqueue(_ e: WatchEvent, ownerName: String?, now: Date) throws -> QueueEntry {

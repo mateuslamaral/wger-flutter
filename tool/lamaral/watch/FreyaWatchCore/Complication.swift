@@ -37,10 +37,11 @@ public enum ComplicationTimeline {
 
   /// Entries at now, at every midnight of `days7` still ahead, at the Smart Stack window edges and at the stale-running
   /// cut-off; reload after the last day so the face rolls over 7 days without the phone.
+  /// `tz` is the fallback when there is no snapshot; otherwise midnights are in the snapshot's (copy's) zone.
   public static func build(_ snap: ComplicationSnapshot?, now: Date, tz: TimeZone)
     -> (entries: [ComplicationEntry], reloadAfter: Date) {
     var cal = Calendar(identifier: .gregorian)
-    cal.timeZone = tz
+    cal.timeZone = snap.flatMap { TimeZone(identifier: $0.zone) } ?? tz
     let nextMidnight = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now))!
     guard let snap else { return ([ComplicationEntry(date: now, kind: .empty)], nextMidnight) }
 
@@ -66,12 +67,9 @@ public enum ComplicationTimeline {
       let stale = run.start.addingTimeInterval(staleRunning)
       if stale > now && stale < horizon { points.insert(stale) }
     }
-    // `week` was counted for the week of days7's first date (the copy's today), not for `now`.
-    let weekOf = monday(days.first?.start ?? now, cal)
 
     let entries = points.sorted().map { p -> ComplicationEntry in
-      var week = snap.week
-      if monday(p, cal) > weekOf { week.done = 0 }  // the phone's week starts on Monday (freyaMondayOf)
+      let week = WeekCount.done(phone: snap.week, phoneDay: snap.days7.first?.date, closed: snap.closed, at: p, cal: cal)
       var e: ComplicationEntry
       if let run = snap.session, p >= run.start.addingTimeInterval(-60), p < run.start.addingTimeInterval(staleRunning) {
         e = ComplicationEntry(date: p, kind: .running, dayName: run.dayName, week: week, start: run.start)
@@ -94,6 +92,11 @@ public enum ComplicationTimeline {
     return (entries, horizon)
   }
 
+  public static func dayString(_ d: Date, _ cal: Calendar) -> String {
+    let c = cal.dateComponents([.year, .month, .day], from: d)
+    return String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
+  }
+
   static func dayStart(_ s: String, _ cal: Calendar) -> Date? {
     let parts = s.split(separator: "-").compactMap { Int($0) }
     guard parts.count == 3 else { return nil }
@@ -104,6 +107,21 @@ public enum ComplicationTimeline {
     let start = cal.startOfDay(for: d)
     let sinceMonday = (cal.component(.weekday, from: start) + 5) % 7  // weekday 1 = Sunday
     return cal.date(byAdding: .day, value: -sinceMonday, to: start)!
+  }
+}
+
+/// `N/M` at a moment (D6). The phone's `done` holds for the week of days7's first date (the copy's today) and is 0 in
+/// any later week (Monday start, like the phone's `freyaMondayOf`); sessions closed here and not yet confirmed are
+/// added AFTER that reset, each in the week it started.
+public enum WeekCount {
+  public static func done(phone: Week, phoneDay: String?, closed: [String], at p: Date, cal: Calendar) -> Week {
+    let weekOfP = ComplicationTimeline.monday(p, cal)
+    let phoneWeek = phoneDay.flatMap { ComplicationTimeline.dayStart($0, cal) }.map { ComplicationTimeline.monday($0, cal) }
+    var done = phoneWeek.map { weekOfP > $0 ? 0 : phone.done } ?? phone.done
+    done += closed.filter { day in
+      ComplicationTimeline.dayStart(day, cal).map { ComplicationTimeline.monday($0, cal) == weekOfP } ?? false
+    }.count
+    return Week(done: done, target: phone.target)
   }
 }
 

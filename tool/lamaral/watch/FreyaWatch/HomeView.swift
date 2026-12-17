@@ -43,7 +43,7 @@ struct DayView: View {
             .font(.footnote)
             .foregroundStyle(Theme.secondary)
         }
-        if let w = m.data.copy?.week {
+        if let w = m.week {
           Text(m.L.t("%lld/%lld treinos esta semana", w.done, w.target))
             .font(.footnote)
             .foregroundStyle(Theme.secondary)

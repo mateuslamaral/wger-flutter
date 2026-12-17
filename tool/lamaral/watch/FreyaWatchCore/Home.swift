@@ -124,13 +124,35 @@ public enum HomeState: Equatable {
 }
 
 public enum Home {
-  public static func state(_ d: WatchData, queue: EventQueue) -> HomeState {
+  public static func state(_ d: WatchData, queue: EventQueue, now: Date) -> HomeState {
     if let qo = queue.owner, !queue.isEmpty, let c = d.copy, c.owner != qo {
       return .ownerMismatch(name: queue.ownerName ?? "")
     }
     guard let c = d.copy else { return d.meta.wiped ? .loggedOut : .firstUse }
-    if let day = c.todayDay, !day.isRest, !day.pages.isEmpty { return .training(day) }
-    return .restDay(next: c.days7.dropFirst().first { !$0.isRest && $0.dayName != nil })
+    return today(c, now: now)
+  }
+
+  /// Today by the local date in the copy's zone (Hoje, the Action button, `handle(_:)`): `copy.today` only when
+  /// days7 starts today; a later day of days7 by its name when exactly one training day has it; else no training
+  /// (rest day, or a copy too old to know: nothing starts, Hoje shows `Dia de descanso` + `Outro treino`).
+  public static func today(_ c: WatchCopy, now: Date) -> HomeState {
+    let cal = calendar(TimeZone(identifier: c.zone) ?? .current)
+    let todayStr = ComplicationTimeline.dayString(now, cal)
+    guard let i = c.days7.firstIndex(where: { $0.date == todayStr }) else { return .restDay(next: nil) }
+    let next = c.days7[(i + 1)...].first { !$0.isRest && $0.dayName != nil }
+    let d7 = c.days7[i]
+    let trainable = { (day: Day) in !day.isRest && !day.pages.isEmpty }
+    if i == 0, let day = c.todayDay, trainable(day) { return .training(day) }
+    guard i > 0, !d7.isRest, let name = d7.dayName else { return .restDay(next: next) }
+    let named = c.days.filter { $0.name == name && trainable($0) }
+    return named.count == 1 ? .training(named[0]) : .restDay(next: next)
+  }
+
+  /// `N/M treinos esta semana` on Hoje, with the same week rules as the complication (D6).
+  public static func week(_ c: WatchCopy, queue: EventQueue, now: Date) -> Week {
+    let cal = calendar(TimeZone(identifier: c.zone) ?? .current)
+    return WeekCount.done(phone: c.week, phoneDay: c.days7.first?.date,
+                          closed: queue.closedSessionStarts.map { ComplicationTimeline.dayString($0, cal) }, at: now, cal: cal)
   }
 
   /// Days offered by `Outro treino`: every non-rest day with pages.
@@ -221,13 +243,20 @@ public struct ComplicationSnapshot: Codable, Equatable {
   public var session: Running?
   /// Local hour (0–23) around which the Smart Stack raises the rectangular widget; nil = no relevance.
   public var usualHour: Int?
+  /// IANA zone of the copy: days7 dates and midnights are in this zone, not the watch's.
+  public var zone: String
+  /// Local start days (`YYYY-MM-DD`, in `zone`) of sessions closed here and not yet confirmed by the phone (D6).
+  public var closed: [String]
 
-  public init(owner: String, days7: [Day7], week: Week, session: Running?, usualHour: Int? = nil) {
+  public init(owner: String, days7: [Day7], week: Week, session: Running?, usualHour: Int? = nil,
+              zone: String, closed: [String] = []) {
     self.owner = owner; self.days7 = days7; self.week = week; self.session = session; self.usualHour = usualHour
+    self.zone = zone; self.closed = closed
   }
 
   public init(from d: Decoder) throws {
-    let o = try StrictObject(d, required: ["v", "owner", "days7", "week"], optional: ["session", "usualHour"])
+    let o = try StrictObject(d, required: ["v", "owner", "days7", "week", "zone"],
+                             optional: ["session", "usualHour", "closed"])
     guard try o.int("v") == 1 else { throw FreyaParseError.badValue("v") }
     owner = try o.str("owner", max: 24)
     days7 = try o.obj("days7", [Day7].self)
@@ -236,6 +265,10 @@ public struct ComplicationSnapshot: Codable, Equatable {
     session = try o.objOpt("session", Running.self)
     usualHour = try o.intOpt("usualHour")
     if let h = usualHour, !(0...23).contains(h) { throw FreyaParseError.badValue("usualHour") }
+    zone = try o.str("zone", max: 64)
+    guard TimeZone(identifier: zone) != nil else { throw FreyaParseError.badValue("zone") }
+    closed = try o.objOpt("closed", [String].self) ?? []
+    guard closed.count <= 50, closed.allSatisfy(FreyaDate.isDay) else { throw FreyaParseError.badValue("closed") }
   }
 
   public static func decode(_ data: Data) -> ComplicationSnapshot? {
@@ -247,14 +280,16 @@ public struct ComplicationSnapshot: Codable, Equatable {
   public static let fileName = "complication.json"
   /// Every key the snapshot may contain, at any level.
   public static let allowedKeys: Set<String> = ["v", "owner", "days7", "date", "dayName", "isRest", "week", "done",
-                                                "target", "session", "start", "usualHour"]
+                                                "target", "session", "start", "usualHour", "zone", "closed"]
 
-  /// `N/M treinos` = the phone's count plus sessions finished here and not yet confirmed.
+  /// `N/M treinos` = the phone's count (`week`, for days7's first week) plus `closed` (unconfirmed, by their week).
   public static func make(copy: WatchCopy, queue: EventQueue, running: SessionState?,
                           usualHour: Int? = nil) -> ComplicationSnapshot {
-    let week = Week(done: copy.week.done + queue.unconfirmedClosedSessions, target: copy.week.target)
     let run = running.flatMap { $0.phase == .ended ? nil : Running(start: $0.session.start, dayName: $0.dayName) }
-    return ComplicationSnapshot(owner: copy.owner, days7: copy.days7, week: week, session: run, usualHour: usualHour)
+    let cal = Home.calendar(TimeZone(identifier: copy.zone) ?? .current)
+    let closed = queue.closedSessionStarts.map { ComplicationTimeline.dayString($0, cal) }.sorted()
+    return ComplicationSnapshot(owner: copy.owner, days7: copy.days7, week: copy.week, session: run,
+                                usualHour: usualHour, zone: copy.zone, closed: closed)
   }
 
   public func encode(to e: Encoder) throws {
@@ -262,6 +297,8 @@ public struct ComplicationSnapshot: Codable, Equatable {
     try w.put("v", 1); try w.put("owner", owner); try w.put("days7", days7); try w.put("week", week)
     if let session { try w.put("session", session) }
     if let usualHour { try w.put("usualHour", usualHour) }
+    try w.put("zone", zone)
+    if !closed.isEmpty { try w.put("closed", closed) }
   }
 
   public func data() throws -> Data {

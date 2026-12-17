@@ -13,7 +13,13 @@ extension AppModel {
   static func fixtureCopy(_ name: String = "copy_basic") -> WatchCopy? {
     guard let url = Bundle.main.url(forResource: name, withExtension: "json"),
           let s = try? String(contentsOf: url, encoding: .utf8),
-          case .copy(let c)? = try? Inbound.parse(s) else { return nil }
+          case .copy(var c)? = try? Inbound.parse(s) else { return nil }
+    // Sample days7 starts on the fixture's date: shift it so days7[0] is today (Hoje picks today by local date).
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = TimeZone(identifier: c.zone) ?? .current
+    for i in c.days7.indices {
+      c.days7[i].date = ComplicationTimeline.dayString(cal.date(byAdding: .day, value: i, to: Date())!, cal)
+    }
     return c
   }
 
@@ -132,8 +138,6 @@ struct ComplicationBoard: View {
     let copy = AppModel.fixtureCopy() ?? AppModel.fixtureCopy("copy_basic")!
     var snap = ComplicationSnapshot.make(copy: copy, queue: EventQueue(), running: nil)
     if mode == "running" || mode == "dimmed" { snap.session = .init(start: Date().addingTimeInterval(-754), dayName: copy.days[0].name) }
-    snap.days7[0].date = String(ISO8601DateFormatter.string(from: Date(), timeZone: .current,
-                                                            formatOptions: [.withFullDate]))
     return ComplicationTimeline.build(snap, now: Date(), tz: .current).entries[0]
   }
 

@@ -1,4 +1,4 @@
-// sources: test/lamaral/watch/swift/harness.swift tool/lamaral/watch/FreyaWatchCore/Protocol.swift tool/lamaral/watch/FreyaWatchCore/Localizer.swift tool/lamaral/watch/FreyaWatchCore/SetFormat.swift tool/lamaral/watch/FreyaWatchCore/Session.swift tool/lamaral/watch/FreyaWatchCore/Queue.swift tool/lamaral/watch/FreyaWatchCore/Home.swift
+// sources: test/lamaral/watch/swift/harness.swift tool/lamaral/watch/FreyaWatchCore/Protocol.swift tool/lamaral/watch/FreyaWatchCore/Localizer.swift tool/lamaral/watch/FreyaWatchCore/SetFormat.swift tool/lamaral/watch/FreyaWatchCore/Session.swift tool/lamaral/watch/FreyaWatchCore/Queue.swift tool/lamaral/watch/FreyaWatchCore/Home.swift tool/lamaral/watch/FreyaWatchCore/Complication.swift
 // Freya watch: set texts per unit type (§2.1.6), Crown bounds/steps, sync line, stale footer, Hoje states,
 // complication snapshot (no weight/reps), HealthKit scopes (§7.1) and string-catalog coverage (§8).
 import Foundation
@@ -134,17 +134,17 @@ struct FormatTests {
     run("Hoje states") {
       var d = WatchData()
       var q = EventQueue()
-      check(Home.state(d, queue: q) == .firstUse, "first use")
+      check(Home.state(d, queue: q, now: now) == .firstUse, "first use")
       d.meta.wiped = true
-      check(Home.state(d, queue: q) == .loggedOut, "after wipe")
+      check(Home.state(d, queue: q, now: now) == .loggedOut, "after wipe")
       d.copy = copy; d.meta.wiped = false
-      check(Home.state(d, queue: q) == .training(day), "training day")
+      check(Home.state(d, queue: q, now: now) == .training(day), "training day")
       check(Home.exerciseNames(day) == ["Supino reto", "Rosca direta", "Tríceps corda", "Prancha", "Barra fixa", "Leg press",
                                         "Esteira"], "exercise list")
       var rest = copy
       rest.today = try JSONDecoder().decode(TodayRef.self, from: Data(#"{"dayId":12,"iteration":2}"#.utf8))
       d.copy = rest
-      check(Home.state(d, queue: q) == .restDay(next: copy.days7[2]), "rest day → next Treino B")
+      check(Home.state(d, queue: q, now: now) == .restDay(next: copy.days7[2]), "rest day → next Treino B")
       check(Home.weekday(day: copy.days7[2].date, PT) == "Sábado", "weekday of 2026-12-19")
       check(Home.otherDays(copy).map(\.dayId) == [11], "Outro treino lists training days")
       var other = SessionEngine.event(.sessionOpen, try SessionEngine.start(copy: copy, dayId: 11, now: now, ids: FakeIDs().next).0,
@@ -152,7 +152,7 @@ struct FormatTests {
       other.owner = "9@aaaaaaaa"
       try q.enqueue(other, ownerName: "Bia", now: now)
       d.copy = copy
-      check(Home.state(d, queue: q) == .ownerMismatch(name: "Bia"), "owner mismatch")
+      check(Home.state(d, queue: q, now: now) == .ownerMismatch(name: "Bia"), "owner mismatch")
       check(PT.t("Entre como %@ no iPhone.", "Bia") == "Entre como Bia no iPhone.", "mismatch text")
     }
 
@@ -166,7 +166,8 @@ struct FormatTests {
       try q.enqueue(close, ownerName: "Ana", now: now)
       let snapDone = ComplicationSnapshot.make(copy: copy, queue: q, running: s)
       check(snapRunning.session?.dayName == "Treino A" && snapRunning.session?.start == now, "running session")
-      check(snapDone.session == nil && snapDone.week == Week(done: 3, target: 4), "N/M counts the unconfirmed close")
+      check(snapDone.session == nil && snapDone.week == Week(done: 2, target: 4) && snapDone.closed == ["2026-12-17"]
+            && snapDone.zone == "America/Sao_Paulo", "phone count + the unconfirmed close's local day, copy zone")
       for snap in [snapRunning, snapDone] {
         let obj = try JSONSerialization.jsonObject(with: try snap.data())
         let keys = allKeys(obj)

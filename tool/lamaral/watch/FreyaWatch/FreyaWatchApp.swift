@@ -67,6 +67,7 @@ struct RootView: View {
         }
       }
     }
+    .id(m.homeRequest)
     .tint(Theme.crimson)
     .modifier(DebugDim(on: m.debugDim))
   }

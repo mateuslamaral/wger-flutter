@@ -105,7 +105,7 @@ struct ComplicationTests {
       let data = try snap.data()
       check(ComplicationSnapshot.decode(data) == snap, "round trip")
       let keys = allKeys(try JSONSerialization.jsonObject(with: data))
-      check(keys == ComplicationSnapshot.allowedKeys, "exactly the allow-list", "\(keys.symmetricDifference(ComplicationSnapshot.allowedKeys))")
+      check(keys == ComplicationSnapshot.allowedKeys.subtracting(["closed"]), "the allow-list (no closes queued)", "\(keys.symmetricDifference(ComplicationSnapshot.allowedKeys))")
       for bad in ["weight", "rep", "rir", "exercise", "page", "routine", "ownerName", "set"] {
         check(!ComplicationSnapshot.allowedKeys.contains { $0.lowercased().contains(bad.lowercased()) }, "no \(bad) key")
       }
@@ -120,6 +120,55 @@ struct ComplicationTests {
       check(ComplicationSnapshot.decode(mutated { ($0["session"] as! NSMutableDictionary)["weight"] = 60 }) == nil, "nested key")
       check(ComplicationSnapshot.decode(mutated { $0["usualHour"] = 24 }) == nil, "hour out of range")
       check(ComplicationSnapshot.decode(mutated { $0["v"] = 2 }) == nil, "unknown version")
+    }
+
+    run("D6: a copy from last week resets to 0, then this week's unconfirmed closes are added") {
+      // copy exported on Thu 2026-12-17 (2/4); now = Tue 2026-12-22, one session closed here today, not yet confirmed
+      let ids = FakeIDs()
+      var q = EventQueue()
+      let tue = local(22, 18)
+      var s = try SessionEngine.start(copy: copy, dayId: 11, now: tue, ids: ids.next).0
+      try q.enqueue(SessionEngine.end(&s, now: tue.addingTimeInterval(3000)), ownerName: nil, now: tue)
+      var s2 = try SessionEngine.start(copy: copy, dayId: 11, now: local(18, 18), ids: ids.next).0
+      try q.enqueue(SessionEngine.end(&s2, now: local(18, 19)), ownerName: nil, now: tue)  // last week, unconfirmed
+      let snap = ComplicationSnapshot.make(copy: copy, queue: q, running: nil)
+      check(snap.closed == ["2026-12-18", "2026-12-22"], "closed local days", "\(snap.closed)")
+      let after = tue.addingTimeInterval(3600)
+      let e = ComplicationTimeline.build(snap, now: after, tz: tz).entries
+      check(e[0].week == Week(done: 1, target: 4), "this week: 0 + 1 unconfirmed", "\(e[0].week)")
+      check(ComplicationTimeline.build(snap, now: local(18, 20), tz: tz).entries[0].week.done == 3, "last week: phone 2 + the unconfirmed close of Fri 18")
+      var d = WatchData(); d.copy = copy
+      check(Home.week(copy, queue: q, now: after) == Week(done: 1, target: 4), "Hoje shows the same count")
+      check(Home.week(copy, queue: EventQueue(), now: now) == Week(done: 2, target: 4), "same week: the phone's count")
+    }
+
+    run("zone: midnights and today follow the copy's zone, not the watch's") {
+      let tokyo = TimeZone(identifier: "Asia/Tokyo")!
+      let (entries, reload) = ComplicationTimeline.build(idle, now: now, tz: tokyo)
+      check(entries[1].date == local(18) && reload == local(24), "São Paulo midnights with a Tokyo watch")
+      check(idle.zone == "America/Sao_Paulo", "snapshot zone")
+      var bad = idle; bad.zone = "Mars/Olympus"
+      check(ComplicationSnapshot.decode(try bad.data()) == nil, "unknown zone rejected")
+    }
+
+    run("today by local date: Action button / handle(_:) / Hoje") {
+      var d = WatchData(); d.copy = copy
+      let day11 = copy.days.first { $0.dayId == 11 }!
+      check(Home.state(d, queue: EventQueue(), now: now) == .training(day11), "days7[0] is today → copy.today")
+      check(Home.state(d, queue: EventQueue(), now: local(18, 9)) == .restDay(next: copy.days7[2]), "next day is rest")
+      check(Home.state(d, queue: EventQueue(), now: local(21, 9)) == .training(day11), "Mon: Treino A by name")
+      let b = Home.state(d, queue: EventQueue(), now: local(19, 9))
+      if copy.days.contains(where: { $0.name == "Treino B" && !$0.pages.isEmpty }) {
+        check(b != .restDay(next: nil), "Sat: Treino B by name")
+      } else {
+        check(b == .restDay(next: copy.days7[4]), "Sat: Treino B has no pages in the copy → nothing starts")
+      }
+      check(Home.state(d, queue: EventQueue(), now: local(25, 9)) == .restDay(next: nil), "copy too old → nothing starts")
+      check(Home.state(d, queue: EventQueue(), now: local(16, 23)) == .restDay(next: nil), "before days7 → nothing")
+      var dup = copy
+      dup.days.append(Day(dayId: 99, name: "Treino A", iteration: 1, isRest: false, pages: day11.pages))
+      d.copy = dup
+      check(Home.state(d, queue: EventQueue(), now: local(21, 9)) == .restDay(next: dup.days7[5]), "ambiguous name → nothing")
     }
 
     run("WatchMeta: an old meta.json without recentStartHours still decodes") {
