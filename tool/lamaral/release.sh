@@ -163,11 +163,32 @@ if grep -qx 'watch=on' tool/lamaral/features.conf; then
   check "$WAPP" WKCompanionAppBundleIdentifier org.lamaral.wger
   check "$WAPP" CFBundleVersion "$B"
   check "$WAPP" CFBundleShortVersionString "$SHORT"
-  # Signed entitlements (not the profile: Apple's profile lists background-delivery for every HealthKit App ID)
-  WENT=$(codesign -d --entitlements :- "$WAPP" 2>/dev/null || true)
-  [[ "$WENT" == *com.apple.developer.healthkit* ]] || die "watch app lacks the HealthKit entitlement"
-  [[ "$WENT" == *group.org.lamaral.wger.watch* ]] || die "watch app lacks its App Group"
-  [[ "$WENT" != *background-delivery* && "$WENT" != *health-records* ]] || die "watch HealthKit entitlement has extras"
+  WEXT="$WAPP/PlugIns/FreyaWatchWidgets.appex"
+  [ -d "$WEXT" ] || die "complications extension not embedded at $WEXT"
+  check "$WEXT" CFBundleIdentifier org.lamaral.wger.watchkitapp.widgets
+  check "$WEXT" CFBundleVersion "$B"
+  # Signed entitlements, exact (security review W-F6; not the profile: Apple's profile lists background-delivery for
+  # every HealthKit App ID). Keys other than the signing identity ones must be exactly the expected set.
+  python3 - "$WAPP" "$WEXT" <<'PY' || die "watch entitlements differ from the allow-list (above)"
+import plistlib, subprocess, sys
+SIGNING = {"application-identifier", "com.apple.developer.team-identifier", "get-task-allow",
+           "beta-reports-active", "com.apple.developer.healthkit.access"}
+want = {
+    sys.argv[1]: {"com.apple.developer.healthkit": True,
+                  "com.apple.security.application-groups": ["group.org.lamaral.wger.watch"]},
+    sys.argv[2]: {"com.apple.security.application-groups": ["group.org.lamaral.wger.watch"]},
+}
+ok = True
+for path, expected in want.items():
+    raw = subprocess.run(["codesign", "-d", "--entitlements", ":-", path], capture_output=True).stdout
+    ent = plistlib.loads(raw) if raw else {}
+    got = {k: v for k, v in ent.items() if k not in SIGNING}
+    if got != expected:
+        print(f"{path}: {got} != {expected}"); ok = False
+    if ent.get("com.apple.developer.healthkit.access") not in (None, []):
+        print(f"{path}: healthkit.access extras {ent['com.apple.developer.healthkit.access']}"); ok = False
+sys.exit(0 if ok else 1)
+PY
   echo "watch app injected: $SHORT ($B)"
 else
   [ ! -e "$APP/Watch" ] || die "watch=off but the archive contains Runner.app/Watch"

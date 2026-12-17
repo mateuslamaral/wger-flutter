@@ -23,7 +23,29 @@ final class FreyaWatchBridge: NSObject, WCSessionDelegate {
   }
 
   // MARK: WCSessionDelegate
-  func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {}
+  private var activationWaiters: [() -> Void] = []
+
+  func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {
+    DispatchQueue.main.async {
+      let waiters = self.activationWaiters
+      self.activationWaiters = []
+      waiters.forEach { $0() }
+    }
+  }
+
+  /// Runs `then` on main once WCSession is activated (isPaired / isWatchAppInstalled are only valid after that),
+  /// or after `timeout` (C4 review 1: a cold launch by the intent would otherwise read them as false).
+  func whenActivated(timeout: TimeInterval, _ then: @escaping () -> Void) {
+    DispatchQueue.main.async {
+      guard WCSession.isSupported() else { return then() }
+      if WCSession.default.activationState == .activated { return then() }
+      var done = false
+      let once = { if !done { done = true; then() } }
+      self.activationWaiters.append(once)
+      self.activate()
+      DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: once)
+    }
+  }
   func sessionDidBecomeInactive(_ session: WCSession) {}
   func sessionDidDeactivate(_ session: WCSession) { WCSession.default.activate() }
 
@@ -69,6 +91,10 @@ final class FreyaWatchBridge: NSObject, WCSessionDelegate {
 
   /// Opens the watch app with a strength workout configuration (its handle(_:) starts today's session).
   func startWatchApp(_ done: @escaping (String) -> Void) {
+    whenActivated(timeout: 2.5) { self.startActivated(done) }
+  }
+
+  private func startActivated(_ done: @escaping (String) -> Void) {
     guard WCSession.isSupported(), WCSession.default.isPaired else { return done("unavailable") }
     guard WCSession.default.isWatchAppInstalled else { return done("notInstalled") }
     let config = HKWorkoutConfiguration()
@@ -82,8 +108,12 @@ final class FreyaWatchBridge: NSObject, WCSessionDelegate {
         done(r)
       }
     }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 8) { finish("unavailable") }
-    healthStore.startWatchApp(with: config) { ok, _ in finish(ok ? "started" : "unavailable") }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 6) { finish("unavailable") }
+    healthStore.startWatchApp(with: config) { ok, error in
+      // §4: HealthKit error 550 = the watch app is not installed
+      let notInstalled = (error as NSError?).map { $0.domain == HKErrorDomain && $0.code == 550 } ?? false
+      finish(ok ? "started" : (notInstalled ? "notInstalled" : "unavailable"))
+    }
   }
 }
 

@@ -13,10 +13,15 @@ struct IniciarTreinoNoRelogioIntent: AppIntent {
   @MainActor
   func perform() async throws -> some IntentResult & ProvidesDialog {
     var outcome = await Self.start()
-    if outcome == "unavailable", systemContext.currentMode == .background {
-      // R2-16: a background start can fail on a locked phone; retry once from the foreground.
-      try await continueInForeground(nil, alwaysConfirm: false)
-      outcome = await Self.start()
+    if outcome == "unavailable", systemContext.currentMode.canContinueInForeground {
+      // R2-16: a background start can fail on a locked phone; retry once from the foreground. A declined unlock or
+      // a cancel must still end in one of the fixed texts (W-F7), never the system's error.
+      do {
+        try await continueInForeground(nil, alwaysConfirm: false)
+        outcome = await Self.start()
+      } catch {
+        outcome = "unavailable"
+      }
     }
     return .result(dialog: IntentDialog(Self.text(for: outcome)))
   }
