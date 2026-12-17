@@ -1,0 +1,74 @@
+// Freya Apple Watch app, stage 1 (plan v5 §2.1, §3.4). Entry point, delegate and the root switch:
+// a running session replaces Hoje (opening the app returns to it).
+import HealthKit
+import SwiftUI
+import UserNotifications
+import WatchKit
+
+@main
+struct FreyaWatchApp: App {
+  @WKApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+  @StateObject private var model = AppModel.shared
+  @Environment(\.scenePhase) private var scenePhase
+
+  var body: some Scene {
+    WindowGroup {
+      RootView()
+        .environmentObject(model)
+    }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active { Task { await model.becameActive() } }
+    }
+  }
+}
+
+final class AppDelegate: NSObject, WKApplicationDelegate, UNUserNotificationCenterDelegate {
+  func applicationDidFinishLaunching() {
+    UNUserNotificationCenter.current().delegate = self
+    MainActor.assumeIsolated { AppModel.shared.launch() }
+  }
+
+  /// The system relaunched Freya with a workout still active (R2-19).
+  func handleActiveWorkoutRecovery() {
+    Task { @MainActor in await AppModel.shared.recoverWorkout() }
+  }
+
+  /// The iPhone's `startWatchApp(with:)` (stage-1 phone tile, stage-2 arrival automation) starts today's session.
+  func handle(_ workoutConfiguration: HKWorkoutConfiguration) {
+    Task { @MainActor in AppModel.shared.startToday() }
+  }
+
+  /// In the foreground the app plays its own haptic; the backup notification is for wrist-down only.
+  func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
+    -> UNNotificationPresentationOptions { [] }
+}
+
+struct RootView: View {
+  @EnvironmentObject private var m: AppModel
+
+  var body: some View {
+    NavigationStack {
+      Group {
+        if let s = m.session {
+          switch s.phase {
+          case .active: SessionView()
+          case .endPrompt: EndConfirmView()
+          case .ended: SummaryView()
+          }
+        } else {
+          HomeView()
+        }
+      }
+    }
+    .tint(Theme.crimson)
+    .modifier(DebugDim(on: m.debugDim))
+  }
+}
+
+/// DEBUG screenshots of the Always-On rendering (`-FreyaDim 1`); a no-op otherwise.
+struct DebugDim: ViewModifier {
+  let on: Bool
+  func body(content: Content) -> some View {
+    if on { content.environment(\.isLuminanceReduced, true) } else { content }
+  }
+}

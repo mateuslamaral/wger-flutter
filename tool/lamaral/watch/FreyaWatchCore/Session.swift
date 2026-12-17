@@ -1,0 +1,284 @@
+// Guided session state machine (plan §2.1.2, W-D13/W-D14/W-D15). Pure value type: every action returns the
+// events to queue; the app persists the state after each action (crash recovery, §3.4).
+import Foundation
+
+public struct RestState: Codable, Equatable {
+  public var endsAt: Date
+  public var total: Int
+  /// Page shown after the rest.
+  public var nextIndex: Int
+  /// Page just logged (for `Última: …`).
+  public var lastKey: String
+}
+
+public struct HoldState: Codable, Equatable {
+  public var key: String
+  public var start: Date
+}
+
+public enum SessionPhase: String, Codable, Equatable { case active, endPrompt, ended }
+
+public enum DotState: String, Equatable { case done, current, todo }
+
+public struct SessionState: Codable, Equatable {
+  public var owner: String
+  public var dayName: String
+  public var session: SessionRecord
+  public var pages: [Page]
+  public var units: Units
+  public var plateStep: Double
+  public var logs: [String: LogRecord] = [:]
+  public var skipped: Set<String> = []
+  public var index: Int = 0
+  public var phase: SessionPhase = .active
+  public var rest: RestState?
+  public var hold: HoldState?
+  public var pausedAt: Date?
+  public var pausedTotal: TimeInterval = 0
+  /// Set after a crash recovery; cleared by the next log (`Treino retomado` banner).
+  public var recovered = false
+  /// HealthKit workout saved to Health (`Salvar no Saúde`) or discarded (`Não salvar`); nil until chosen.
+  public var savedToHealth: Bool?
+
+  public var page: Page { pages[index] }
+  public var isPaused: Bool { pausedAt != nil }
+}
+
+public typealias IDSource = () -> String
+
+public enum SessionEngine {
+  public enum Failure: Error, Equatable { case noDay, restDay, noPages }
+
+  // MARK: start / end
+
+  public static func start(copy: WatchCopy, dayId: Int, now: Date, ids: IDSource) throws -> (SessionState, WatchEvent) {
+    guard let day = copy.day(dayId) else { throw Failure.noDay }
+    guard !day.isRest else { throw Failure.restDay }
+    guard !day.pages.isEmpty else { throw Failure.noPages }
+    let rec = SessionRecord(id: ids(), routineId: copy.routine?.id ?? 0, dayId: day.dayId, iteration: day.iteration,
+                            start: now, rev: 1)
+    let s = SessionState(owner: copy.owner, dayName: day.name, session: rec, pages: day.pages, units: copy.units,
+                         plateStep: copy.plateStep)
+    return (s, event(.sessionOpen, s, log: nil, now: now))
+  }
+
+  public static func event(_ kind: EventKind, _ s: SessionState, log: LogRecord?, now: Date) -> WatchEvent {
+    WatchEvent(kind: kind, owner: s.owner, id: log?.id ?? s.session.id, sentAt: now, session: s.session, log: log)
+  }
+
+  /// Encerrar (confirmed): closes the session record (rev + 1) and emits `session_close`.
+  public static func end(_ s: inout SessionState, now: Date, impression: String? = nil) -> WatchEvent {
+    if let p = s.pausedAt { s.pausedTotal += now.timeIntervalSince(p); s.pausedAt = nil }
+    s.session.end = now
+    s.session.impression = impression
+    s.session.rev += 1
+    s.phase = .ended
+    s.rest = nil
+    s.hold = nil
+    return event(.sessionClose, s, log: nil, now: now)
+  }
+
+  // MARK: drafts (W-D14)
+
+  /// Values the set page shows: the page's own log (re-log), else the last values logged for the same exercise
+  /// (warmups and working sets do not feed each other), else the plan.
+  public static func draft(_ s: SessionState, at i: Int) -> SetValues {
+    let p = s.pages[i]
+    if let l = s.logs[p.key] { return SetValues(reps: l.repetitions, weight: l.weight, rir: l.rir) }
+    let same = s.logs.values.filter { l in
+      guard let lp = s.pages.first(where: { $0.key == l.pageKey }) else { return false }
+      return lp.exerciseId == p.exerciseId && lp.isWarmup == p.isWarmup
+        && lp.repsUnitId == p.repsUnitId && lp.weightUnitId == p.weightUnitId
+    }
+    if let last = same.max(by: { ($0.date, $0.pageKey) < ($1.date, $1.pageKey) }) {
+      return SetValues(reps: last.repetitions, weight: last.weight, rir: p.rir ?? last.rir)
+    }
+    return SetValues(reps: p.reps, weight: p.weight, rir: p.rir)
+  }
+
+  /// True when the draft is still the plan (the set page then shows plan ranges `8–10 × 60`).
+  public static func draftIsPlan(_ s: SessionState, at i: Int) -> Bool {
+    let p = s.pages[i]
+    return draft(s, at: i) == SetValues(reps: p.reps, weight: p.weight, rir: p.rir) && s.logs[p.key] == nil
+  }
+
+  // MARK: log → rest → next
+
+  /// Registrar. A page logged before is re-logged under the same id with rev + 1 and does not move on.
+  @discardableResult
+  public static func log(_ s: inout SessionState, values: SetValues, now: Date, ids: IDSource) -> WatchEvent {
+    let i = s.index
+    let p = s.pages[i]
+    let previous = s.logs[p.key]
+    let rec = LogRecord(id: previous?.id ?? ids(), sessionId: s.session.id, pageKey: p.key, slotEntryId: p.slotEntryId,
+                        exerciseId: p.exerciseId, routineId: s.session.routineId, iteration: s.session.iteration,
+                        repetitions: values.reps, repetitionsTarget: p.reps, repetitionsUnitId: p.repsUnitId,
+                        weight: values.weight, weightTarget: p.weight, weightUnitId: p.weightUnitId,
+                        rir: values.rir, rirTarget: p.rir, date: now, rev: (previous?.rev ?? 0) + 1)
+    s.logs[p.key] = rec
+    s.skipped.remove(p.key)
+    s.recovered = false
+    s.hold = nil
+    if previous == nil { advance(&s, from: i, now: now) }
+    return event(.logUpsert, s, log: rec, now: now)
+  }
+
+  static func nextOpen(_ s: SessionState, after i: Int) -> Int? {
+    let open = { (j: Int) in s.logs[s.pages[j].key] == nil && !s.skipped.contains(s.pages[j].key) }
+    if let j = s.pages.indices.first(where: { $0 > i && open($0) }) { return j }
+    return s.pages.indices.first(where: { $0 != i && open($0) })
+  }
+
+  /// Superset: no rest between members of a round (next page is the same slot and the same set number).
+  public static func restsAfter(_ s: SessionState, page i: Int, next j: Int) -> Bool {
+    let p = s.pages[i], n = s.pages[j]
+    if p.isSuperset && j == i + 1 && n.slotIndex == p.slotIndex && n.setNr == p.setNr { return false }
+    return (p.restSeconds ?? 0) > 0
+  }
+
+  static func advance(_ s: inout SessionState, from i: Int, now: Date) {
+    guard let j = nextOpen(s, after: i) else {
+      s.rest = nil
+      s.phase = .endPrompt
+      return
+    }
+    if restsAfter(s, page: i, next: j), let secs = s.pages[i].restSeconds {
+      s.rest = RestState(endsAt: now.addingTimeInterval(TimeInterval(secs)), total: secs, nextIndex: j,
+                         lastKey: s.pages[i].key)
+    } else {
+      s.rest = nil
+    }
+    s.index = j
+  }
+
+  public static func restRemaining(_ s: SessionState, now: Date) -> Int {
+    guard let r = s.rest else { return 0 }
+    return max(0, Int(r.endsAt.timeIntervalSince(now).rounded(.up)))
+  }
+
+  /// Pular / Próxima série.
+  public static func skipRest(_ s: inout SessionState) {
+    guard let r = s.rest else { return }
+    s.rest = nil
+    s.index = r.nextIndex
+  }
+
+  /// +30 s.
+  public static func addRest(_ s: inout SessionState, seconds: Int = 30, now: Date) {
+    guard var r = s.rest else { return }
+    if r.endsAt < now { r.endsAt = now }
+    r.endsAt = r.endsAt.addingTimeInterval(TimeInterval(seconds))
+    r.total += seconds
+    s.rest = r
+  }
+
+  // MARK: navigation
+
+  /// Anterior / Próximo (swipe or Crown): moves the current page; a running rest stays.
+  public static func select(_ s: inout SessionState, index: Int) {
+    guard s.pages.indices.contains(index) else { return }
+    s.index = index
+    if s.phase == .endPrompt { s.phase = .active }
+  }
+
+  /// `Pular exercício`: skips this exercise's open pages in the slot and moves on.
+  public static func skipExercise(_ s: inout SessionState, now: Date) {
+    let p = s.page
+    for q in s.pages where q.slotIndex == p.slotIndex && q.exerciseId == p.exerciseId && s.logs[q.key] == nil {
+      s.skipped.insert(q.key)
+    }
+    s.rest = nil
+    s.hold = nil
+    if let j = nextOpen(s, after: s.index) { s.index = j } else { s.phase = .endPrompt }
+  }
+
+  /// Encerrar on the controls page → `Encerrar agora?`.
+  public static func askEnd(_ s: inout SessionState) { if s.phase == .active { s.phase = .endPrompt; s.hold = nil } }
+
+  /// `Voltar ao treino` from `Encerrar agora?`.
+  public static func resume(_ s: inout SessionState) { if s.phase == .endPrompt { s.phase = .active } }
+
+  // MARK: pause
+
+  public static func pause(_ s: inout SessionState, now: Date) { if s.pausedAt == nil { s.pausedAt = now } }
+  public static func unpause(_ s: inout SessionState, now: Date) {
+    if let p = s.pausedAt { s.pausedTotal += now.timeIntervalSince(p); s.pausedAt = nil }
+  }
+
+  public static func elapsed(_ s: SessionState, now: Date) -> TimeInterval {
+    let endAt = s.session.end ?? now
+    let paused = s.pausedTotal + (s.pausedAt.map { endAt.timeIntervalSince($0) } ?? 0)
+    return max(0, endAt.timeIntervalSince(s.session.start) - paused)
+  }
+
+  // MARK: timed sets (Seconds / Minutes)
+
+  public static func isTimed(_ s: SessionState, at i: Int) -> Bool { s.units.pair(for: s.pages[i]).reps.isTime }
+
+  /// Hold target in seconds (from the draft), nil when none.
+  public static func holdTarget(_ s: SessionState, at i: Int) -> TimeInterval? {
+    guard let v = draft(s, at: i).reps, v > 0 else { return nil }
+    return s.units.pair(for: s.pages[i]).reps == .minutes ? v * 60 : v
+  }
+
+  /// Iniciar on a timed set.
+  public static func startHold(_ s: inout SessionState, now: Date) {
+    s.hold = HoldState(key: s.page.key, start: now)
+  }
+
+  /// Parar (or the target reached): logs the held time in the page's unit.
+  @discardableResult
+  public static func finishHold(_ s: inout SessionState, now: Date, ids: IDSource) -> WatchEvent? {
+    guard let h = s.hold, h.key == s.page.key else { return nil }
+    var secs = max(0, now.timeIntervalSince(h.start)).rounded()
+    if let target = holdTarget(s, at: s.index), secs > target, secs - target < 1 { secs = target }
+    var v = draft(s, at: s.index)
+    v.reps = s.units.pair(for: s.page).reps == .minutes ? (secs / 60 * 10).rounded() / 10 : secs
+    return log(&s, values: v, now: now, ids: ids)
+  }
+
+  // MARK: counting (warmups are not counted)
+
+  static func group(_ s: SessionState, _ i: Int) -> [Int] {
+    let p = s.pages[i]
+    return s.pages.indices.filter {
+      s.pages[$0].slotIndex == p.slotIndex && s.pages[$0].exerciseId == p.exerciseId && !s.pages[$0].isWarmup
+    }
+  }
+
+  /// `Série n de N` for page i; nil for a warmup.
+  public static func position(_ s: SessionState, _ i: Int) -> (n: Int, of: Int)? {
+    guard !s.pages[i].isWarmup else { return nil }
+    let g = group(s, i)
+    guard let k = g.firstIndex(of: i) else { return nil }
+    return (k + 1, g.count)
+  }
+
+  public static func dots(_ s: SessionState, _ i: Int) -> [DotState] {
+    guard !s.pages[i].isWarmup else { return [] }
+    return group(s, i).map { j in j == i ? .current : (s.logs[s.pages[j].key] != nil ? .done : .todo) }
+  }
+
+  /// `Superset · k de m` for page i.
+  public static func supersetPosition(_ s: SessionState, _ i: Int) -> (k: Int, of: Int)? {
+    let p = s.pages[i]
+    guard p.isSuperset else { return nil }
+    var members: [Int] = []
+    for q in s.pages where q.slotIndex == p.slotIndex && !members.contains(q.exerciseId) { members.append(q.exerciseId) }
+    guard let k = members.firstIndex(of: p.exerciseId) else { return nil }
+    return (k + 1, members.count)
+  }
+
+  /// Next member of the same superset round (`Depois: Tríceps corda`).
+  public static func nextInRound(_ s: SessionState, _ i: Int) -> Page? {
+    guard s.pages.indices.contains(i + 1) else { return nil }
+    let p = s.pages[i], n = s.pages[i + 1]
+    return p.isSuperset && n.slotIndex == p.slotIndex && n.setNr == p.setNr ? n : nil
+  }
+
+  /// Summary `10 de 12 séries` (working sets only).
+  public static func counts(_ s: SessionState) -> (done: Int, total: Int) {
+    let work = s.pages.filter { !$0.isWarmup }
+    return (work.filter { s.logs[$0.key] != nil }.count, work.count)
+  }
+}

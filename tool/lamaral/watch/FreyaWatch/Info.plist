@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>pt-BR</string>
+	<key>CFBundleLocalizations</key><array><string>pt-BR</string><string>en</string></array>
+	<key>CFBundleDisplayName</key><string>Freya</string>
+	<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleName</key><string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>WKApplication</key><true/>
+	<key>WKCompanionAppBundleIdentifier</key><string>org.lamaral.wger</string>
+	<key>WKBackgroundModes</key><array><string>workout-processing</string></array>
+	<key>NSHealthShareUsageDescription</key><string>A Freya lê a frequência cardíaca e a energia ativa do treino em andamento para mostrar no relógio.</string>
+	<key>NSHealthUpdateUsageDescription</key><string>A Freya salva seus treinos de força no app Saúde.</string>
+	<key>ITSAppUsesNonExemptEncryption</key><false/>
+</dict>
+</plist>

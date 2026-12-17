@@ -1,0 +1,41 @@
+# Freya Apple Watch app, stage 1 (health runbooks/freya-watch-complications-PLAN.md v5 §6). Generated project:
+# `xcodegen generate` (tool/lamaral/checks/watch.sh fails when FreyaWatch.xcodeproj is out of sync with this file).
+# Versions come from the command line (MARKETING_VERSION / CURRENT_PROJECT_VERSION, release.sh path (a)).
+name: FreyaWatch
+options:
+  bundleIdPrefix: org.lamaral
+  developmentLanguage: pt-BR
+  deploymentTarget:
+    watchOS: "26.0"
+settings:
+  base:
+    DEVELOPMENT_TEAM: HG522KG7YY
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: "0.0.0"
+    CURRENT_PROJECT_VERSION: "0"
+targets:
+  FreyaWatch:
+    type: application
+    platform: watchOS
+    sources:
+      - path: FreyaWatch
+      - path: FreyaWatchCore
+      # Sample-data fixture for DEBUG previews/screenshots only; excluded from Release below.
+      - path: ../../../test/lamaral/watch/fixtures/copy_basic.json
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.lamaral.wger.watchkitapp
+        PRODUCT_NAME: FreyaWatch
+        INFOPLIST_FILE: FreyaWatch/Info.plist
+        CODE_SIGN_ENTITLEMENTS: FreyaWatch/FreyaWatch.entitlements
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "4"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_PREVIEWS: YES
+        SKIP_INSTALL: NO
+        LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+        SWIFT_EMIT_LOC_STRINGS: NO
+      configs:
+        Release:
+          EXCLUDED_SOURCE_FILE_NAMES: copy_basic.json

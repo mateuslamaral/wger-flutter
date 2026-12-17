@@ -1,0 +1,402 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0EDAA3372F88854CC52C9496 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2E4FB56FA3B1B73E318543F /* Session.swift */; };
+		2A4B8554BFD3786853FD6A0A /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = D063BA4010E37C64C6E9A0DC /* Theme.swift */; };
+		3B014FD428DE5346915F20D1 /* Queue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CF7CFEFD5B09EFB4893D6C7 /* Queue.swift */; };
+		3DCABF029F3D6256491E7E6B /* EndViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F7386A3724492119EF7F402 /* EndViews.swift */; };
+		40C23DA39A69661EB1ED07E9 /* Localizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D780FA73CA2A4DE44E472A1 /* Localizer.swift */; };
+		45E06039B33DD0A92685DAE7 /* Home.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBE66F971D5B0AD7EC789967 /* Home.swift */; };
+		5214930DD9EEF8B2407D2968 /* SessionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 283DD26B79182976EFB5F0F9 /* SessionView.swift */; };
+		603A4D8E2AD1B40765ECBF3A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2EE9CC12BEC2C0E1E11DB21B /* Assets.xcassets */; };
+		6234F85B25C26155DA0C9860 /* Workout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F22D1BE78C8B0C2B22A59EB /* Workout.swift */; };
+		6DE4E30C1D0237B9D1A830D4 /* AdjustView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81CDEC85409B19DB28DDAC7C /* AdjustView.swift */; };
+		7C11F1D9400C6674FA14E38D /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 81EF612CE0827E75E0C65EA9 /* Localizable.xcstrings */; };
+		7D95B17EE123D717B3C05A88 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E7603F3170AF71955281EBD /* HomeView.swift */; };
+		8800FF9E5B96B7B5729F8387 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 865BEFF601FA1EFA0067D9E5 /* AppModel.swift */; };
+		8EB4104FCFBD858CB21B675C /* FreyaWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92F1165DE47A693B1E765069 /* FreyaWatchApp.swift */; };
+		918EC7E381C03250A0DC6413 /* SetFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEA77C3C0FE490034F5C5F26 /* SetFormat.swift */; };
+		9EB245C50F4DB5B3DA228C79 /* copy_basic.json in Resources */ = {isa = PBXBuildFile; fileRef = 0C02CC9E534280EC98E8FDE9 /* copy_basic.json */; };
+		AE72BC3BB77AB01E082751BF /* Connectivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = C21EF5609F49331176D1C0CA /* Connectivity.swift */; };
+		BDA9BE8325DE146ECDE46EEA /* Protocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 333984837604071E78D25D9A /* Protocol.swift */; };
+		EF6F0CCFB5FE9BD2D982C108 /* Debug.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8789768742C7D2B56852E635 /* Debug.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		0C02CC9E534280EC98E8FDE9 /* copy_basic.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = copy_basic.json; sourceTree = "<group>"; };
+		283DD26B79182976EFB5F0F9 /* SessionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionView.swift; sourceTree = "<group>"; };
+		2E7603F3170AF71955281EBD /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
+		2EE9CC12BEC2C0E1E11DB21B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		333984837604071E78D25D9A /* Protocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Protocol.swift; sourceTree = "<group>"; };
+		3CF7CFEFD5B09EFB4893D6C7 /* Queue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Queue.swift; sourceTree = "<group>"; };
+		5F22D1BE78C8B0C2B22A59EB /* Workout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workout.swift; sourceTree = "<group>"; };
+		6EB12CAEA03AC5C5FC900061 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		7F7386A3724492119EF7F402 /* EndViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EndViews.swift; sourceTree = "<group>"; };
+		81CDEC85409B19DB28DDAC7C /* AdjustView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdjustView.swift; sourceTree = "<group>"; };
+		81EF612CE0827E75E0C65EA9 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		865BEFF601FA1EFA0067D9E5 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		8789768742C7D2B56852E635 /* Debug.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Debug.swift; sourceTree = "<group>"; };
+		8D780FA73CA2A4DE44E472A1 /* Localizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Localizer.swift; sourceTree = "<group>"; };
+		92F1165DE47A693B1E765069 /* FreyaWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FreyaWatchApp.swift; sourceTree = "<group>"; };
+		B3C37287DE34FCE03B67BABD /* FreyaWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FreyaWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BEA77C3C0FE490034F5C5F26 /* SetFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetFormat.swift; sourceTree = "<group>"; };
+		C21EF5609F49331176D1C0CA /* Connectivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Connectivity.swift; sourceTree = "<group>"; };
+		D063BA4010E37C64C6E9A0DC /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		DBE66F971D5B0AD7EC789967 /* Home.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Home.swift; sourceTree = "<group>"; };
+		E7005F664F28A70F64C8D091 /* FreyaWatch.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = FreyaWatch.entitlements; sourceTree = "<group>"; };
+		F2E4FB56FA3B1B73E318543F /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		2B3B0D08D28EFC5750E38803 /* FreyaWatch */ = {
+			isa = PBXGroup;
+			children = (
+				81CDEC85409B19DB28DDAC7C /* AdjustView.swift */,
+				865BEFF601FA1EFA0067D9E5 /* AppModel.swift */,
+				2EE9CC12BEC2C0E1E11DB21B /* Assets.xcassets */,
+				C21EF5609F49331176D1C0CA /* Connectivity.swift */,
+				8789768742C7D2B56852E635 /* Debug.swift */,
+				7F7386A3724492119EF7F402 /* EndViews.swift */,
+				E7005F664F28A70F64C8D091 /* FreyaWatch.entitlements */,
+				92F1165DE47A693B1E765069 /* FreyaWatchApp.swift */,
+				2E7603F3170AF71955281EBD /* HomeView.swift */,
+				6EB12CAEA03AC5C5FC900061 /* Info.plist */,
+				81EF612CE0827E75E0C65EA9 /* Localizable.xcstrings */,
+				283DD26B79182976EFB5F0F9 /* SessionView.swift */,
+				D063BA4010E37C64C6E9A0DC /* Theme.swift */,
+				5F22D1BE78C8B0C2B22A59EB /* Workout.swift */,
+			);
+			path = FreyaWatch;
+			sourceTree = "<group>";
+		};
+		4A3BA932A9B8333472061D35 /* FreyaWatchCore */ = {
+			isa = PBXGroup;
+			children = (
+				DBE66F971D5B0AD7EC789967 /* Home.swift */,
+				8D780FA73CA2A4DE44E472A1 /* Localizer.swift */,
+				333984837604071E78D25D9A /* Protocol.swift */,
+				3CF7CFEFD5B09EFB4893D6C7 /* Queue.swift */,
+				F2E4FB56FA3B1B73E318543F /* Session.swift */,
+				BEA77C3C0FE490034F5C5F26 /* SetFormat.swift */,
+			);
+			path = FreyaWatchCore;
+			sourceTree = "<group>";
+		};
+		51204FD9FA5B09D0630487D3 /* fixtures */ = {
+			isa = PBXGroup;
+			children = (
+				0C02CC9E534280EC98E8FDE9 /* copy_basic.json */,
+			);
+			name = fixtures;
+			path = ../../../test/lamaral/watch/fixtures;
+			sourceTree = "<group>";
+		};
+		EE51FAF9A1F1DA7DA392CC94 = {
+			isa = PBXGroup;
+			children = (
+				51204FD9FA5B09D0630487D3 /* fixtures */,
+				2B3B0D08D28EFC5750E38803 /* FreyaWatch */,
+				4A3BA932A9B8333472061D35 /* FreyaWatchCore */,
+				EE9A4163DEA7880105C41B46 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		EE9A4163DEA7880105C41B46 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B3C37287DE34FCE03B67BABD /* FreyaWatch.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		43C559FAEDCBBE43C8F0D1CB /* FreyaWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F803DAF5B88C7FD7F46DCC21 /* Build configuration list for PBXNativeTarget "FreyaWatch" */;
+			buildPhases = (
+				A46B1A160306F2E616FD7D79 /* Sources */,
+				CE09F44F516E1AD6035EDEE4 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = FreyaWatch;
+			packageProductDependencies = (
+			);
+			productName = FreyaWatch;
+			productReference = B3C37287DE34FCE03B67BABD /* FreyaWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		ADDDEDE4D57461D1812F34B6 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					43C559FAEDCBBE43C8F0D1CB = {
+						DevelopmentTeam = HG522KG7YY;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 4BA82726A3279CA56A0CA9F2 /* Build configuration list for PBXProject "FreyaWatch" */;
+			developmentRegion = "pt-BR";
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+				"pt-BR",
+			);
+			mainGroup = EE51FAF9A1F1DA7DA392CC94;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = EE9A4163DEA7880105C41B46 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				43C559FAEDCBBE43C8F0D1CB /* FreyaWatch */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		CE09F44F516E1AD6035EDEE4 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				603A4D8E2AD1B40765ECBF3A /* Assets.xcassets in Resources */,
+				7C11F1D9400C6674FA14E38D /* Localizable.xcstrings in Resources */,
+				9EB245C50F4DB5B3DA228C79 /* copy_basic.json in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A46B1A160306F2E616FD7D79 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6DE4E30C1D0237B9D1A830D4 /* AdjustView.swift in Sources */,
+				8800FF9E5B96B7B5729F8387 /* AppModel.swift in Sources */,
+				AE72BC3BB77AB01E082751BF /* Connectivity.swift in Sources */,
+				EF6F0CCFB5FE9BD2D982C108 /* Debug.swift in Sources */,
+				3DCABF029F3D6256491E7E6B /* EndViews.swift in Sources */,
+				8EB4104FCFBD858CB21B675C /* FreyaWatchApp.swift in Sources */,
+				45E06039B33DD0A92685DAE7 /* Home.swift in Sources */,
+				7D95B17EE123D717B3C05A88 /* HomeView.swift in Sources */,
+				40C23DA39A69661EB1ED07E9 /* Localizer.swift in Sources */,
+				BDA9BE8325DE146ECDE46EEA /* Protocol.swift in Sources */,
+				3B014FD428DE5346915F20D1 /* Queue.swift in Sources */,
+				0EDAA3372F88854CC52C9496 /* Session.swift in Sources */,
+				5214930DD9EEF8B2407D2968 /* SessionView.swift in Sources */,
+				918EC7E381C03250A0DC6413 /* SetFormat.swift in Sources */,
+				2A4B8554BFD3786853FD6A0A /* Theme.swift in Sources */,
+				6234F85B25C26155DA0C9860 /* Workout.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		37697AEEE318C9904199ECD1 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 0;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = HG522KG7YY;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MARKETING_VERSION = 0.0.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+				WATCHOS_DEPLOYMENT_TARGET = 26.0;
+			};
+			name = Debug;
+		};
+		45F5E54A34167BD8D97FF500 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 0;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = HG522KG7YY;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MARKETING_VERSION = 0.0.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+				WATCHOS_DEPLOYMENT_TARGET = 26.0;
+			};
+			name = Release;
+		};
+		54DF91F4D39C533748DFBC0F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = FreyaWatch/FreyaWatch.entitlements;
+				ENABLE_PREVIEWS = YES;
+				EXCLUDED_SOURCE_FILE_NAMES = copy_basic.json;
+				INFOPLIST_FILE = FreyaWatch/Info.plist;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = org.lamaral.wger.watchkitapp;
+				PRODUCT_NAME = FreyaWatch;
+				SDKROOT = watchos;
+				SKIP_INSTALL = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+			};
+			name = Release;
+		};
+		8C51330CEC77E8561F46AF4D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = FreyaWatch/FreyaWatch.entitlements;
+				ENABLE_PREVIEWS = YES;
+				INFOPLIST_FILE = FreyaWatch/Info.plist;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = org.lamaral.wger.watchkitapp;
+				PRODUCT_NAME = FreyaWatch;
+				SDKROOT = watchos;
+				SKIP_INSTALL = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		4BA82726A3279CA56A0CA9F2 /* Build configuration list for PBXProject "FreyaWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				37697AEEE318C9904199ECD1 /* Debug */,
+				45F5E54A34167BD8D97FF500 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F803DAF5B88C7FD7F46DCC21 /* Build configuration list for PBXNativeTarget "FreyaWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				8C51330CEC77E8561F46AF4D /* Debug */,
+				54DF91F4D39C533748DFBC0F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = ADDDEDE4D57461D1812F34B6 /* Project object */;
+}
