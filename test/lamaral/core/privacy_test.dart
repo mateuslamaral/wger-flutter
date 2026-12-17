@@ -38,6 +38,10 @@ void main() {
       FreyaSurface.upstreamRestAlarm: [true, true],
       FreyaSurface.widgetHomeScreen: [false, true],
       FreyaSurface.widgetLocked: [false, true],
+      FreyaSurface.watchFace: [false, false],
+      FreyaSurface.watchApp: [true, true],
+      FreyaSurface.watchAppDimmed: [false, false],
+      FreyaSurface.shortcutsIntentResult: [false, false],
     };
     expect(table.keys.toSet(), FreyaSurface.values.toSet());
     for (final e in table.entries) {
@@ -53,15 +57,26 @@ void main() {
   test('reminders show no names or numbers', () {
     expect(policy.showsExerciseName(FreyaSurface.reminderNotification), isFalse);
     expect(policy.showsNumbers(FreyaSurface.reminderNotification), isFalse);
-    for (final s in FreyaSurface.values.where((s) => s != FreyaSurface.reminderNotification)) {
-      expect(policy.showsExerciseName(s), isTrue, reason: '$s');
-      expect(policy.showsNumbers(s), isTrue, reason: '$s');
+    const noNames = {
+      FreyaSurface.reminderNotification,
+      FreyaSurface.watchFace,
+      FreyaSurface.watchAppDimmed,
+      FreyaSurface.shortcutsIntentResult,
+    };
+    const noNumbers = {FreyaSurface.reminderNotification, FreyaSurface.shortcutsIntentResult};
+    for (final s in FreyaSurface.values) {
+      expect(policy.showsExerciseName(s), !noNames.contains(s), reason: '$s');
+      expect(policy.showsNumbers(s), !noNumbers.contains(s), reason: '$s');
     }
   });
 
-  test('locked widget is privacy-sensitive', () {
+  test('locked widget and watch face are privacy-sensitive', () {
     for (final s in FreyaSurface.values) {
-      expect(policy.requiresPrivacySensitive(s), s == FreyaSurface.widgetLocked, reason: '$s');
+      expect(
+        policy.requiresPrivacySensitive(s),
+        s == FreyaSurface.widgetLocked || s == FreyaSurface.watchFace,
+        reason: '$s',
+      );
     }
   });
 

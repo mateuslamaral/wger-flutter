@@ -1,0 +1,177 @@
+/*
+ * This file is part of wger Workout Manager <https://github.com/wger-project>.
+ * Copyright (c) 2026 wger Team
+ *
+ * wger Workout Manager is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+// Freya (lamaral fork) — health runbooks/freya-watch-complications-PLAN.md v5 §8 (phone strings)
+
+import 'package:wger/lamaral/watch/ledger.dart';
+
+// The watch feature's phone texts (convention 5: top-level functions, PT rule = freyaIsPt passed in as `pt`).
+// The watch's own texts live in its xcstrings.
+
+String _t(bool pt, String ptText, String enText) => pt ? ptText : enText;
+
+String _two(int n) => n.toString().padLeft(2, '0');
+
+String watchTileTitle(bool pt) => 'Apple Watch';
+
+/// W-F5 opt-in (per account, off by default).
+String watchOptIn(bool pt) => _t(pt, 'Usar o Apple Watch', 'Use the Apple Watch');
+
+String watchOptInHint(bool pt) => _t(
+  pt,
+  'Envia o treino de hoje ao relógio e traz as séries feitas nele. Só para esta conta.',
+  "Sends today's workout to the watch and brings back the sets logged there. This account only.",
+);
+
+String watchOff(bool pt) => _t(pt, 'Desligado', 'Off');
+
+String watchSessionOpen(bool pt) =>
+    _t(pt, 'Treino em andamento no relógio', 'Workout in progress on the watch');
+
+/// "Revisar (2)".
+String watchReview(bool pt, int n) => _t(pt, 'Revisar ($n)', 'Review ($n)');
+
+String watchReviewTitle(bool pt) => _t(pt, 'Revisar', 'Review');
+
+String watchReviewEmpty(bool pt) => _t(pt, 'Nada para revisar', 'Nothing to review');
+
+String watchRejectedServer(bool pt) => _t(pt, 'Recusado pelo servidor', 'Rejected by the server');
+
+/// "Recusado: data no futuro".
+String watchRejected(bool pt, String reason) => _t(pt, 'Recusado: $reason', 'Rejected: $reason');
+
+/// The fixed reason codes (W-F9) as text.
+String watchReasonText(bool pt, WatchReason? r) => switch (r) {
+  WatchReason.server || null => _t(pt, 'servidor', 'server'),
+  WatchReason.idCollision => _t(pt, 'id já usado', 'id already used'),
+  WatchReason.dateFuture => _t(pt, 'data no futuro', 'date in the future'),
+  WatchReason.dateOld => _t(pt, 'data com mais de 30 dias', 'date older than 30 days'),
+  WatchReason.bounds => _t(pt, 'valor fora do limite', 'value out of range'),
+  WatchReason.unit => _t(pt, 'unidade desconhecida', 'unknown unit'),
+  WatchReason.unknownRef => _t(
+    pt,
+    'rotina ou exercício não encontrado',
+    'routine or exercise not found',
+  ),
+  WatchReason.notOptedIn => _t(
+    pt,
+    'Apple Watch desligado nesta conta',
+    'Apple Watch is off for this account',
+  ),
+  WatchReason.session => _t(pt, 'treino em revisão', 'workout under review'),
+  WatchReason.logout => _t(pt, 'apagado ao sair', 'deleted at logout'),
+};
+
+/// The Revisar title of a held item.
+String watchHeldTitle(bool pt, WatchLedgerState state, WatchReason? r) =>
+    state == WatchLedgerState.rejected && (r == null || r == WatchReason.server)
+    ? watchRejectedServer(pt)
+    : watchRejected(pt, watchReasonText(pt, r));
+
+String watchCopyToToday(bool pt) =>
+    _t(pt, 'Copiar para a rotina de hoje', "Copy to today's routine");
+
+String watchDiscard(bool pt) => _t(pt, 'Descartar', 'Discard');
+
+String watchQuarantined(bool pt) => _t(pt, 'Arquivo do relógio ilegível', 'Unreadable watch file');
+
+/// Owner mismatch (R2-9).
+String watchOtherAccount(bool pt, String name) => _t(
+  pt,
+  'Dados do relógio de outra conta: sincronize como $name',
+  'Watch data from another account: sync as $name',
+);
+
+String watchOtherAccountUnknown(bool pt) => _t(pt, 'outra conta', 'another account');
+
+String watchDuplicateTitle(bool pt) =>
+    _t(pt, 'Série registrada no iPhone e no relógio', 'Set logged on the iPhone and the watch');
+
+String watchKeepBoth(bool pt) => _t(pt, 'Manter as duas', 'Keep both');
+
+String watchDeletePhone(bool pt) => _t(pt, 'Apagar a do iPhone', 'Delete the iPhone one');
+
+String watchDeleteWatch(bool pt) => _t(pt, 'Apagar a do relógio', 'Delete the watch one');
+
+String watchFromWatch(bool pt) => _t(pt, 'Relógio', 'Watch');
+
+String watchFromPhone(bool pt) => 'iPhone';
+
+/// Settings tile + the start result (intent results share these texts, plan §4).
+String watchStart(bool pt) => _t(pt, 'Iniciar no relógio', 'Start on the watch');
+
+String watchStarted(bool pt) =>
+    _t(pt, 'Treino iniciado no relógio', 'Workout started on the watch');
+
+String watchUnavailable(bool pt) => _t(pt, 'Relógio indisponível', 'Watch unavailable');
+
+String watchNotInstalled(bool pt) =>
+    _t(pt, 'Freya não está instalada no relógio', 'Freya is not installed on the watch');
+
+/// The iOS intent's title (Swift side; kept here for parity).
+String watchIntentTitle(bool pt) =>
+    _t(pt, 'Iniciar treino de hoje no relógio', "Start today's workout on the watch");
+
+/// `Desligar relógio` (plan §14).
+String watchTurnOff(bool pt) => _t(pt, 'Desligar relógio', 'Turn off the watch');
+
+/// "3 itens do relógio ainda não confirmados" (plural variants).
+String watchUnconfirmed(bool pt, int n) => n == 1
+    ? _t(pt, '1 item do relógio ainda não confirmado', '1 watch item not confirmed yet')
+    : _t(pt, '$n itens do relógio ainda não confirmados', '$n watch items not confirmed yet');
+
+String watchTurnOffBody(bool pt) => _t(
+  pt,
+  'O relógio apaga a rotina e as séries guardadas nele. Depois, remova a Freya do relógio no app Watch do '
+      'iPhone.',
+  'The watch deletes the routine and the sets stored on it. Then remove Freya from the watch in the iPhone '
+      'Watch app.',
+);
+
+String watchTurnOffConfirm(bool pt) => _t(pt, 'Desligar', 'Turn off');
+
+String watchTurnedOff(bool pt) => _t(pt, 'Relógio desligado', 'Watch turned off');
+
+String watchCancel(bool pt) => _t(pt, 'Cancelar', 'Cancel');
+
+/// W-D11 logout warning (plural variants).
+String watchLogoutWarning(bool pt, int n) => n == 1
+    ? _t(
+        pt,
+        '1 série do relógio ainda não sincronizada será apagada',
+        '1 watch set not synced yet will be deleted',
+      )
+    : _t(
+        pt,
+        '$n séries do relógio ainda não sincronizadas serão apagadas',
+        '$n watch sets not synced yet will be deleted',
+      );
+
+String watchLogoutConfirm(bool pt) => _t(pt, 'Sair e apagar', 'Log out and delete');
+
+String watchNotMedical(bool pt) => _t(
+  pt,
+  'Valores de referência, não é orientação médica.',
+  'Reference values, not medical advice.',
+);
+
+/// "17/12 14:02" (Revisar item dates, local time).
+String watchWhen(DateTime at) {
+  final a = at.toLocal();
+  return '${_two(a.day)}/${_two(a.month)} ${_two(a.hour)}:${_two(a.minute)}';
+}

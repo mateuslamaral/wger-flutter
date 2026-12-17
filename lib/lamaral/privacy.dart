@@ -31,6 +31,19 @@ enum FreyaSurface {
   upstreamRestAlarm,
   widgetHomeScreen,
   widgetLocked,
+
+  /// Watch plan v5 §7.2 / contract §9.10: complications on the face, incl. Smart Stack (weight-free snapshot,
+  /// no exercise names by construction, security review W-F6).
+  watchFace,
+
+  /// The watch app on the owner's unlocked wrist (weights and exercise names shown, accepted).
+  watchApp,
+
+  /// The watch app in Always-On / wrist down: timer, "Série n de N" and HR only.
+  watchAppDimmed,
+
+  /// Shortcuts / Siri intent results (may appear on the lock screen): fixed texts only.
+  shortcutsIntentResult,
 }
 
 final _digit = RegExp(r'\d');
@@ -49,15 +62,27 @@ class LockScreenPolicy {
     // D4: the upstream rest alarm keeps the weight (documented exposure, kept by owner decision).
     FreyaSurface.upstreamRestAlarm => true,
     FreyaSurface.widgetHomeScreen || FreyaSurface.widgetLocked => widgetWeightOptIn,
+    FreyaSurface.watchApp => true,
+    FreyaSurface.watchFace ||
+    FreyaSurface.watchAppDimmed ||
+    FreyaSurface.shortcutsIntentResult => false,
   };
 
-  bool showsExerciseName(FreyaSurface surface) => surface != FreyaSurface.reminderNotification;
+  bool showsExerciseName(FreyaSurface surface) => switch (surface) {
+    FreyaSurface.reminderNotification ||
+    FreyaSurface.watchFace ||
+    FreyaSurface.watchAppDimmed ||
+    FreyaSurface.shortcutsIntentResult => false,
+    _ => true,
+  };
 
   /// Reps, "Série X de Y", timers.
-  bool showsNumbers(FreyaSurface surface) => surface != FreyaSurface.reminderNotification;
+  bool showsNumbers(FreyaSurface surface) =>
+      surface != FreyaSurface.reminderNotification && surface != FreyaSurface.shortcutsIntentResult;
 
   /// SwiftUI .privacySensitive() on weight and exercise names.
-  bool requiresPrivacySensitive(FreyaSurface surface) => surface == FreyaSurface.widgetLocked;
+  bool requiresPrivacySensitive(FreyaSurface surface) =>
+      surface == FreyaSurface.widgetLocked || surface == FreyaSurface.watchFace;
 
   /// Convention 5: text is in the union of the running modules' lockScreenTexts AND contains no digit.
   /// Called by the features' Dart code before scheduling a notification / updating an activity (not a SwiftUI

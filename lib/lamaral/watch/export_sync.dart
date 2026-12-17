@@ -1,0 +1,655 @@
+/*
+ * This file is part of wger Workout Manager <https://github.com/wger-project>.
+ * Copyright (c) 2026 wger Team
+ *
+ * wger Workout Manager is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+// Freya (lamaral fork) — health runbooks/freya-watch-complications-PLAN.md v5 §3.2, §3.3, §3.5, §14;
+// SECURITY-REVIEW W-F4, W-F5, W-F9
+
+import 'dart:async';
+
+import 'package:clock/clock.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_timezone/flutter_timezone.dart';
+import 'package:logging/logging.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wger/core/app_settings_notifier.dart';
+import 'package:wger/core/network/auth_notifier.dart';
+import 'package:wger/core/network/auth_state.dart';
+import 'package:wger/core/network/jwt.dart';
+import 'package:wger/core/network/network_provider.dart';
+import 'package:wger/database/powersync/database.dart';
+import 'package:wger/database/powersync/powersync.dart';
+import 'package:wger/features/account/providers/user_profile_notifier.dart';
+import 'package:wger/features/exercises/providers/exercises_notifier.dart';
+import 'package:wger/features/routines/providers/routines_notifier.dart';
+import 'package:wger/features/routines/providers/workout_session_notifier.dart';
+import 'package:wger/lamaral/shared/training_days.dart';
+import 'package:wger/lamaral/strings.dart';
+import 'package:wger/lamaral/watch/channel.dart';
+import 'package:wger/lamaral/watch/export.dart';
+import 'package:wger/lamaral/watch/import.dart';
+import 'package:wger/lamaral/watch/ledger.dart';
+import 'package:wger/lamaral/watch/paths.dart';
+import 'package:wger/lamaral/watch/protocol.dart';
+import 'package:wger/lamaral/widget/snapshot_builder.dart' show freyaDayIn, selectFreyaRoutine;
+
+// W-F9: logs kinds, counts and result codes only; never a copy, an event or a value.
+final _logger = Logger('Freya.watch');
+
+// --- W-F5 opt-in ----------------------------------------------------------------------------------------------------
+
+/// The account that turned on `Usar o Apple Watch` (its owner tag). Off by default; cleared at logout, so another
+/// account on the same phone never exports to this watch until it opts in itself (W-F5).
+class WatchOptInStore {
+  WatchOptInStore(this._prefs);
+
+  static const key = 'freya_watch_opt_in_owner';
+
+  final SharedPreferencesAsync _prefs;
+
+  Future<String?> read() async {
+    try {
+      return await _prefs.getString(key);
+    } catch (e) {
+      _logger.fine('opt-in unreadable (${e.runtimeType})');
+      return null;
+    }
+  }
+
+  Future<void> write(String? owner) =>
+      owner == null ? _prefs.remove(key) : _prefs.setString(key, owner);
+}
+
+final freyaWatchOptInStoreProvider = Provider<WatchOptInStore>(
+  (_) => WatchOptInStore(SharedPreferencesAsync()),
+);
+
+// --- status for the settings UI -------------------------------------------------------------------------------------
+
+@immutable
+class WatchStatus {
+  const WatchStatus({
+    this.loggedIn = false,
+    this.optedIn = false,
+    this.review = 0,
+    this.unconfirmed = 0,
+    this.sessionOpen = false,
+    this.mismatchNames = const [],
+  });
+
+  final bool loggedIn;
+  final bool optedIn;
+
+  /// `Revisar (n)`.
+  final int review;
+
+  /// `Desligar relógio`'s count (plan §14).
+  final int unconfirmed;
+
+  /// `Treino em andamento no relógio` (settings banner only in stage 1).
+  final bool sessionOpen;
+
+  /// Display names of other accounts with watch data waiting (≤ 30 days).
+  final List<String> mismatchNames;
+
+  WatchStatus copyWith({
+    bool? loggedIn,
+    bool? optedIn,
+    int? review,
+    int? unconfirmed,
+    bool? sessionOpen,
+    List<String>? mismatchNames,
+  }) => WatchStatus(
+    loggedIn: loggedIn ?? this.loggedIn,
+    optedIn: optedIn ?? this.optedIn,
+    review: review ?? this.review,
+    unconfirmed: unconfirmed ?? this.unconfirmed,
+    sessionOpen: sessionOpen ?? this.sessionOpen,
+    mismatchNames: mismatchNames ?? this.mismatchNames,
+  );
+}
+
+class WatchStatusNotifier extends Notifier<WatchStatus> {
+  @override
+  WatchStatus build() => const WatchStatus();
+
+  // ignore: use_setters_to_change_properties
+  void set(WatchStatus s) => state = s;
+}
+
+final freyaWatchStatusProvider = NotifierProvider<WatchStatusNotifier, WatchStatus>(
+  WatchStatusNotifier.new,
+);
+
+/// The controller, kept alive by WatchModule.start (listen, never watch).
+final freyaWatchSyncProvider = Provider<WatchSync>((ref) {
+  final s = WatchSync(ref);
+  ref.onDispose(s.dispose);
+  s.start();
+  return s;
+});
+
+/// Builds the export inputs for an owner (tests replace the app's providers with this).
+typedef WatchInputsReader =
+    Future<WatchExportInputs?> Function(String owner, String ownerName, WatchUnits units);
+
+/// The display name for the mismatch message: the token's username when it carries one, else `#<id>`.
+String watchOwnerNameOf(AuthState a) {
+  final token = a.credential?.accessToken;
+  final claims = token == null ? null : decodeJwtPayload(token);
+  final n = (claims?['username'] ?? claims?['name'])?.toString().trim() ?? '';
+  return watchCap(n.isEmpty ? '#${a.credential?.userId ?? '?'}' : n, watchOwnerNameMax);
+}
+
+enum _Sent { none, copy, wipeRoutine, wipeAll }
+
+/// Export (plan §3.2), import scans (§3.3: start, resume, `inboxChanged`), server confirmation on every sync
+/// status change, acks, the opt-in (W-F5) and the wipes (W-F4). Every operation runs on one serial queue.
+class WatchSync {
+  WatchSync(
+    this._ref, {
+    this.listenSources = true,
+    this.debounce = const Duration(seconds: 2),
+    WatchInputsReader? readInputs,
+    @visibleForTesting bool? platformSupported,
+  }) : _readInputsOverride = readInputs,
+       _platformSupported =
+           platformSupported ?? (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS);
+
+  final Ref _ref;
+
+  /// App data listeners, the lifecycle and the sync status (off in unit tests).
+  final bool listenSources;
+  final Duration debounce;
+  final WatchInputsReader? _readInputsOverride;
+  final bool _platformSupported;
+
+  /// iOS only: elsewhere there is no watch, no watch files and nothing to ask at logout.
+  bool get platformSupported => _platformSupported;
+
+  bool _started = false;
+  bool _disposed = false;
+  AppLifecycleListener? _life;
+  StreamSubscription<void>? _inboxSub;
+  Timer? _debounce;
+  Future<void> _queue = Future.value();
+
+  String? _owner;
+  String _ownerName = '';
+  String? _optInOwner;
+  bool _optInLoaded = false;
+  bool _writable = false;
+  bool _clearedLoggedOutAtStart = false;
+  _Sent _lastSent = _Sent.none;
+  String? _lastKey;
+  DateTime? _lastSyncedAt;
+  final _hydrateTried = <int>{};
+  String? _deviceZone;
+  WatchImporter? _importer;
+
+  WatchStatus _status = const WatchStatus();
+
+  FreyaWatchChannel get _channel => _ref.read(freyaWatchChannelProvider);
+
+  bool get optedIn => _owner != null && _optInOwner == _owner;
+
+  String? get owner => _owner;
+
+  /// The importer over this process's ledger and the drift DB.
+  Future<WatchImporter> importer() async {
+    final existing = _importer;
+    if (existing != null) {
+      return existing;
+    }
+    final paths = await _ref.read(freyaWatchPathsProvider.future);
+    final ledger = await _ref.read(freyaWatchLedgerProvider.future);
+    return _importer = WatchImporter(
+      paths: paths,
+      ledger: ledger,
+      db: _ref.read(driftPowerSyncDatabase),
+    );
+  }
+
+  void _publish(WatchStatus s) {
+    _status = s;
+    scheduleMicrotask(() {
+      if (!_disposed) {
+        _ref.read(freyaWatchStatusProvider.notifier).set(_status);
+      }
+    });
+  }
+
+  /// Serial queue; errors are logged (type only) and never escape.
+  Future<void> _enqueue(Future<void> Function() job) {
+    final next = _queue.then((_) async {
+      if (_disposed) {
+        return;
+      }
+      try {
+        await job();
+      } catch (e) {
+        _logger.warning('watch job failed (${e.runtimeType})');
+      }
+    });
+    _queue = next;
+    return next;
+  }
+
+  /// Waits for every queued job (tests, and the UI before it reads counts).
+  Future<void> idle() => _queue;
+
+  void start() {
+    if (_started || !_platformSupported) {
+      return;
+    }
+    _started = true;
+    unawaited(
+      _enqueue(() async {
+        _optInOwner = await _ref.read(freyaWatchOptInStoreProvider).read();
+        _optInLoaded = true;
+      }),
+    );
+    _ref.listen<AsyncValue<AuthState>>(authProvider, _onAuth, fireImmediately: true);
+    _inboxSub = _channel.inboxChanged.listen((_) => scanNow());
+    if (listenSources) {
+      _ref.listen(routinesRiverpodProvider, (_, _) => _changed());
+      _ref.listen(workoutSessionProvider, (_, _) => _changed());
+      _ref.listen(exercisesProvider, (_, _) => _changed());
+      _ref.listen(ownerTimeZoneProvider, (_, _) => _changed());
+      _ref.listen(appSettingsProvider.select((s) => s.value?.userLocale), (_, _) => _changed());
+      _ref.listen(freyaTrainingWeekdaysProvider, (_, _) => _changed());
+      _ref.listen(freyaTrainingDaysSinceProvider, (_, _) => _changed());
+      _ref.listen(syncStatus.select((s) => s.lastSyncedAt), (_, at) => onSynced(at));
+      _life = AppLifecycleListener(onResume: scanNow);
+      unawaited(_readDeviceZone());
+    }
+  }
+
+  Future<void> _readDeviceZone() async {
+    try {
+      _deviceZone = (await FlutterTimezone.getLocalTimezone()).identifier;
+    } catch (e) {
+      _logger.fine('device zone unavailable (${e.runtimeType})');
+    }
+  }
+
+  void dispose() {
+    _disposed = true;
+    _debounce?.cancel();
+    _life?.dispose();
+    unawaited(_inboxSub?.cancel());
+  }
+
+  // --- auth (W-F4: routine wipe on owner change, logout and a cold start in loggedOut) ---------------------------
+
+  void _onAuth(AsyncValue<AuthState>? _, AsyncValue<AuthState> next) {
+    if (next is! AsyncData<AuthState>) {
+      _writable = false;
+      _debounce?.cancel();
+      return;
+    }
+    final a = next.value;
+    switch (a.status) {
+      case AuthStatus.loggedIn:
+        final tag = watchOwnerTag(a.serverUrl, a.credential?.userId);
+        if (tag == null) {
+          _writable = false;
+          return;
+        }
+        if (_owner != null && _owner != tag) {
+          unawaited(_enqueue(() => _sendWipe(WatchWipeScope.routine)));
+        }
+        _owner = tag;
+        _ownerName = watchOwnerNameOf(a);
+        _writable = true;
+        _publish(_status.copyWith(loggedIn: true));
+        scanNow();
+        _changed();
+      case AuthStatus.loggedOut:
+        _writable = false;
+        _debounce?.cancel();
+        if (_owner != null) {
+          final was = _owner!;
+          _owner = null;
+          _lastKey = null;
+          unawaited(
+            _enqueue(() async {
+              await _sendWipe(WatchWipeScope.routine);
+              await _clearOptIn(was);
+            }),
+          );
+        } else if (!_clearedLoggedOutAtStart) {
+          // W-F4 / widget F2: a process that starts loggedOut never saw an owner, but the watch may still hold the
+          // last account's routine and weights.
+          _clearedLoggedOutAtStart = true;
+          unawaited(_enqueue(() => _sendWipe(WatchWipeScope.routine)));
+        }
+        _publish(const WatchStatus());
+      case AuthStatus.appUpdateRequired ||
+          AuthStatus.serverUpdateRequired ||
+          AuthStatus.powerSyncUnreachable:
+        _writable = false;
+        _debounce?.cancel();
+    }
+  }
+
+  Future<void> _clearOptIn(String owner) async {
+    if (_optInOwner == owner) {
+      _optInOwner = null;
+      await _ref.read(freyaWatchOptInStoreProvider).write(null);
+    }
+  }
+
+  // --- export -----------------------------------------------------------------------------------------------------
+
+  void _changed() {
+    if (!_started || _disposed || !_writable) {
+      return;
+    }
+    _debounce?.cancel();
+    _debounce = Timer(debounce, () => unawaited(_enqueue(_export)));
+  }
+
+  /// Export now (tests; settings after the opt-in).
+  Future<void> exportNow() => _enqueue(_export);
+
+  Future<void> _sendWipe(WatchWipeScope scope) async {
+    // The application context is latest-state: a routine wipe must never replace a full wipe the watch may not
+    // have received yet (wipe all ⊇ routine), nor repeat itself.
+    if (_lastSent == _Sent.wipeAll ||
+        (scope == WatchWipeScope.routine && _lastSent == _Sent.wipeRoutine)) {
+      return;
+    }
+    final ok = await _channel.updateContext(encodeWatchWipe(scope));
+    _logger.fine('watch wipe ${scope.name}: ${ok ? 'sent' : 'not sent'}');
+    if (ok) {
+      _lastSent = scope == WatchWipeScope.all ? _Sent.wipeAll : _Sent.wipeRoutine;
+      _lastKey = null;
+    }
+  }
+
+  Future<void> _export() async {
+    final owner = _owner;
+    if (!_writable || owner == null || !_optInLoaded) {
+      return;
+    }
+    if (!optedIn) {
+      // W-F5: nothing is exported for an account without the opt-in; the watch drops any routine it holds.
+      await _sendWipe(WatchWipeScope.routine);
+      await _sendAckOnly(owner);
+      return;
+    }
+    final importer = await this.importer();
+    final db = _ref.read(driftPowerSyncDatabase);
+    final units = await loadWatchUnits(db);
+    final base = await (_readInputsOverride ?? _readInputs)(owner, _ownerName, units);
+    if (base == null || owner != _owner) {
+      return;
+    }
+    final inputs = WatchExportInputs(
+      now: base.now,
+      zone: base.zone,
+      locale: base.locale,
+      owner: owner,
+      ownerName: _ownerName,
+      routines: base.routines,
+      sessions: base.sessions,
+      exerciseName: base.exerciseName,
+      units: units,
+      trainingWeekdays: base.trainingWeekdays,
+      trainingDaysSince: base.trainingDaysSince,
+      acked: await importer.acked(owner),
+      lastAckAt: await importer.lastAckAt(owner),
+      review: await importer.reviewCount(owner),
+      plateStep: base.plateStep,
+    );
+    final copy = buildWatchCopy(inputs);
+    final json = encodeWatchCopy(copy);
+    final key = watchCopyContentKey(json);
+    if (key == _lastKey && _lastSent == _Sent.copy) {
+      return;
+    }
+    // Refs first: an event may arrive right after the watch gets this copy (W-F3).
+    await importer.ledger.addRefs(owner, watchCopyRefs(copy), clock.now());
+    await importer.ledger.setOwnerName(owner, _ownerName, clock.now());
+    final ok = await _channel.updateContext(json);
+    _logger.fine(
+      'watch copy: ${ok ? 'sent' : 'not sent'} (${(copy['days']! as List).length} days)',
+    );
+    if (ok) {
+      _lastKey = key;
+      _lastSent = _Sent.copy;
+    }
+  }
+
+  Future<void> _sendAckOnly(String owner) async {
+    final importer = await this.importer();
+    final acked = await importer.acked(owner);
+    if (acked.isEmpty) {
+      return;
+    }
+    await _channel.transferAck(
+      encodeWatchAck(acked, await importer.lastAckAt(owner), await importer.reviewCount(owner)),
+    );
+  }
+
+  /// The app's providers → export inputs; null while the selected routine still has to be hydrated (the watch
+  /// keeps its previous copy instead of getting an empty one).
+  Future<WatchExportInputs?> _readInputs(String owner, String ownerName, WatchUnits units) async {
+    final routines = _ref.read(routinesRiverpodProvider).value?.routines;
+    final sessions = _ref.read(workoutSessionProvider).value;
+    if (routines == null || sessions == null) {
+      return null; // a listener fires when they arrive
+    }
+    final zone = _ref.read(ownerTimeZoneProvider) ?? _deviceZone ?? '';
+    final now = clock.now();
+    final r = selectFreyaRoutine(routines, freyaDayIn(now, zone)).routine;
+    if (r != null && !r.isHydrated) {
+      final id = r.id;
+      if (id != null && _ref.read(networkStatusProvider) && _hydrateTried.add(id)) {
+        unawaited(_hydrate(id));
+      }
+      return null;
+    }
+    final locale = _ref.read(appSettingsProvider).value?.userLocale;
+    final pt = freyaIsPt(locale ?? PlatformDispatcher.instance.locale);
+    final exercises = _ref.read(exercisesProvider).value;
+    return WatchExportInputs(
+      now: now,
+      zone: zone,
+      locale: pt ? 'pt' : 'en',
+      owner: owner,
+      ownerName: ownerName,
+      routines: routines,
+      sessions: sessions,
+      exerciseName: (id) => exercises?.getByIdOrNull(id)?.getTranslation(pt ? 'pt' : 'en').name,
+      units: units,
+      trainingWeekdays: _ref.read(freyaTrainingWeekdaysProvider),
+      trainingDaysSince: _ref.read(freyaTrainingDaysSinceProvider),
+    );
+  }
+
+  Future<void> _hydrate(int id) async {
+    try {
+      await _ref.read(routinesRiverpodProvider.notifier).fetchAndSetRoutineFull(id);
+    } catch (e) {
+      _logger.fine('watch: routine not hydrated (${e.runtimeType})');
+    }
+    _changed();
+  }
+
+  // --- import, confirmation, ack ------------------------------------------------------------------------------
+
+  /// A scan of the inbox (start, resume, `inboxChanged`, login).
+  void scanNow() {
+    if (!_started || _disposed) {
+      return;
+    }
+    unawaited(_enqueue(_scan));
+  }
+
+  Future<void> _scan() async {
+    final importer = await this.importer();
+    final owner = _writable ? _owner : null;
+    final report = await importer.scan(owner: owner, optedIn: optedIn);
+    if (owner != null && _lastSyncedAt != null) {
+      await importer.confirm(owner: owner, lastSyncedAt: _lastSyncedAt);
+    }
+    await _refreshStatus();
+    if (report.changed) {
+      _changed();
+    }
+  }
+
+  /// Every sync status change (plan §3.3.5): confirm, then deliver acks.
+  void onSynced(DateTime? lastSyncedAt) {
+    _lastSyncedAt = lastSyncedAt;
+    if (!_started || _disposed || lastSyncedAt == null) {
+      return;
+    }
+    unawaited(
+      _enqueue(() async {
+        final owner = _writable ? _owner : null;
+        if (owner == null) {
+          return;
+        }
+        final changed = await (await importer()).confirm(owner: owner, lastSyncedAt: lastSyncedAt);
+        if (changed) {
+          await _refreshStatus();
+          if (optedIn) {
+            _changed();
+          } else {
+            await _sendAckOnly(owner);
+          }
+        }
+      }),
+    );
+  }
+
+  Future<void> _refreshStatus() async {
+    final importer = await this.importer();
+    final owner = _writable ? _owner : null;
+    final names = <String>[];
+    for (final o in (await importer.mismatchedOwners()).keys) {
+      if (o != owner) {
+        names.add(await importer.ledger.ownerName(o) ?? '');
+      }
+    }
+    _publish(
+      _status.copyWith(
+        loggedIn: owner != null,
+        optedIn: optedIn,
+        review: owner == null ? 0 : await importer.reviewCount(owner),
+        unconfirmed: await importer.unconfirmedCount(),
+        sessionOpen: owner != null && await importer.sessionOpen(owner),
+        mismatchNames: names,
+      ),
+    );
+  }
+
+  /// Re-reads the counts (after a Revisar action).
+  Future<void> refresh({bool export = true}) async {
+    await _enqueue(_refreshStatus);
+    if (export) {
+      await _enqueue(() async {
+        final owner = _owner;
+        if (owner == null) {
+          return;
+        }
+        if (optedIn) {
+          await _export();
+        } else {
+          await _sendAckOnly(owner);
+        }
+      });
+    }
+  }
+
+  // --- UI actions ---------------------------------------------------------------------------------------------
+
+  /// `Usar o Apple Watch` (W-F5): stores this account's owner tag; off sends the routine wipe.
+  Future<void> setOptIn(bool on) => _enqueue(() async {
+    final owner = _owner;
+    if (owner == null) {
+      return;
+    }
+    _optInOwner = on ? owner : null;
+    _optInLoaded = true;
+    await _ref.read(freyaWatchOptInStoreProvider).write(_optInOwner);
+    _lastKey = null;
+    if (on) {
+      if (_lastSent == _Sent.wipeAll) {
+        _lastSent = _Sent.none; // a new opt-in after `Desligar relógio` may export again
+      }
+      await (await importer()).requeueNotOptedIn(owner);
+      await _scan();
+      await _export();
+    } else {
+      await _sendWipe(WatchWipeScope.routine);
+      await _refreshStatus();
+    }
+  });
+
+  Future<WatchStartResult> startOnWatch() => _channel.startWatchApp();
+
+  /// W-D11 count for the logout warning (this account's sets not yet confirmed).
+  Future<int> unsyncedSetCount() async {
+    await _queue;
+    final owner = _owner;
+    if (owner == null) {
+      return 0;
+    }
+    return (await importer()).unsyncedSetCount(owner);
+  }
+
+  /// The explicit logout, after the warning (or with nothing to warn about). [wipeAll] only after `Sair e apagar`
+  /// (W-F4): it also clears the watch queue.
+  Future<void> onLogoutConfirmed({required bool wipeAll}) => _enqueue(() async {
+    final owner = _owner;
+    await (await importer()).wipeForLogout();
+    if (wipeAll) {
+      await _sendWipe(WatchWipeScope.all);
+    } else {
+      await _sendWipe(WatchWipeScope.routine);
+    }
+    if (owner != null) {
+      await _clearOptIn(owner);
+    }
+    await _refreshStatus();
+  });
+
+  /// `Desligar relógio` (plan §14): only at 0 unconfirmed items; sends `wipe:"all"` and turns the opt-in off.
+  /// Returns the unconfirmed count (0 = done).
+  Future<int> turnOff() async {
+    var left = 0;
+    await _enqueue(() async {
+      left = await (await importer()).unconfirmedCount();
+      if (left > 0) {
+        return;
+      }
+      await _sendWipe(WatchWipeScope.all);
+      final owner = _owner;
+      if (owner != null) {
+        await _clearOptIn(owner);
+      }
+      await _refreshStatus();
+    });
+    return left;
+  }
+}

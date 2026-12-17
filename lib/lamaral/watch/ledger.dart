@@ -1,0 +1,415 @@
+/*
+ * This file is part of wger Workout Manager <https://github.com/wger-project>.
+ * Copyright (c) 2026 wger Team
+ *
+ * wger Workout Manager is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+// Freya (lamaral fork) — health runbooks/freya-watch-complications-PLAN.md v5 §3.3 (ledger); SECURITY-REVIEW W-F3,
+// W-F9
+
+import 'dart:io';
+
+import 'package:drift/drift.dart';
+import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:wger/lamaral/watch/paths.dart';
+
+/// A ledger row's state (plan §3.3, W-F3 `pending`; `review` = held in Revisar by a phone-side check, `resolved` =
+/// the user decided in Revisar).
+enum WatchLedgerState {
+  pending,
+  imported,
+  uploaded,
+  rejected,
+  review,
+  resolved,
+  tombstone;
+
+  /// Final states are acked to the watch (plan §3.3.6).
+  bool get isFinal => this == uploaded || this == resolved || this == tombstone;
+
+  /// Waiting in Revisar.
+  bool get inReview => this == rejected || this == review;
+
+  static WatchLedgerState? byName(String s) =>
+      WatchLedgerState.values.where((v) => v.name == s).firstOrNull;
+}
+
+enum WatchSubject {
+  session,
+  log;
+
+  static WatchSubject? byName(String s) =>
+      WatchSubject.values.where((v) => v.name == s).firstOrNull;
+}
+
+/// The ledger `reason`: a FIXED code, never a server body or payload fragment (W-F9).
+enum WatchReason {
+  /// Refused by the server (row gone after a later checkpoint).
+  server,
+
+  /// W-F3: the id is already used by a row the watch didn't create.
+  idCollision,
+  dateFuture,
+  dateOld,
+  bounds,
+  unit,
+
+  /// W-F3: routine/day/slot entry/exercise not known locally.
+  unknownRef,
+
+  /// W-F5: the account has not turned on `Usar o Apple Watch`.
+  notOptedIn,
+
+  /// The log's session is held in Revisar (or gone).
+  session,
+
+  /// W-D11: wiped by the confirmed logout (kept as a tombstone so nothing is re-imported).
+  logout;
+
+  static WatchReason? byName(String? s) =>
+      s == null ? null : WatchReason.values.where((v) => v.name == s).firstOrNull;
+}
+
+@immutable
+class WatchLedgerRow {
+  const WatchLedgerRow({
+    required this.id,
+    required this.subject,
+    required this.owner,
+    required this.rev,
+    required this.state,
+    required this.firstSeen,
+    required this.updatedAt,
+    this.sessionId,
+    this.payload,
+    this.importedAt,
+    this.reason,
+  });
+
+  /// The session or log UUID.
+  final String id;
+  final WatchSubject subject;
+  final String owner;
+  final int rev;
+  final WatchLedgerState state;
+
+  /// The log's session (logs only).
+  final String? sessionId;
+
+  /// File name in `imported/` holding the latest event for this id (null for a session known only from a log's
+  /// embedded record).
+  final String? payload;
+  final DateTime firstSeen;
+  final DateTime updatedAt;
+
+  /// The last drift commit for this id (server confirmation needs a checkpoint after it).
+  final DateTime? importedAt;
+  final WatchReason? reason;
+
+  WatchLedgerRow copyWith({
+    int? rev,
+    WatchLedgerState? state,
+    String? payload,
+    bool clearPayload = false,
+    DateTime? updatedAt,
+    DateTime? importedAt,
+    WatchReason? reason,
+    bool clearReason = false,
+  }) => WatchLedgerRow(
+    id: id,
+    subject: subject,
+    owner: owner,
+    rev: rev ?? this.rev,
+    state: state ?? this.state,
+    sessionId: sessionId,
+    payload: clearPayload ? null : (payload ?? this.payload),
+    firstSeen: firstSeen,
+    updatedAt: updatedAt ?? this.updatedAt,
+    importedAt: importedAt ?? this.importedAt,
+    reason: clearReason ? null : (reason ?? this.reason),
+  );
+}
+
+class _LedgerDb extends GeneratedDatabase {
+  _LedgerDb(super.executor);
+
+  @override
+  Iterable<TableInfo<Table, Object?>> get allTables => const [];
+
+  @override
+  Iterable<DatabaseSchemaEntity> get allSchemaEntities => const [];
+
+  @override
+  int get schemaVersion => 1;
+
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+    onCreate: (m) async {
+      for (final s in _schema) {
+        await customStatement(s);
+      }
+    },
+  );
+}
+
+const _schema = [
+  '''
+  CREATE TABLE IF NOT EXISTS subjects (
+    id TEXT NOT NULL PRIMARY KEY,
+    subject TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    rev INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    session_id TEXT,
+    payload TEXT,
+    first_seen INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    imported_at INTEGER,
+    reason TEXT)''',
+  'CREATE INDEX IF NOT EXISTS subjects_owner_state ON subjects (owner, state)',
+  '''
+  CREATE TABLE IF NOT EXISTS parse_failures (
+    file TEXT NOT NULL PRIMARY KEY,
+    count INTEGER NOT NULL,
+    first_seen INTEGER NOT NULL)''',
+  '''
+  CREATE TABLE IF NOT EXISTS refs (
+    owner TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    ref_id INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (owner, kind, ref_id))''',
+  '''
+  CREATE TABLE IF NOT EXISTS owners (
+    owner TEXT NOT NULL PRIMARY KEY,
+    name TEXT NOT NULL,
+    updated_at INTEGER NOT NULL)''',
+  '''
+  CREATE TABLE IF NOT EXISTS dup_kept (
+    watch_id TEXT NOT NULL,
+    phone_id TEXT NOT NULL,
+    PRIMARY KEY (watch_id, phone_id))''',
+];
+
+/// Ids the phone exported to the watch for an owner (W-F3 referential check: the watch can only reference these).
+enum WatchRefKind { routine, day, slot, exercise }
+
+/// Final rows are pruned after this (plan §3.3.7).
+const Duration watchLedgerRetention = Duration(days: 180);
+
+int _ms(DateTime d) => d.toUtc().millisecondsSinceEpoch;
+
+DateTime _at(int ms) => DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+
+/// The phone-side, local-only ledger: `freya_watch/ledger.sqlite`, outside PowerSync (it survives
+/// `disconnectAndClear`) and never uploaded. Ids, states, fixed reason codes, file names and ref ids only: no reps,
+/// weights or names of exercises (plan §7.2). The owners table keeps the account display names for the mismatch
+/// message.
+class WatchLedger {
+  WatchLedger._(this._db);
+
+  final _LedgerDb _db;
+
+  static Future<WatchLedger> open(QueryExecutor executor) async {
+    final l = WatchLedger._(_LedgerDb(executor));
+    // Runs the migration (creates the tables) on first use.
+    await l._db.customSelect('SELECT 1').get();
+    return l;
+  }
+
+  static Future<WatchLedger> openFile(File file) async {
+    await file.parent.create(recursive: true);
+    return open(NativeDatabase.createInBackground(file));
+  }
+
+  @visibleForTesting
+  static Future<WatchLedger> memory() => open(NativeDatabase.memory());
+
+  Future<void> close() => _db.close();
+
+  WatchLedgerRow _row(QueryRow r) => WatchLedgerRow(
+    id: r.read<String>('id'),
+    subject: WatchSubject.byName(r.read<String>('subject')) ?? WatchSubject.log,
+    owner: r.read<String>('owner'),
+    rev: r.read<int>('rev'),
+    state: WatchLedgerState.byName(r.read<String>('state')) ?? WatchLedgerState.review,
+    sessionId: r.readNullable<String>('session_id'),
+    payload: r.readNullable<String>('payload'),
+    firstSeen: _at(r.read<int>('first_seen')),
+    updatedAt: _at(r.read<int>('updated_at')),
+    importedAt: r.readNullable<int>('imported_at') == null ? null : _at(r.read<int>('imported_at')),
+    reason: WatchReason.byName(r.readNullable<String>('reason')),
+  );
+
+  Future<WatchLedgerRow?> get(String id) async {
+    final r = await _db
+        .customSelect('SELECT * FROM subjects WHERE id = ?', variables: [Variable(id)])
+        .getSingleOrNull();
+    return r == null ? null : _row(r);
+  }
+
+  Future<void> put(WatchLedgerRow row) => _db.customStatement(
+    'INSERT OR REPLACE INTO subjects (id, subject, owner, rev, state, session_id, payload, first_seen, '
+    'updated_at, imported_at, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [
+      row.id,
+      row.subject.name,
+      row.owner,
+      row.rev,
+      row.state.name,
+      row.sessionId,
+      row.payload,
+      _ms(row.firstSeen),
+      _ms(row.updatedAt),
+      if (row.importedAt == null) null else _ms(row.importedAt!),
+      row.reason?.name,
+    ],
+  );
+
+  Future<void> delete(String id) => _db.customStatement('DELETE FROM subjects WHERE id = ?', [id]);
+
+  Future<List<WatchLedgerRow>> rows({
+    String? owner,
+    Set<WatchLedgerState>? states,
+    WatchSubject? subject,
+  }) async {
+    final where = <String>[];
+    final vars = <Variable<Object>>[];
+    if (owner != null) {
+      where.add('owner = ?');
+      vars.add(Variable(owner));
+    }
+    if (subject != null) {
+      where.add('subject = ?');
+      vars.add(Variable(subject.name));
+    }
+    if (states != null) {
+      if (states.isEmpty) {
+        return const [];
+      }
+      where.add('state IN (${List.filled(states.length, '?').join(', ')})');
+      vars.addAll(states.map((s) => Variable(s.name)));
+    }
+    final sql =
+        'SELECT * FROM subjects${where.isEmpty ? '' : ' WHERE ${where.join(' AND ')}'} '
+        'ORDER BY first_seen, id';
+    final res = await _db.customSelect(sql, variables: vars).get();
+    return res.map(_row).toList();
+  }
+
+  // --- parse failures (plan §3.3 import step 1) ---------------------------------------------------------------
+
+  /// Increments and returns the failure count of [file].
+  Future<int> addFailure(String file, DateTime now) async {
+    await _db.customStatement(
+      'INSERT INTO parse_failures (file, count, first_seen) VALUES (?, 1, ?) '
+      'ON CONFLICT(file) DO UPDATE SET count = count + 1',
+      [file, _ms(now)],
+    );
+    final r = await _db
+        .customSelect(
+          'SELECT count FROM parse_failures WHERE file = ?',
+          variables: [Variable(file)],
+        )
+        .getSingle();
+    return r.read<int>('count');
+  }
+
+  Future<void> clearFailure(String file) =>
+      _db.customStatement('DELETE FROM parse_failures WHERE file = ?', [file]);
+
+  // --- refs (W-F3) ---------------------------------------------------------------------------------------------
+
+  Future<void> addRefs(String owner, Map<WatchRefKind, Iterable<int>> refs, DateTime now) =>
+      _db.transaction(() async {
+        for (final e in refs.entries) {
+          for (final id in e.value) {
+            await _db.customStatement(
+              'INSERT OR REPLACE INTO refs (owner, kind, ref_id, updated_at) VALUES (?, ?, ?, ?)',
+              [owner, e.key.name, id, _ms(now)],
+            );
+          }
+        }
+      });
+
+  Future<bool> hasRef(String owner, WatchRefKind kind, int id) async {
+    final r = await _db
+        .customSelect(
+          'SELECT 1 FROM refs WHERE owner = ? AND kind = ? AND ref_id = ?',
+          variables: [Variable(owner), Variable(kind.name), Variable(id)],
+        )
+        .getSingleOrNull();
+    return r != null;
+  }
+
+  // --- owner display names (mismatch message) -----------------------------------------------------------------
+
+  Future<void> setOwnerName(String owner, String name, DateTime now) => _db.customStatement(
+    'INSERT OR REPLACE INTO owners (owner, name, updated_at) VALUES (?, ?, ?)',
+    [owner, name, _ms(now)],
+  );
+
+  Future<String?> ownerName(String owner) async {
+    final r = await _db
+        .customSelect('SELECT name FROM owners WHERE owner = ?', variables: [Variable(owner)])
+        .getSingleOrNull();
+    return r?.read<String>('name');
+  }
+
+  // --- duplicates kept by the user (Revisar "Manter as duas") ---------------------------------------------------
+
+  Future<void> keepPair(String watchId, String phoneId) => _db.customStatement(
+    'INSERT OR IGNORE INTO dup_kept (watch_id, phone_id) VALUES (?, ?)',
+    [watchId, phoneId],
+  );
+
+  Future<Set<(String, String)>> keptPairs() async {
+    final res = await _db.customSelect('SELECT watch_id, phone_id FROM dup_kept').get();
+    return {for (final r in res) (r.read<String>('watch_id'), r.read<String>('phone_id'))};
+  }
+
+  // --- maintenance ----------------------------------------------------------------------------------------------
+
+  /// Final rows (and refs/owners) untouched for 180 days are pruned (plan §3.3.7). Non-final rows are never
+  /// pruned: they wait for confirmation or the user.
+  Future<int> prune(DateTime now) async {
+    final cut = _ms(now.subtract(watchLedgerRetention));
+    final finals = WatchLedgerState.values.where((s) => s.isFinal).map((s) => "'${s.name}'");
+    final gone = await _db
+        .customSelect(
+          'SELECT id FROM subjects WHERE updated_at < ? AND state IN (${finals.join(', ')})',
+          variables: [Variable(cut)],
+        )
+        .get();
+    for (final r in gone) {
+      final id = r.read<String>('id');
+      await delete(id);
+      await _db.customStatement('DELETE FROM dup_kept WHERE watch_id = ?', [id]);
+    }
+    await _db.customStatement('DELETE FROM refs WHERE updated_at < ?', [cut]);
+    await _db.customStatement('DELETE FROM owners WHERE updated_at < ?', [cut]);
+    return gone.length;
+  }
+}
+
+/// The ledger of this process (opened lazily under [freyaWatchPathsProvider]; closed with the container).
+final freyaWatchLedgerProvider = FutureProvider<WatchLedger>((ref) async {
+  final paths = await ref.watch(freyaWatchPathsProvider.future);
+  final ledger = await WatchLedger.openFile(paths.ledger);
+  ref.onDispose(() => ledger.close());
+  return ledger;
+});
