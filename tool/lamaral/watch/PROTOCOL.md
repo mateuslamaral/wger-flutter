@@ -63,7 +63,8 @@ Size guard: the encoded string ≤ 64 KiB, else `days` keeps only today's day (a
   confirmed logout warning (W-D11) or by `Desligar relógio` (after the phone showed 0 pending).
 
 ## 3. Phone → watch: ack only (`kind: "ack"`)
-`{ "v": 1, "kind": "ack", "acked": [ { "id", "rev" } ], "lastAckAt": "<iso>", "review": 0 }` via `transferUserInfo`.
+`{ "v": 1, "kind": "ack", "acked": [ { "id", "rev" } ], "lastAckAt": "<iso>" | null, "review": 0 }` (null when no row
+was server-confirmed yet, e.g. only resolved/tombstone ids) via `transferUserInfo`.
 
 ## 4. Watch → phone: events
 ```
@@ -99,10 +100,12 @@ activated by hook H8 before the engine starts). Dart = `lib/lamaral/watch/channe
   Only `freya_event` userInfo and the `nudge` message are handled; every other WC callback/payload is ignored.
   Dart owns everything else. Application Support = Dart's `getApplicationSupportDirectory()`.
 - Dart → native:
-  - `status` → `{ "supported": bool, "paired": bool, "installed": bool, "reachable": bool, "activated": bool }`
+  - `status` → `{ "supported": bool, "paired": bool, "installed": bool, "reachable": bool, "activated": bool,
+    "dropped": int }` (dropped = W-F2 cap/shape rejections since launch)
   - `updateContext` (arg: String json, a copy or a wipe) → null; error `WC_ERROR` with the message.
   - `transferAck` (arg: String json, kind ack) → null.
-  - `startWatchApp` → `"started" | "unavailable" | "notInstalled"` (8 s timeout → `unavailable`).
+  - `startWatchApp` → `"started" | "unavailable" | "notInstalled"` (waits ≤ 2.5 s for WC activation, then ≤ 6 s for
+    HealthKit → `unavailable`; HealthKit error 550 → `notInstalled`).
 - Native → Dart: `inboxChanged` (no args) after each written file, only if an engine/channel exists (else Dart finds
   the files on its next start/resume scan).
 

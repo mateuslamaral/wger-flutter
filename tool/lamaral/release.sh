@@ -83,6 +83,8 @@ highest=$(git tag -l 'lamaral-20*' | sed 's/^lamaral-//' | grep -E '^[0-9]{10}$'
 [ -z "$highest" ] || [ "$B" -gt "$highest" ] || die "build $B is not greater than the highest tag (lamaral-$highest)"
 git fetch -q origin lamaral || die "git fetch origin lamaral failed"
 git merge-base --is-ancestor origin/lamaral HEAD || die "origin/lamaral is not an ancestor of HEAD (diverged)"
+python3 tool/lamaral/release_guard.py no-asc-key tool/lamaral/release.sh tool/lamaral/watch/inject-a.sh \
+  tool/lamaral/watch/ExportOptions-validate.plist || die "App Store Connect key reference in the release tooling (W-F10)"
 xv=$(xcodebuild -version 2>/dev/null || true)
 [[ "$xv" == 'Xcode 27.2'* ]] || echo "WARNING: Xcode is not 27.2 (${xv%%$'\n'*})"
 

@@ -18,8 +18,21 @@ PB=/usr/libexec/PlistBuddy
 
 state=$(grep -E '^watch=' tool/lamaral/features.conf | cut -d= -f2 || true)
 case "$state" in
-  on) ;;
-  off) echo "watch=off in features.conf: watch checks skipped"; echo "== watch checks OK"; exit 0 ;;
+  on)
+    # phone side of the patched tree (80_watch + H8); skipped on a restored (unpatched) tree
+    if grep -q 'lamaral:hooks:h8-early' ios/Runner/AppDelegate.swift 2>/dev/null; then
+      P=ios/RestActivity/RestActivityPlugin.swift
+      grep -q 'final class FreyaWatchBridge' "$P" || fail "watch bridge not appended"
+      grep -q 'FreyaWatchPlugin.register' "$P" || fail "watch plugin never registered"
+      grep -q 'FreyaWatchBridge.shared.activate()' "$P" || fail "H8 FreyaEarlyLaunch does not activate the bridge"
+      grep -q 'struct IniciarTreinoNoRelogioIntent' "$P" || fail "arrival-automation intent not appended"
+    fi
+    ;;
+  off)
+    # plan §12: watch=off → no watch marker, no bridge, H8 a no-op (FreyaEarlyLaunch.run() with no feature line)
+    ! grep -rq 'lamaral:watch:\|FreyaWatchBridge\|FreyaWatchPlugin\|IniciarTreinoNoRelogioIntent' ios \
+        --include=*.swift --include=*.plist || fail "watch=off but watch native code is present in ios/"
+    echo "watch=off in features.conf: watch app checks skipped (off-state asserts passed)"; echo "== watch checks OK"; exit 0 ;;
   *) fail "watch= missing or not on/off in features.conf" ;;
 esac
 
@@ -44,7 +57,9 @@ echo "watch host test files run: $n"
 bad=$(grep -lE '^import (SwiftUI|HealthKit|WatchConnectivity|WatchKit|UIKit|WidgetKit)' "$CORE"/*.swift || true)
 [ -z "$bad" ] || fail "FreyaWatchCore must be Foundation-only: $bad"
 # Logging rule (PROTOCOL §7): no print/NSLog/dump; os_log only through Log (fixed StaticString codes)
-! grep -nE '\b(print|NSLog|debugPrint|dump)\(' "$APP"/*.swift "$CORE"/*.swift "$WID"/*.swift || fail "print/NSLog in watch sources"
+! grep -nE '\b(print|NSLog|debugPrint|dump|os_log)\(' "$APP"/*.swift "$CORE"/*.swift "$WID"/*.swift || fail "print/NSLog in watch sources"
+# W-F9 phone side: the WC bridge, inbox and intent never log
+! grep -nE '\b(print|NSLog|debugPrint|dump|os_log)\(|Logger\(' tool/lamaral/swift/watch/*.swift || fail "logging in the phone watch bridge"
 ! grep -nE 'Log\.(code|count|error)\("[^"]*\\\(' "$APP"/*.swift "$WID"/*.swift || fail "interpolated value in a log code"
 # Complications (W-F6): the widget reads only the weight-free snapshot; the App Group holds nothing else
 ! grep -nE '^import (HealthKit|WatchConnectivity|WatchKit)' "$WID"/*.swift || fail "widget imports HealthKit/WC/WatchKit"

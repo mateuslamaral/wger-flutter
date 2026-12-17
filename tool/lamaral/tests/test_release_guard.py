@@ -124,3 +124,16 @@ class ReleaseScript(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoAscKey(unittest.TestCase):
+    def test_hits_and_clean(self):
+        import tempfile
+        from release_guard import asc_key_hits
+        with tempfile.TemporaryDirectory() as d:
+            bad = Path(d) / "bad.sh"
+            bad.write_text("xcodebuild -exportArchive -authenticationKeyPath ~/keys/AuthKey_ABC123.p8\n")
+            good = Path(d) / "good.sh"
+            good.write_text("xcodebuild -exportArchive -allowProvisioningUpdates\n")
+            self.assertEqual(len(asc_key_hits([bad])), 1)
+            self.assertEqual(asc_key_hits([good]), [])

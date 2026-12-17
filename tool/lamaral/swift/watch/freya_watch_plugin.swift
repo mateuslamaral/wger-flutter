@@ -12,6 +12,8 @@ final class FreyaWatchBridge: NSObject, WCSessionDelegate {
   private(set) var dropped = 0
 
   func activate() {
+    // W-F1: freya_watch/ exists and is excluded from backup before Dart creates the ledger in it.
+    queue.sync { _ = try? FreyaWatchInbox.standard()?.prepare() }
     guard WCSession.isSupported() else { return }
     let s = WCSession.default
     if s.delegate == nil { s.delegate = self }

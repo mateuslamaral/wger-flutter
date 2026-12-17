@@ -8,7 +8,18 @@ struct FreyaWatchInbox {
   static let maxFiles = 2000
   static let maxTotalBytes = 8 * 1024 * 1024
 
-  enum Outcome: Equatable { case written(URL), tooLarge, full, failed }
+  enum Outcome: Equatable { case written(URL), tooLarge, notEvent, full, failed }
+
+  static let eventKinds: Set<String> = ["session_open", "log_upsert", "session_close"]
+
+  /// W-F2 shape gate before anything reaches the disk: a top-level JSON object with an integer `v` and an event
+  /// `kind`. The full strict parse stays in Dart.
+  static func looksLikeEvent(_ data: Data) -> Bool {
+    guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+          let v = obj["v"] as? NSNumber, CFNumberIsFloatType(v) == false, CFGetTypeID(v) != CFBooleanGetTypeID(),
+          let kind = obj["kind"] as? String else { return false }
+    return eventKinds.contains(kind)
+  }
 
   /// `<Application Support>/freya_watch`
   let root: URL
@@ -53,6 +64,7 @@ struct FreyaWatchInbox {
   func write(_ event: String) -> Outcome {
     let data = Data(event.utf8)
     guard data.count <= Self.maxEventBytes else { return .tooLarge }
+    guard Self.looksLikeEvent(data) else { return .notEvent }
     do {
       try prepare()
       let fm = FileManager.default

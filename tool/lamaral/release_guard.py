@@ -48,7 +48,27 @@ def export_started(log_text: str) -> bool:
     return bool(activity)
 
 
+# Security review W-F10: the health project never uses an App Store Connect API key (uploads go through the
+# Xcode-signed-in account). Any trace of one in the release tooling fails the release.
+ASC_KEY_RE = re.compile(r"AuthKey_[A-Z0-9]+\.p8|-authenticationKey(Path|ID|IssuerID)|--apiKey|--apiIssuer|"
+                        r"APP_STORE_CONNECT_API_KEY|asc_key", re.IGNORECASE)
+
+
+def asc_key_hits(paths: list[Path]) -> list[str]:
+    hits = []
+    for p in paths:
+        for n, line in enumerate(p.read_text(errors="replace").splitlines(), 1):
+            if ASC_KEY_RE.search(line) and "ASC_KEY_RE" not in line and "asc_key_hits" not in line:
+                hits.append(f"{p}:{n}: {line.strip()}")
+    return hits
+
+
 def main(argv: list[str]) -> int:
+    if len(argv) >= 3 and argv[1] == "no-asc-key":
+        hits = asc_key_hits([Path(a) for a in argv[2:]])
+        for h in hits:
+            print(f"release guard: App Store Connect key reference (W-F10): {h}", file=sys.stderr)
+        return 1 if hits else 0
     if len(argv) == 5 and argv[1] == "ipa-fresh":
         reason = ipa_fresh(Path(argv[2]).read_text(errors="replace"), Path(argv[3]), float(argv[4]))
         if reason:
