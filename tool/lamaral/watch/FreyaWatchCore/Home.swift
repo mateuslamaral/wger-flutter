@@ -129,6 +129,7 @@ public enum Home {
       return .ownerMismatch(name: queue.ownerName ?? "")
     }
     guard let c = d.copy else { return d.meta.wiped ? .loggedOut : .firstUse }
+    guard c.routine != nil else { return .firstUse }  // no active routine: the empty state, nothing can start
     return today(c, now: now)
   }
 
@@ -286,10 +287,12 @@ public struct ComplicationSnapshot: Codable, Equatable {
   public static func make(copy: WatchCopy, queue: EventQueue, running: SessionState?,
                           usualHour: Int? = nil) -> ComplicationSnapshot {
     let run = running.flatMap { $0.phase == .ended ? nil : Running(start: $0.session.start, dayName: $0.dayName) }
-    let cal = Home.calendar(TimeZone(identifier: copy.zone) ?? .current)
+    // An empty/unknown zone falls back to the watch's (the widget refuses an invalid zone: never an empty face).
+    let zone = TimeZone(identifier: copy.zone)?.identifier ?? TimeZone.current.identifier
+    let cal = Home.calendar(TimeZone(identifier: zone) ?? .current)
     let closed = queue.closedSessionStarts.map { ComplicationTimeline.dayString($0, cal) }.sorted()
     return ComplicationSnapshot(owner: copy.owner, days7: copy.days7, week: copy.week, session: run,
-                                usualHour: usualHour, zone: copy.zone, closed: closed)
+                                usualHour: usualHour, zone: zone, closed: closed)
   }
 
   public func encode(to e: Encoder) throws {

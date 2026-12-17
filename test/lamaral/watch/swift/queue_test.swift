@@ -61,6 +61,12 @@ struct QueueTests {
       check(q.applyAcks([Ack(id: ev.open.id, rev: 2)]) == 1 && q.isEmpty && q.owner == nil, "empty, owner cleared")
     }
 
+    run("W-F1: store directories are excluded from backup") {
+      let dir = temporaryDirectory().appendingPathComponent("freya_watch", isDirectory: true)
+      _ = try FileStore(directory: dir)
+      check(try dir.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true, "excluded")
+    }
+
     run("QueueStore persists across launches (temp + rename, no stray files)") {
       let dir = temporaryDirectory()
       let clock = FakeClock(t0)

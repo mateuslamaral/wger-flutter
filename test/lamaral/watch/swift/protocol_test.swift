@@ -113,7 +113,25 @@ struct ProtocolTests {
         (days[1] as! NSMutableDictionary)["dayId"] = (days[0] as! NSDictionary)["dayId"]
       }, "duplicate dayId")
       check(rejects("ack") { $0.removeObject(forKey: "lastAckAt") }, "ack without lastAckAt")
-      check(rejects("ack") { $0["lastAckAt"] = NSNull() }, "ack with null lastAckAt")
+      check(!rejects("ack") { $0["lastAckAt"] = NSNull() }, "ack with null lastAckAt accepted (no uploaded row yet)")
+      let nullAck = jsonObject(fixture("ack")).mutableCopy() as! NSMutableDictionary
+      nullAck["lastAckAt"] = NSNull()
+      let nullAckJSON = String(decoding: try JSONSerialization.data(withJSONObject: nullAck), as: UTF8.self)
+      if case .ack(let a)? = try? Inbound.parse(nullAckJSON) {
+        check(a.lastAckAt == nil, "null lastAckAt decodes to nil")
+        var data = WatchData(); var q = EventQueue()
+        data.meta.lastAckAt = iso("2026-12-16T10:00:00.000Z")
+        _ = data.receive(.ack(a), queue: &q, sessionRunning: false)
+        check(data.meta.lastAckAt == iso("2026-12-16T10:00:00.000Z"), "a null ack never clears lastAckAt")
+        check(String(decoding: try JSONEncoder().encode(a), as: UTF8.self).contains("\"lastAckAt\":null"), "re-encodes as null")
+      } else { check(false, "null-lastAckAt ack parses") }
+      check(!rejects("copy_basic") { firstPage($0)["restSeconds"] = 5000 }, "rest > 1 h does not drop the copy")
+      let longRest = jsonObject(fixture("copy_basic"))
+      let lr = try JSONSerialization.jsonObject(with: JSONSerialization.data(withJSONObject: longRest), options: .mutableContainers) as! NSMutableDictionary
+      firstPage(lr)["restSeconds"] = 5000
+      if case .copy(let c)? = try? Inbound.parse(String(decoding: try JSONSerialization.data(withJSONObject: lr), as: UTF8.self)) {
+        check(c.days[0].pages[0].restSeconds == nil, "out-of-range rest → null")
+      } else { check(false, "copy with a long rest parses") }
       let base = fixture("copy_basic")
       let n = base.utf8.count
       let atCap = base + String(repeating: " ", count: Inbound.maxBytes - n)

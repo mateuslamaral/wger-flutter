@@ -82,38 +82,44 @@ final class AppModel: ObservableObject {
   }
 
   /// At every launch (`system: false`) and from `handleActiveWorkoutRecovery()` (`system: true`) (R2-19).
-  /// A launch that finds nothing waits for a late system recovery and only then starts a replacement workout at the
-  /// Freya session's start date; it never runs a second HKWorkoutSession next to a recoverable one.
+  /// Decisions in FreyaWatchCore `Recovery.decide` (host-tested); this only drives HealthKit.
   func recoverWorkout(system: Bool = false) async {
     guard !demo else { return }
-    if workout.hasSession { if system { adoptRecovered() }; return }
-    if await workout.recover() { adoptRecovered(); return }
-    guard !system, !recovering, let s = session, s.phase != .ended else { return }
-    recovering = true
-    defer { recovering = false }
-    try? await Task.sleep(nanoseconds: 5_000_000_000)
-    if workout.hasSession { return }  // adopted by the system path meanwhile
-    if await workout.recover() { adoptRecovered(); return }
-    guard var s2 = session, s2.phase != .ended, !workout.hasSession else { return }
-    workout.start(at: s2.session.start)
-    s2.recovered = true
-    commit(s2)
-    scheduleRest()
-    Log.code("hk.restarted")
+    if workout.hasSession { if system { apply(Recovery.decide(freya: session, hkRecovered: true, system: true, afterGrace: false)) }; return }
+    var action = Recovery.decide(freya: session, hkRecovered: await workout.recover(), system: system, afterGrace: false)
+    if action == .waitGrace {
+      guard !recovering else { return }
+      recovering = true
+      defer { recovering = false }
+      try? await Task.sleep(nanoseconds: UInt64(Recovery.grace * 1_000_000_000))
+      if workout.hasSession { return }  // adopted by the system path meanwhile
+      action = Recovery.decide(freya: session, hkRecovered: await workout.recover(), system: false, afterGrace: true)
+      if case .restart = action, workout.hasSession { return }
+    }
+    apply(action)
   }
 
-  /// A recovered HealthKit session: resumes the Freya session (id from Freya's own state), or keeps the builder for
-  /// the summary when Encerrar already ran (Salvar must still save it), or ends an orphan without saving.
-  private func adoptRecovered() {
-    guard var s = session else { workout.endDiscarding(); Log.code("hk.orphan.ended"); return }
-    if s.phase == .ended {
-      workout.end(at: s.session.end ?? now)
+  private func apply(_ action: RecoveryAction) {
+    switch action {
+    case .resume:
+      guard let s = session else { return }
+      commit(Recovery.rebuilt(s))
+      scheduleRest()
+    case .keepForSummary:
+      workout.end(at: session?.session.end ?? now)
       Log.code("hk.recovered.summary")
-      return
+    case .endOrphan:
+      workout.endDiscarding()
+      Log.code("hk.orphan.ended")
+    case .restart(let start):
+      guard let s = session else { return }
+      workout.start(at: start)
+      commit(Recovery.rebuilt(s))
+      scheduleRest()
+      Log.code("hk.restarted")
+    case .waitGrace, .nothing:
+      break
     }
-    s.recovered = true
-    commit(s)
-    scheduleRest()
   }
 
   // MARK: Hoje
@@ -159,21 +165,18 @@ final class AppModel: ObservableObject {
   }
 
   /// Action button `FreyaStartWorkoutIntent`: today's session, or nothing when a session already runs (W-F7).
-  func startFromIntent() {
-    guard session == nil else { Log.code("intent.start.running"); return }
-    startToday()
-  }
+  func startFromIntent() { startToday() }
 
-  /// `handle(_ workoutConfiguration:)` (phone `startWatchApp`) and the Hoje button.
-  /// Today by local date (Home.today); on a rest day, an old copy or no copy: open on Hoje, start nothing.
+  /// `handle(_ workoutConfiguration:)` (phone `startWatchApp`), the Action button and the Hoje button.
+  /// FreyaWatchCore `StartRequest.decide` (W-F7): a running session is a no-op; no training today → open on Hoje.
   func startToday() {
-    guard session == nil else { return }
-    guard case .training(let d) = homeState else {
+    switch StartRequest.decide(session: session, home: homeState) {
+    case .bringForward: Log.code("start.request.running")
+    case .start(let dayId): start(dayId: dayId)
+    case .openHoje:
       homeRequest += 1
       Log.code("start.today.none")
-      return
     }
-    start(dayId: d.dayId)
   }
 
   func log(_ values: SetValues) {

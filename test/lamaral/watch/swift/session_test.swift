@@ -196,6 +196,46 @@ struct SessionTests {
       check(f == ["session.write.failed"], "save failure code")
     }
 
+    run("no routine: no session (never routine id 0)") {
+      var nr = c
+      nr.routine = nil
+      do { _ = try SessionEngine.start(copy: nr, dayId: 11, now: t0, ids: ids.next); check(false, "started") }
+      catch { check(error as? SessionEngine.Failure == .noRoutine, "noRoutine") }
+      var d = WatchData(); d.copy = nr
+      check(Home.state(d, queue: EventQueue(), now: t0) == .firstUse, "Hoje shows the empty state")
+    }
+
+    run("W-F7 start requests: running → bring forward; training → start; else → Hoje") {
+      let day = c.days.first { $0.dayId == 11 }!
+      let running = try SessionEngine.start(copy: c, dayId: 11, now: t0, ids: ids.next).0
+      check(StartRequest.decide(session: running, home: .training(day)) == .bringForward, "repeat while running")
+      check(StartRequest.decide(session: running, home: .restDay(next: nil)) == .bringForward, "running on a rest day")
+      check(StartRequest.decide(session: nil, home: .training(day)) == .start(dayId: 11), "start today")
+      for h in [HomeState.restDay(next: nil), .firstUse, .loggedOut, .ownerMismatch(name: "Bia")] {
+        check(StartRequest.decide(session: nil, home: h) == .openHoje, "open Hoje for \(h)")
+      }
+    }
+
+    run("recovery: rebuild with the same Freya id; grace then restart; orphan/summary rules") {
+      var s = try SessionEngine.start(copy: c, dayId: 11, now: t0, ids: ids.next).0
+      SessionEngine.log(&s, values: SessionEngine.draft(s, at: s.index), now: at(30), ids: ids.next)
+      check(Recovery.decide(freya: s, hkRecovered: true, system: true, afterGrace: false) == .resume, "system: resume")
+      check(Recovery.decide(freya: s, hkRecovered: true, system: false, afterGrace: false) == .resume, "launch: resume")
+      let r = Recovery.rebuilt(s)
+      check(r.recovered && r.session.id == s.session.id && r.logs == s.logs && r.index == s.index, "same id, logs, page")
+      check(Recovery.decide(freya: nil, hkRecovered: true, system: false, afterGrace: false) == .endOrphan, "orphan")
+      check(Recovery.decide(freya: s, hkRecovered: false, system: false, afterGrace: false) == .waitGrace, "grace first")
+      check(Recovery.decide(freya: s, hkRecovered: false, system: false, afterGrace: true) == .restart(at: t0),
+            "restart at the Freya start after the grace")
+      check(Recovery.decide(freya: s, hkRecovered: false, system: true, afterGrace: false) == .nothing, "system path never starts")
+      check(Recovery.decide(freya: nil, hkRecovered: false, system: false, afterGrace: false) == .nothing, "no session")
+      var ended = s
+      _ = SessionEngine.end(&ended, now: at(600))
+      check(Recovery.decide(freya: ended, hkRecovered: true, system: false, afterGrace: false) == .keepForSummary,
+            "after Encerrar: keep for Salvar")
+      check(Recovery.decide(freya: ended, hkRecovered: false, system: false, afterGrace: true) == .nothing, "ended: nothing")
+    }
+
     run("state survives a Codable round trip (crash recovery)") {
       let data = try JSONEncoder().encode(s)
       let back = try JSONDecoder().decode(SessionState.self, from: data)

@@ -180,6 +180,14 @@ struct FormatTests {
         check(!text.contains("62.5") && !text.contains("Ana"), "no weight value, no owner name")
       }
       check(ComplicationSnapshot.appGroup == "group.org.lamaral.wger.watch", "watch-only App Group")
+      for z in ["", "Not/AZone"] {
+        var bad = copy
+        bad.zone = z
+        let snap = ComplicationSnapshot.make(copy: bad, queue: EventQueue(), running: nil)
+        let decoded = ComplicationSnapshot.decode(try snap.data())
+        check(snap.zone == TimeZone.current.identifier && decoded != nil,
+              "invalid zone '\(z)' → the watch's zone, snapshot still decodes")
+      }
     }
 
     run("set counts: plural by the total (PT-BR one = 0..1)") {

@@ -90,9 +90,14 @@ public enum FileProtection: Equatable {
 public struct FileStore {
   public let directory: URL
 
+  /// W-F1: the directory (app store, App Group snapshot dir) is excluded from iCloud/Finder backups.
   public init(directory: URL) throws {
     self.directory = directory
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    var u = directory
+    var rv = URLResourceValues()
+    rv.isExcludedFromBackup = true
+    try u.setResourceValues(rv)
   }
 
   public func url(_ name: String) -> URL { directory.appendingPathComponent(name) }

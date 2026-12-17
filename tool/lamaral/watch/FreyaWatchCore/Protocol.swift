@@ -194,8 +194,8 @@ public struct Page: Codable, Equatable {
     reps = try o.numOpt("reps"); repsMax = try o.numOpt("repsMax"); repsUnitId = try o.int("repsUnitId")
     weight = try o.numOpt("weight"); weightMax = try o.numOpt("weightMax"); weightUnitId = try o.int("weightUnitId")
     rir = try o.numOpt("rir"); rirMax = try o.numOpt("rirMax"); rpe = try o.numOpt("rpe")
-    restSeconds = try o.intOpt("restSeconds")
-    if let r = restSeconds, r < 0 || r > 3600 { throw FreyaParseError.badValue("restSeconds") }
+    // Out-of-range rest (< 0 or > 1 h) is dropped to "no planned rest", not a refused copy (the phone clamps too).
+    restSeconds = try o.intOpt("restSeconds").flatMap { (0...3600).contains($0) ? $0 : nil }
   }
 
   public func encode(to e: Encoder) throws {
@@ -372,17 +372,17 @@ public struct WipeCommand: Codable, Equatable {
 
 public struct AckCommand: Codable, Equatable {
   public var acked: [Ack]
-  /// Required (PROTOCOL §3): an ack is only sent after a server-confirmed ack.
-  public var lastAckAt: Date
+  /// Key required, value `"<iso>" | null` (PROTOCOL §3): null while the phone has no uploaded row yet.
+  public var lastAckAt: Date?
   public var review: Int
   public init(from d: Decoder) throws {
     let o = try StrictObject(d, required: ["v", "kind", "acked", "lastAckAt", "review"])
     try o.expectVersion(); try o.expect("kind", "ack")
-    acked = try o.obj("acked", [Ack].self); lastAckAt = try o.date("lastAckAt"); review = try o.int("review")
+    acked = try o.obj("acked", [Ack].self); lastAckAt = try o.dateOpt("lastAckAt"); review = try o.int("review")
   }
   public func encode(to e: Encoder) throws {
     var w = StrictWriter(e)
-    try w.put("v", 1); try w.put("kind", "ack"); try w.put("acked", acked); try w.date("lastAckAt", lastAckAt)
+    try w.put("v", 1); try w.put("kind", "ack"); try w.put("acked", acked); try w.dateOpt("lastAckAt", lastAckAt)
     try w.put("review", review)
   }
 }

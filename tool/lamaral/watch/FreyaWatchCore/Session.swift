@@ -47,15 +47,16 @@ public struct SessionState: Codable, Equatable {
 public typealias IDSource = () -> String
 
 public enum SessionEngine {
-  public enum Failure: Error, Equatable { case noDay, restDay, noPages }
+  public enum Failure: Error, Equatable { case noDay, restDay, noPages, noRoutine }
 
   // MARK: start / end
 
   public static func start(copy: WatchCopy, dayId: Int, now: Date, ids: IDSource) throws -> (SessionState, WatchEvent) {
+    guard let routine = copy.routine else { throw Failure.noRoutine }  // never a session with routine id 0
     guard let day = copy.day(dayId) else { throw Failure.noDay }
     guard !day.isRest else { throw Failure.restDay }
     guard !day.pages.isEmpty else { throw Failure.noPages }
-    let rec = SessionRecord(id: ids(), routineId: copy.routine?.id ?? 0, dayId: day.dayId, iteration: day.iteration,
+    let rec = SessionRecord(id: ids(), routineId: routine.id, dayId: day.dayId, iteration: day.iteration,
                             start: now, rev: 1)
     let s = SessionState(owner: copy.owner, dayName: day.name, session: rec, pages: day.pages, units: copy.units,
                          plateStep: copy.plateStep)
@@ -307,5 +308,60 @@ public enum SessionEngine {
   public static func counts(_ s: SessionState) -> (done: Int, total: Int) {
     let work = s.pages.filter { !$0.isWarmup }
     return (work.filter { s.logs[$0.key] != nil }.count, work.count)
+  }
+}
+
+// MARK: - Start requests (W-F7) and workout recovery (plan §3.4, §12)
+
+public enum StartDecision: Equatable {
+  /// A Freya session already runs: change nothing, only bring the app forward (never end, replace or fork it).
+  case bringForward
+  case start(dayId: Int)
+  /// Rest day, old copy, no copy or no routine: open on Hoje, start nothing.
+  case openHoje
+}
+
+public enum StartRequest {
+  /// Action button `StartWorkoutIntent`, phone `startWatchApp` → `handle(_:)`, and a repeat of either.
+  public static func decide(session: SessionState?, home: HomeState) -> StartDecision {
+    if session != nil { return .bringForward }
+    if case .training(let d) = home { return .start(dayId: d.dayId) }
+    return .openHoje
+  }
+}
+
+public enum RecoveryAction: Equatable {
+  /// A HealthKit session came back with Freya's own session running: keep Freya's id, mark it `recovered`.
+  case resume
+  /// Encerrar already ran: keep the recovered builder for the summary (Salvar must still save it).
+  case keepForSummary
+  /// HealthKit session without a Freya session: end it without saving.
+  case endOrphan
+  /// Nothing recovered at launch yet: wait the grace period for a late `handleActiveWorkoutRecovery`.
+  case waitGrace
+  /// Still nothing after the grace period: start a new HealthKit session at the Freya session's start.
+  case restart(at: Date)
+  case nothing
+}
+
+public enum Recovery {
+  public static let grace: TimeInterval = 5
+
+  /// `hkRecovered`: `recoverActiveWorkoutSession` returned a session. `system`: from `handleActiveWorkoutRecovery`.
+  /// `afterGrace`: the launch path already waited `grace` and tried once more.
+  public static func decide(freya: SessionState?, hkRecovered: Bool, system: Bool, afterGrace: Bool) -> RecoveryAction {
+    if hkRecovered {
+      guard let s = freya else { return .endOrphan }
+      return s.phase == .ended ? .keepForSummary : .resume
+    }
+    guard !system, let s = freya, s.phase != .ended else { return .nothing }
+    return afterGrace ? .restart(at: s.session.start) : .waitGrace
+  }
+
+  /// The rebuilt Freya state: same session id, pages and logs; only `recovered` is set.
+  public static func rebuilt(_ s: SessionState) -> SessionState {
+    var r = s
+    r.recovered = true
+    return r
   }
 }
