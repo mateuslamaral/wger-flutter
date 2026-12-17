@@ -226,15 +226,34 @@ public enum SessionEngine {
     s.hold = HoldState(key: s.page.key, start: now)
   }
 
-  /// Parar (or the target reached): logs the held time in the page's unit.
+  /// Parar (or the target reached): logs the held time on the HOLD's page (even after swiping to another page),
+  /// clamped to the Crown bounds (3600 s / 60 min) and snapped to the field's step like an Ajustar edit.
   @discardableResult
   public static func finishHold(_ s: inout SessionState, now: Date, ids: IDSource) -> WatchEvent? {
-    guard let h = s.hold, h.key == s.page.key else { return nil }
-    var secs = max(0, now.timeIntervalSince(h.start)).rounded()
-    if let target = holdTarget(s, at: s.index), secs > target, secs - target < 1 { secs = target }
-    var v = draft(s, at: s.index)
-    v.reps = s.units.pair(for: s.page).reps == .minutes ? (secs / 60 * 10).rounded() / 10 : secs
+    guard let h = s.hold, let i = s.pages.firstIndex(where: { $0.key == h.key }) else { return nil }
+    s.index = i
+    var secs = min(Crown.seconds.max, max(0, now.timeIntervalSince(h.start)).rounded())
+    if let target = holdTarget(s, at: i), secs > target, secs - target < 1 { secs = target }
+    var v = draft(s, at: i)
+    let kind = s.units.pair(for: s.pages[i]).reps
+    v.reps = kind == .minutes ? Crown.minutes.snap(secs / 60) : secs
     return log(&s, values: v, now: now, ids: ids)
+  }
+
+  /// Order of a recorded event (review fix): enqueue (persist) FIRST, send ALWAYS, then save the session state.
+  /// A crash after the enqueue can at worst replay a logged set on screen; it can never lose one.
+  /// Returns the failure codes to log (fixed strings, no payload).
+  public static func record(_ e: WatchEvent, state: SessionState,
+                            enqueue: (WatchEvent) throws -> String,
+                            send: (String) -> Void,
+                            save: (SessionState) throws -> Void) -> [String] {
+    var failures: [String] = []
+    var json: String?
+    do { json = try enqueue(e) } catch { failures.append("queue.write.failed") }
+    if json == nil { json = try? e.json() }
+    if let json { send(json) } else { failures.append("event.encode.failed") }
+    do { try save(state) } catch { failures.append("session.write.failed") }
+    return failures
   }
 
   // MARK: counting (warmups are not counted)
@@ -274,6 +293,14 @@ public enum SessionEngine {
     guard s.pages.indices.contains(i + 1) else { return nil }
     let p = s.pages[i], n = s.pages[i + 1]
     return p.isSuperset && n.slotIndex == p.slotIndex && n.setNr == p.setNr ? n : nil
+  }
+
+  /// `10 de 12 séries` / `1 de 1 série` (plural by the total; `logged` = `… registradas`).
+  public static func countText(done: Int, total: Int, logged: Bool, _ L: Localizer) -> String {
+    let one = Plural.isOne(total, L.lang)
+    let key = logged ? (one ? "%lld de %lld série registrada" : "%lld de %lld séries registradas")
+                     : (one ? "%lld de %lld série" : "%lld de %lld séries")
+    return L.t(key, done, total)
   }
 
   /// Summary `10 de 12 séries` (working sets only).

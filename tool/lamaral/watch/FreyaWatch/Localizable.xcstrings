@@ -12,6 +12,17 @@
         }
       }
     },
+    "%lld batimentos por minuto": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld beats per minute"
+          }
+        }
+      }
+    },
     "%lld bpm": {
       "extractionState": "manual",
       "localizations": {
@@ -75,6 +86,28 @@
         }
       }
     },
+    "%lld de %lld série": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld of %lld set"
+          }
+        }
+      }
+    },
+    "%lld de %lld série registrada": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld of %lld set logged"
+          }
+        }
+      }
+    },
     "%lld de %lld séries": {
       "extractionState": "manual",
       "localizations": {
@@ -104,6 +137,47 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld min"
+          }
+        }
+      }
+    },
+    "%lld minutos": {
+      "extractionState": "manual",
+      "localizations": {
+        "pt-BR": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld minuto"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld minutos"
+                }
+              }
+            }
+          }
+        },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld minute"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld minutes"
+                }
+              }
+            }
           }
         }
       }
@@ -535,6 +609,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "This routine belongs to another account. Sign in as %@ on your iPhone."
+          }
+        }
+      }
+    },
+    "Frequência cardíaca indisponível": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Heart rate unavailable"
           }
         }
       }

@@ -10,7 +10,7 @@ struct EndConfirmView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: Theme.stackSpacing) {
           Text(m.L.t("Encerrar agora?")).font(.title3.bold())
-          Text(m.L.t("%lld de %lld séries registradas", c.done, c.total))
+          Text(SessionEngine.countText(done: c.done, total: c.total, logged: true, m.L))
             .font(.footnote)
             .foregroundStyle(Theme.secondary)
           Button { m.endWorkout() } label: { Text(m.L.t("Encerrar")) }
@@ -38,7 +38,7 @@ struct SummaryView: View {
       let stats = [m.L.t("%lld min", minutes)] + (m.averageHeartRate.map { [m.L.t("%lld bpm méd.", Int($0.rounded()))] } ?? [])
       ScrollView {
         VStack(alignment: .leading, spacing: 4) {
-          Text(m.L.t("%lld de %lld séries", c.done, c.total)).font(.title3.bold())
+          Text(SessionEngine.countText(done: c.done, total: c.total, logged: false, m.L)).font(.title3.bold())
           Text(stats.joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.secondary)
           Text(m.L.t("As séries registradas são mantidas."))
             .font(.footnote)

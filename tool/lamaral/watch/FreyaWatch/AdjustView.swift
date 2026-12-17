@@ -10,12 +10,27 @@ struct AdjustView: View {
   @State private var values = SetValues()
   @State private var loaded = false
   @FocusState private var focus: FieldKind?
+  @Environment(\.isLuminanceReduced) private var systemDim
+  /// Always-On (§7.2): no exercise name, no weights wrist-down: only timer, `Série n de N` and HR.
+  private var dim: Bool { systemDim || m.debugDim }
 
   var body: some View {
     if let s = m.session {
       let p = s.pages[index]
       let fields = Crown.fields(p, s.units, plateStep: s.plateStep)
       let pos = SessionEngine.position(s, index)
+      if dim {
+        VStack(alignment: .leading, spacing: 4) {
+          SessionHeaderRow(s: s, elapsed: false)
+          if let pos { Text(m.L.t("Série %lld de %lld", pos.n, pos.of)).font(.body) }
+          SessionHeader.elapsedText(m, s)
+            .font(.system(size: 40, weight: .bold, design: .rounded))
+            .foregroundStyle(.white.opacity(Theme.dimOpacity))
+          Text(m.L.t("Tempo de treino")).font(.footnote).foregroundStyle(Theme.secondary.opacity(Theme.dimOpacity))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .navigationTitle(m.L.t("Ajustar"))
+      } else {
       ScrollView {
         VStack(alignment: .leading, spacing: 6) {
           Text([p.exerciseName, pos.map { m.L.t("Série %lld de %lld", $0.n, $0.of) }].compactMap { $0 }.joined(separator: " · "))
@@ -53,6 +68,7 @@ struct AdjustView: View {
         values = SessionEngine.draft(s, at: index)
         loaded = true
         focus = fields.first?.kind
+      }
       }
     }
   }

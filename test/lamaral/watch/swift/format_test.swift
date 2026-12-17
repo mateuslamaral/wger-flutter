@@ -97,6 +97,9 @@ struct FormatTests {
       check(sec.adjust(45, detents: 1) == 50 && sec.snap(3601) == 3600, "seconds")
       check(Crown.weightField(.kg, plateStep: 1.25).adjust(60, detents: 1) == 61.25, "plateStep from the copy")
       check(reps.adjust(nil, detents: 1) == 1, "nil starts at min")
+      let lb = Crown.weightField(.lb, plateStep: 2.5)
+      check(lb.step == 5 && lb.adjust(135, detents: 1) == 140, "lb steps by 5 lb, not the kg plate step")
+      check(Crown.minutes.step == 0.5 && Crown.minutes.max == 60 && Crown.minutes.adjust(2, detents: 1) == 2.5, "minutes 0,5")
     }
 
     let now = iso("2026-12-17T17:30:00.000Z")  // 14:30 in São Paulo
@@ -176,6 +179,15 @@ struct FormatTests {
         check(!text.contains("62.5") && !text.contains("Ana"), "no weight value, no owner name")
       }
       check(ComplicationSnapshot.appGroup == "group.org.lamaral.wger.watch", "watch-only App Group")
+    }
+
+    run("set counts: plural by the total (PT-BR one = 0..1)") {
+      check(SessionEngine.countText(done: 1, total: 1, logged: false, PT) == "1 de 1 série", "1 de 1 série")
+      check(SessionEngine.countText(done: 10, total: 12, logged: false, PT) == "10 de 12 séries", "10 de 12 séries")
+      check(SessionEngine.countText(done: 0, total: 1, logged: true, PT) == "0 de 1 série registrada", "registrada")
+      check(SessionEngine.countText(done: 3, total: 4, logged: true, PT) == "3 de 4 séries registradas", "registradas")
+      check(SessionEngine.countText(done: 1, total: 1, logged: false, EN) == "1 of 1 set", "EN one")
+      check(SessionEngine.countText(done: 2, total: 5, logged: true, EN) == "2 of 5 sets logged", "EN other")
     }
 
     run("HealthKit scopes equal plan §7.1") {

@@ -10,7 +10,6 @@ final class Connectivity: NSObject, WCSessionDelegate {
   var onInbound: ((Inbound) -> Void)?
   /// Called on the main queue once activated (flush unsent events, resend due ones).
   var onActivated: (() -> Void)?
-  private var unsent: [String] = []
 
   func activate() {
     guard WCSession.isSupported() else { return }
@@ -21,10 +20,25 @@ final class Connectivity: NSObject, WCSessionDelegate {
 
   private var activated: Bool { WCSession.isSupported() && WCSession.default.activationState == .activated }
 
-  /// Queues one event string; WatchConnectivity keeps it across launches and delivers in order.
+  /// Queues one event string; WatchConnectivity keeps it across launches and delivers in order. Before activation
+  /// nothing is buffered here: the persisted queue is re-transferred on activation (AppModel.activated).
   func send(_ json: String) {
-    guard activated else { unsent.append(json); return }
+    guard activated else { Log.code("wc.send.deferred"); return }
     WCSession.default.transferUserInfo(["freya_event": json])
+  }
+
+  /// Event strings WatchConnectivity still holds for delivery.
+  func outstandingEventJSON() -> Set<String> {
+    guard activated else { return [] }
+    return Set(WCSession.default.outstandingUserInfoTransfers.compactMap { $0.userInfo["freya_event"] as? String })
+  }
+
+  /// Wipe `all`: cancel every pending event transfer.
+  func cancelOutstanding() {
+    guard activated else { return }
+    let pending = WCSession.default.outstandingUserInfoTransfers.filter { $0.userInfo["freya_event"] != nil }
+    pending.forEach { $0.cancel() }
+    Log.count("wc.transfers.cancelled", pending.count)
   }
 
   /// At Encerrar: wakes Freya on the iPhone so queued userInfo is drained now (R2-23). Failure is ignored.
@@ -46,12 +60,7 @@ final class Connectivity: NSObject, WCSessionDelegate {
   func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {
     guard state == .activated else { Log.error("wc.activation.failed"); return }
     let context = session.receivedApplicationContext
-    DispatchQueue.main.async {
-      let pending = self.unsent
-      self.unsent = []
-      pending.forEach { session.transferUserInfo(["freya_event": $0]) }
-      self.onActivated?()
-    }
+    DispatchQueue.main.async { self.onActivated?() }
     handle(context, source: "context.stored")
   }
 

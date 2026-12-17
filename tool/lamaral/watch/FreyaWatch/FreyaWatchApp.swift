@@ -30,7 +30,7 @@ final class AppDelegate: NSObject, WKApplicationDelegate, UNUserNotificationCent
 
   /// The system relaunched Freya with a workout still active (R2-19).
   func handleActiveWorkoutRecovery() {
-    Task { @MainActor in await AppModel.shared.recoverWorkout() }
+    Task { @MainActor in await AppModel.shared.recoverWorkout(system: true) }
   }
 
   /// The iPhone's `startWatchApp(with:)` (stage-1 phone tile, stage-2 arrival automation) starts today's session.

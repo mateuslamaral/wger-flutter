@@ -97,19 +97,25 @@ final class WorkoutManager: NSObject, ObservableObject {
   func pause() { session?.pause() }
   func resume() { session?.resume() }
 
+  var hasSession: Bool { session != nil }
+  private var endTask: Task<Void, Never>?
+
   /// Encerrar: stops the session and the collection; the summary then saves or discards.
   func end(at date: Date) {
-    guard let s = session else { return }
-    s.end()
-    builder?.endCollection(withEnd: date) { ok, _ in
-      if !ok { Log.error("hk.endcollection.failed") }
+    guard let s = session, let b = builder, endTask == nil else { return }
+    if s.state == .running || s.state == .paused { s.end() }
+    endTask = Task {
+      do { try await b.endCollection(at: date) } catch { Log.error("hk.endcollection.failed") }
     }
     isRunning = false
   }
 
   /// Salvar no Saúde → finishWorkout (no metadata added); Não salvar → discardWorkout (W-D12: sets stay).
-  func finish(save: Bool) async {
+  /// The collection end is awaited first (also for a session recovered after Encerrar).
+  func finish(save: Bool, end date: Date) async {
     guard let b = builder else { reset(); return }
+    if endTask == nil { end(at: date) }
+    await endTask?.value
     if save {
       do { _ = try await b.finishWorkout(); Log.code("hk.saved") } catch { Log.error("hk.save.failed") }
     } else {
@@ -127,6 +133,7 @@ final class WorkoutManager: NSObject, ObservableObject {
   }
 
   private func reset() {
+    endTask = nil
     session = nil
     builder = nil
     isRunning = false

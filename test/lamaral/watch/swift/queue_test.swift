@@ -144,6 +144,16 @@ struct QueueTests {
       check(d.copy == nil && d.pendingCopy == nil && q.isEmpty && d.meta.wiped, "all: queue gone too")
     }
 
+    run("re-transfer after activation: entries WatchConnectivity does not hold") {
+      var q = EventQueue()
+      try q.enqueue(ev.open, ownerName: "Ana", now: t0)
+      try q.enqueue(ev.log1, ownerName: nil, now: t0)
+      try q.enqueue(ev.log2, ownerName: nil, now: t0)
+      let held: Set<String> = [q.entries[1].json]
+      check(q.notOutstanding(held).map(\.id) == [ev.open.id, ev.log2.id], "missing ones")
+      check(q.notOutstanding(Set(q.entries.map(\.json))).isEmpty, "all held → none")
+    }
+
     run("UUID v7: format, version, variant, monotonic within and across ms") {
       let clock = FakeClock(t0)
       let g = UUIDv7Generator(clock: clock.callAsFunction)

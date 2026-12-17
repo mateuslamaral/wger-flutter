@@ -206,7 +206,7 @@ public struct FieldSpec: Equatable {
 public enum Crown {
   public static let reps = FieldSpec(kind: .reps, label: "Repetições", min: 0, max: 100, step: 1)
   public static let seconds = FieldSpec(kind: .reps, label: "Tempo", min: 0, max: 3600, step: 5)
-  public static let minutes = FieldSpec(kind: .reps, label: "Tempo", min: 0, max: 60, step: 1)
+  public static let minutes = FieldSpec(kind: .reps, label: "Tempo", min: 0, max: 60, step: 0.5)
   public static let rir = FieldSpec(kind: .rir, label: "RIR", min: 0, max: 5, step: 0.5)
 
   public static func repsField(_ k: RepsKind) -> FieldSpec {
@@ -223,7 +223,8 @@ public enum Crown {
     let step = plateStep > 0 ? plateStep : 2.5
     switch k {
     case .kg: return FieldSpec(kind: .weight, label: "Peso (kg)", min: 0, max: 500, step: step)
-    case .lb: return FieldSpec(kind: .weight, label: "Peso (lb)", min: 0, max: 500, step: step)
+    // The copy's plateStep is the kg plate setting; lb steps by a 2 × 2,5 lb plate pair.
+    case .lb: return FieldSpec(kind: .weight, label: "Peso (lb)", min: 0, max: 500, step: 5)
     case .bodyweight: return FieldSpec(kind: .weight, label: "Carga extra", min: 0, max: 500, step: step)
     case .plates: return FieldSpec(kind: .weight, label: "Anilhas", min: 0, max: 50, step: 1)
     case .kmh, .mph: return FieldSpec(kind: .weight, label: "Velocidade", min: 0, max: 50, step: 0.5)

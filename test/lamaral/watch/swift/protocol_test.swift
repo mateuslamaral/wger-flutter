@@ -101,6 +101,26 @@ struct ProtocolTests {
       check((try? Inbound.parse("not json")) == nil, "garbage")
     }
 
+    run("review fixes: set type, duplicate keys/days, ack lastAckAt, 64 KiB cap") {
+      check(rejects("copy_basic") { firstPage($0)["type"] = "superslow" }, "unknown set type")
+      check(!rejects("copy_basic") { firstPage($0)["type"] = "dropset" }, "known set type")
+      check(rejects("copy_basic") {
+        let pages = (($0["days"] as! NSMutableArray)[0] as! NSMutableDictionary)["pages"] as! NSMutableArray
+        (pages[1] as! NSMutableDictionary)["key"] = (pages[0] as! NSDictionary)["key"]
+      }, "duplicate page key")
+      check(rejects("copy_basic") {
+        let days = $0["days"] as! NSMutableArray
+        (days[1] as! NSMutableDictionary)["dayId"] = (days[0] as! NSDictionary)["dayId"]
+      }, "duplicate dayId")
+      check(rejects("ack") { $0.removeObject(forKey: "lastAckAt") }, "ack without lastAckAt")
+      check(rejects("ack") { $0["lastAckAt"] = NSNull() }, "ack with null lastAckAt")
+      let base = fixture("copy_basic")
+      let n = base.utf8.count
+      let atCap = base + String(repeating: " ", count: Inbound.maxBytes - n)
+      check(atCap.utf8.count == 65536 && (try? Inbound.parse(atCap)) != nil, "exactly 64 KiB accepted")
+      check((try? Inbound.parse(atCap + " ")) == nil, "64 KiB + 1 byte rejected")
+    }
+
     run("events: fixtures parse and re-encode identically") {
       for name in ["event_session_open", "event_log_upsert", "event_session_close"] {
         let e = try JSONDecoder().decode(WatchEvent.self, from: Data(fixture(name).utf8))

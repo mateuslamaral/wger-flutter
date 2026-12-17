@@ -62,6 +62,12 @@ public struct EventQueue: Codable, Equatable {
     return out
   }
 
+  /// Entries whose JSON is not among WatchConnectivity's outstanding transfers: re-transferred after activation
+  /// (an event created before activation was only queued here).
+  public func notOutstanding(_ outstanding: Set<String>) -> [QueueEntry] {
+    entries.filter { !outstanding.contains($0.json) }
+  }
+
   public mutating func removeAll() { entries = []; owner = nil; ownerName = nil }
 }
 

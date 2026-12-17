@@ -188,6 +188,7 @@ public struct Page: Codable, Equatable {
     }
     slotEntryId = try o.int("slotEntryId"); slotIndex = try o.int("slotIndex"); isSuperset = try o.bool("isSuperset")
     type = try o.str("type", max: 20)
+    guard Page.types.contains(type) else { throw FreyaParseError.badValue("type") }
     exerciseId = try o.int("exerciseId"); exerciseName = try o.str("exerciseName")
     setNr = try o.int("setNr"); setsTotal = try o.int("setsTotal")
     reps = try o.numOpt("reps"); repsMax = try o.numOpt("repsMax"); repsUnitId = try o.int("repsUnitId")
@@ -221,6 +222,7 @@ public struct Day: Codable, Equatable {
     let o = try StrictObject(d, required: ["dayId", "name", "iteration", "isRest", "pages"])
     dayId = try o.int("dayId"); name = try o.str("name"); iteration = try o.int("iteration")
     isRest = try o.bool("isRest"); pages = try o.obj("pages", [Page].self)
+    guard Set(pages.map(\.key)).count == pages.count else { throw FreyaParseError.badValue("pages.key") }
   }
   public func encode(to e: Encoder) throws {
     var w = StrictWriter(e)
@@ -332,6 +334,7 @@ public struct WatchCopy: Codable, Equatable {
     ownerName = try o.str("ownerName", max: 64)
     updatedAt = try o.date("updatedAt"); zone = try o.str("zone", max: 64); locale = try o.str("locale", max: 16)
     routine = try o.objOpt("routine", RoutineRef.self); days = try o.obj("days", [Day].self)
+    guard Set(days.map(\.dayId)).count == days.count else { throw FreyaParseError.badValue("days.dayId") }
     today = try o.objOpt("today", TodayRef.self); week = try o.obj("week", Week.self)
     days7 = try o.obj("days7", [Day7].self); plateStep = try o.num("plateStep")
     guard plateStep > 0, plateStep <= 50 else { throw FreyaParseError.badValue("plateStep") }
@@ -369,16 +372,17 @@ public struct WipeCommand: Codable, Equatable {
 
 public struct AckCommand: Codable, Equatable {
   public var acked: [Ack]
-  public var lastAckAt: Date?
+  /// Required (PROTOCOL §3): an ack is only sent after a server-confirmed ack.
+  public var lastAckAt: Date
   public var review: Int
   public init(from d: Decoder) throws {
-    let o = try StrictObject(d, required: ["v", "kind", "acked", "review"], optional: ["lastAckAt"])
+    let o = try StrictObject(d, required: ["v", "kind", "acked", "lastAckAt", "review"])
     try o.expectVersion(); try o.expect("kind", "ack")
-    acked = try o.obj("acked", [Ack].self); lastAckAt = try o.dateOpt("lastAckAt"); review = try o.int("review")
+    acked = try o.obj("acked", [Ack].self); lastAckAt = try o.date("lastAckAt"); review = try o.int("review")
   }
   public func encode(to e: Encoder) throws {
     var w = StrictWriter(e)
-    try w.put("v", 1); try w.put("kind", "ack"); try w.put("acked", acked); try w.dateOpt("lastAckAt", lastAckAt)
+    try w.put("v", 1); try w.put("kind", "ack"); try w.put("acked", acked); try w.date("lastAckAt", lastAckAt)
     try w.put("review", review)
   }
 }
@@ -389,13 +393,14 @@ public enum Inbound: Equatable {
   case wipe(WipeCommand)
   case ack(AckCommand)
 
+  /// PROTOCOL §1 size guard: the encoded string is at most 64 KiB.
   public static let maxBytes = 64 * 1024
 
   private struct KindPeek: Decodable { let kind: String }
 
   public static func parse(_ json: String) throws -> Inbound {
     let data = Data(json.utf8)
-    guard data.count <= maxBytes + 1024 else { throw FreyaParseError.badValue("size") }
+    guard data.count <= maxBytes else { throw FreyaParseError.badValue("size") }
     let dec = JSONDecoder()
     let kind: String
     do { kind = try dec.decode(KindPeek.self, from: data).kind } catch { throw FreyaParseError.notJSON }

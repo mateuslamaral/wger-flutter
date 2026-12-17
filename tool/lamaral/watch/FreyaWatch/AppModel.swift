@@ -62,7 +62,7 @@ final class AppModel: ObservableObject {
     if applyDebugLaunchArguments() { return }
     #endif
     wc.onInbound = { [weak self] in self?.receive($0) }
-    wc.onActivated = { [weak self] in self?.resendDue() }
+    wc.onActivated = { [weak self] in self?.activated() }
     wc.activate()
     Task { await recoverWorkout() }
     writeSnapshot()
@@ -77,18 +77,36 @@ final class AppModel: ObservableObject {
     writeSnapshot()
   }
 
-  /// At every launch and from `handleActiveWorkoutRecovery()` (R2-19).
-  func recoverWorkout() async {
-    guard !demo, !recovering else { return }
-    if workout.isRunning { return }
+  /// At every launch (`system: false`) and from `handleActiveWorkoutRecovery()` (`system: true`) (R2-19).
+  /// A launch that finds nothing waits for a late system recovery and only then starts a replacement workout at the
+  /// Freya session's start date; it never runs a second HKWorkoutSession next to a recoverable one.
+  func recoverWorkout(system: Bool = false) async {
+    guard !demo else { return }
+    if workout.hasSession { if system { adoptRecovered() }; return }
+    if await workout.recover() { adoptRecovered(); return }
+    guard !system, !recovering, let s = session, s.phase != .ended else { return }
     recovering = true
     defer { recovering = false }
-    let recovered = await workout.recover()
-    guard var s = session, s.phase != .ended else {
-      if recovered { workout.endDiscarding(); Log.code("hk.orphan.ended") }
+    try? await Task.sleep(nanoseconds: 5_000_000_000)
+    if workout.hasSession { return }  // adopted by the system path meanwhile
+    if await workout.recover() { adoptRecovered(); return }
+    guard var s2 = session, s2.phase != .ended, !workout.hasSession else { return }
+    workout.start(at: s2.session.start)
+    s2.recovered = true
+    commit(s2)
+    scheduleRest()
+    Log.code("hk.restarted")
+  }
+
+  /// A recovered HealthKit session: resumes the Freya session (id from Freya's own state), or keeps the builder for
+  /// the summary when Encerrar already ran (Salvar must still save it), or ends an orphan without saving.
+  private func adoptRecovered() {
+    guard var s = session else { workout.endDiscarding(); Log.code("hk.orphan.ended"); return }
+    if s.phase == .ended {
+      workout.end(at: s.session.end ?? now)
+      Log.code("hk.recovered.summary")
       return
     }
-    if !recovered { workout.start(at: now) }
     s.recovered = true
     commit(s)
     scheduleRest()
@@ -120,8 +138,7 @@ final class AppModel: ObservableObject {
     guard session == nil, let copy = data.copy,
           let started = try? SessionEngine.start(copy: copy, dayId: dayId, now: now, ids: ids.next) else { return }
     let (s, e) = started
-    commit(s)
-    emit(e)
+    record(e, s)
     if !demo {
       workout.start(at: s.session.start)
       RestAlert.requestAuthorization()
@@ -138,8 +155,7 @@ final class AppModel: ObservableObject {
   func log(_ values: SetValues) {
     guard var s = session else { return }
     let e = SessionEngine.log(&s, values: values, now: now, ids: ids.next)
-    commit(s)
-    emit(e)
+    record(e, s)
     if !demo { WKInterfaceDevice.current().play(.success) }
     scheduleRest()
   }
@@ -150,10 +166,10 @@ final class AppModel: ObservableObject {
   func skipExercise() { mutate { SessionEngine.skipExercise(&$0, now: now) }; cancelRest() }
   func startHold() { mutate { SessionEngine.startHold(&$0, now: now) } }
 
+  /// Logs the running hold on its own page (Core finds it by key, even after a swipe away).
   func finishHold(at date: Date? = nil) {
     guard var s = session, let e = SessionEngine.finishHold(&s, now: date ?? now, ids: ids.next) else { return }
-    commit(s)
-    emit(e)
+    record(e, s)
     if !demo { WKInterfaceDevice.current().play(.success) }
     scheduleRest()
   }
@@ -177,8 +193,7 @@ final class AppModel: ObservableObject {
   func endWorkout() {
     guard var s = session, s.phase != .ended else { return }
     let e = SessionEngine.end(&s, now: now)
-    commit(s)
-    emit(e)
+    record(e, s)
     cancelRest()
     if !demo {
       workout.end(at: s.session.end ?? now)
@@ -192,7 +207,7 @@ final class AppModel: ObservableObject {
     guard session?.phase == .ended else { return }
     if !demo {
       data.meta.hrMissing = !workout.sawHeartRate
-      await workout.finish(save: saveToHealth)
+      await workout.finish(save: saveToHealth, end: session?.session.end ?? now)
     }
     session = nil
     if !demo { files?.delete(File.session) }
@@ -239,6 +254,8 @@ final class AppModel: ObservableObject {
     case .acksApplied(let n): Log.count("wc.acks", n)
     case .wiped(let plan):
       Log.code("wc.wipe")
+      // The old account's sets must not reach the next account: drop WatchConnectivity's pending transfers too.
+      if plan.deleteQueue, !demo { wc.cancelOutstanding() }
       if plan.endSessionDiscarding, session != nil {
         if !demo { workout.endDiscarding() }
         cancelRest()
@@ -251,9 +268,21 @@ final class AppModel: ObservableObject {
     writeSnapshot()
   }
 
-  private func resendDue() {
+  /// After WCSession activation: re-transfer every queued event WatchConnectivity does not hold (events created
+  /// before activation were only queued), then the 24 h resends.
+  private func activated() {
+    guard !demo else { return }
+    let outstanding = wc.outstandingEventJSON()
+    let missing = queue.notOutstanding(outstanding)
+    missing.forEach { wc.send($0.json) }
+    if !missing.isEmpty { Log.count("queue.retransferred", missing.count) }
+    resendDue(skipping: outstanding.union(missing.map(\.json)))
+  }
+
+  private func resendDue(skipping: Set<String>? = nil) {
     guard !demo, let qs = queueStore else { return }
-    let due = (try? qs.dueForResend()) ?? []
+    let skip = skipping ?? wc.outstandingEventJSON()
+    let due = ((try? qs.dueForResend()) ?? []).filter { !skip.contains($0.json) }
     queue = qs.queue
     due.forEach { wc.send($0.json) }
     if !due.isEmpty { Log.count("queue.resent", due.count) }
@@ -273,17 +302,31 @@ final class AppModel: ObservableObject {
     do { try files?.save(s, to: File.session, protection: .untilFirstUnlock) } catch { Log.error("session.write.failed") }
   }
 
-  private func emit(_ e: WatchEvent) {
-    guard let qs = queueStore, !demo else {
-      if demo { _ = try? queue.enqueue(e, ownerName: data.copy?.ownerName, now: now) }
+  /// Enqueue (persist) first, send always, then save the state (SessionEngine.record, host-tested).
+  private func record(_ e: WatchEvent, _ s: SessionState) {
+    if demo {
+      _ = try? queue.enqueue(e, ownerName: data.copy?.ownerName, now: now)
+      session = s
       return
     }
-    do {
-      let entry = try qs.enqueue(e, ownerName: data.copy?.ownerName)
-      queue = qs.queue
-      wc.send(entry.json)
-    } catch {
-      Log.error("queue.write.failed")
+    let failures = SessionEngine.record(e, state: s, enqueue: { ev in
+      guard let qs = self.queueStore else {
+        _ = try? self.queue.enqueue(ev, ownerName: self.data.copy?.ownerName, now: self.now)
+        throw CocoaError(.fileNoSuchFile)
+      }
+      defer { self.queue = qs.queue }
+      return try qs.enqueue(ev, ownerName: self.data.copy?.ownerName).json
+    }, send: { self.wc.send($0) }, save: { st in
+      self.session = st
+      guard let f = self.files else { throw CocoaError(.fileNoSuchFile) }
+      try f.save(st, to: File.session, protection: .untilFirstUnlock)
+    })
+    for f in failures {
+      switch f {
+      case "queue.write.failed": Log.error("queue.write.failed")
+      case "event.encode.failed": Log.error("event.encode.failed")
+      default: Log.error("session.write.failed")
+      }
     }
   }
 

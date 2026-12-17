@@ -27,25 +27,50 @@ struct SessionView: View {
   }
 }
 
-/// `♥ 128 bpm · 12:04` (HR denied or no sample → `— bpm`); Always-On drops nothing here (timer + HR are allowed).
+/// Session header helpers: elapsed clock (pauses excluded) and the header row.
 @MainActor
 struct SessionHeader {
-  static func text(_ m: AppModel, _ s: SessionState, elapsed: Bool = true) -> Text {
-    let hr = m.heartRate.map { m.L.t("%lld bpm", Int($0.rounded())) } ?? m.L.t("— bpm")
-    let heart = Text("♥").foregroundStyle(Theme.crimsonText)
-    if elapsed { return Text("\(heart) \(hr) · \(elapsedText(m, s))").foregroundStyle(.white) }
-    return Text("\(heart) \(hr)").foregroundStyle(.white)
-  }
-
   static func elapsedText(_ m: AppModel, _ s: SessionState) -> Text {
     let e = SessionEngine.elapsed(s, now: m.now)
     if s.isPaused || s.phase == .ended || m.demo { return Text(clock(e)) }
     return Text(timerInterval: m.now.addingTimeInterval(-e)...Date.distantFuture, countsDown: false)
   }
 
+  /// VoiceOver: `128 batimentos por minuto, 12 minutos` (no symbol names read out).
+  static func accessibility(_ m: AppModel, _ s: SessionState, elapsed: Bool) -> String {
+    let hr = m.heartRate.map { m.L.t("%lld batimentos por minuto", Int($0.rounded())) }
+      ?? m.L.t("Frequência cardíaca indisponível")
+    guard elapsed else { return hr }
+    return "\(hr), \(m.L.t("%lld minutos", Int(SessionEngine.elapsed(s, now: m.now) / 60)))"
+  }
+
   static func clock(_ t: TimeInterval) -> String {
     let s = Int(t)
     return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+  }
+}
+
+/// `♥ 128 bpm · 12:04` as the first content row (not the navigation title, which runs under the ⋯ button):
+/// crimson SF Symbol heart, `— bpm` without a sample; one VoiceOver element.
+struct SessionHeaderRow: View {
+  @EnvironmentObject private var m: AppModel
+  let s: SessionState
+  var elapsed = true
+  var body: some View {
+    HStack(spacing: 4) {
+      Image(systemName: "heart.fill").foregroundStyle(Theme.crimsonText)
+      Text(m.heartRate.map { m.L.t("%lld bpm", Int($0.rounded())) } ?? m.L.t("— bpm"))
+      if elapsed {
+        Text("·")
+        SessionHeader.elapsedText(m, s)
+      }
+    }
+    .font(.footnote.weight(.semibold))
+    .monospacedDigit()
+    .lineLimit(1)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(SessionHeader.accessibility(m, s, elapsed: elapsed))
   }
 }
 
@@ -74,6 +99,7 @@ struct ControlsPage: View {
     if let s = m.session {
       ScrollView {
         VStack(spacing: Theme.stackSpacing) {
+          SessionHeaderRow(s: s)
           Button { m.askEnd() } label: { Label(m.L.t("Encerrar"), systemImage: "xmark") }
             .freyaButton()
           Button { m.togglePause() } label: {
@@ -85,9 +111,7 @@ struct ControlsPage: View {
           Button { m.lock() } label: { Label(m.L.t("Bloquear"), systemImage: "drop.fill") }
             .freyaButton(.secondary)
         }
-        .padding(.top, 6)
       }
-      .navigationTitle(SessionHeader.text(m, s))
     }
   }
 }
@@ -176,6 +200,7 @@ struct SetPageView: View {
       let timed = SessionEngine.isTimed(s, at: index)
       ScrollView {
         VStack(alignment: .leading, spacing: 4) {
+          SessionHeaderRow(s: s, elapsed: !dim)
           if s.recovered && index == s.index { Tag(text: m.L.t("Treino retomado"), icon: "arrow.counterclockwise") }
           if !dim {
             if p.isWarmup { Tag(text: m.L.t("Aquecimento"), icon: "flame.fill") }
@@ -226,7 +251,6 @@ struct SetPageView: View {
           .padding(.top, 4)
         }
       }
-      .navigationTitle(SessionHeader.text(m, s, elapsed: !dim))
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
           Button { menu = true } label: { Image(systemName: "ellipsis").foregroundStyle(.white) }
@@ -341,6 +365,7 @@ struct HoldView: View {
       let target = SessionEngine.holdTarget(s, at: index)
       ScrollView {
       VStack(alignment: .leading, spacing: 4) {
+        SessionHeaderRow(s: s, elapsed: !dim)
         if !dim { Text(p.exerciseName).font(.title3.bold()).lineLimit(1) }
         SetCounter(s: s, index: index)
         Group {
@@ -361,7 +386,6 @@ struct HoldView: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       }
-      .navigationTitle(SessionHeader.text(m, s, elapsed: !dim))
       .task(id: hold.start) {
         guard let target, !m.demo else { return }
         let wait = hold.start.addingTimeInterval(target).timeIntervalSinceNow

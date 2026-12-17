@@ -152,6 +152,50 @@ struct SessionTests {
       check(!t.recovered, "banner gone")
     }
 
+    run("hold: clamped to 3600 s, logged on its own page after a swipe away") {
+      var t = try SessionEngine.start(copy: c, dayId: 11, now: t0, ids: ids.next).0
+      SessionEngine.select(&t, index: 8)
+      SessionEngine.startHold(&t, now: at(100))
+      SessionEngine.select(&t, index: 2)  // swiped to another set, then Parar
+      let e = SessionEngine.finishHold(&t, now: at(100 + 2 * 3600), ids: ids.next)
+      check(e?.log?.pageKey == "105:1", "logged on the hold page", "\(String(describing: e?.log?.pageKey))")
+      check(e?.log?.repetitions == 3600, "clamped to the Crown max", "\(String(describing: e?.log?.repetitions))")
+      check(t.logs["102:2"] == nil && t.hold == nil, "other page untouched, hold cleared")
+    }
+
+    run("hold in minutes: snapped to the 0,5 min Crown step") {
+      var cm = c
+      cm.days[0].pages[8].repsUnitId = 4
+      cm.days[0].pages[8].reps = 2
+      var t = try SessionEngine.start(copy: cm, dayId: 11, now: t0, ids: ids.next).0
+      SessionEngine.select(&t, index: 8)
+      check(SessionEngine.holdTarget(t, at: 8) == 120, "2 min target")
+      SessionEngine.startHold(&t, now: at(0))
+      let e = SessionEngine.finishHold(&t, now: at(100), ids: ids.next)  // 1,67 min
+      check(e?.log?.repetitions == 1.5, "1,5 min", "\(String(describing: e?.log?.repetitions))")
+      SessionEngine.skipRest(&t)
+      SessionEngine.select(&t, index: 8)
+      SessionEngine.startHold(&t, now: at(200))
+      check(SessionEngine.finishHold(&t, now: at(200 + 5 * 3600), ids: ids.next)?.log?.repetitions == 60, "60 min max")
+    }
+
+    run("record: enqueue first, send always, then save") {
+      let (st, e) = try SessionEngine.start(copy: c, dayId: 11, now: t0, ids: ids.next)
+      var calls: [String] = []
+      var f = SessionEngine.record(e, state: st, enqueue: { _ in calls.append("enqueue"); return "Q" },
+                                   send: { calls.append("send:\($0)") }, save: { _ in calls.append("save") })
+      check(calls == ["enqueue", "send:Q", "save"] && f.isEmpty, "order", "\(calls)")
+      calls = []
+      struct Boom: Error {}
+      f = SessionEngine.record(e, state: st, enqueue: { _ in calls.append("enqueue"); throw Boom() },
+                               send: { calls.append("send:\($0 == (try? e.json()) ? "event" : "?")") },
+                               save: { _ in calls.append("save") })
+      check(calls == ["enqueue", "send:event", "save"], "queue write failed: still sent and saved", "\(calls)")
+      check(f == ["queue.write.failed"], "failure code", "\(f)")
+      f = SessionEngine.record(e, state: st, enqueue: { _ in "Q" }, send: { _ in }, save: { _ in throw Boom() })
+      check(f == ["session.write.failed"], "save failure code")
+    }
+
     run("state survives a Codable round trip (crash recovery)") {
       let data = try JSONEncoder().encode(s)
       let back = try JSONDecoder().decode(SessionState.self, from: data)
