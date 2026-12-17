@@ -120,6 +120,46 @@ extension AppModel {
 }
 
 /// Preview host: a fresh model in fixture mode for one screen.
+/// DEBUG screenshot board: the four complication families (idle | running | dimmed) rendered with the widget's own
+/// `ComplicationView` from the sample snapshot, at the Ultra 49 mm slot sizes. In an app the corner's curved
+/// `widgetLabel` and the accessory background do not render: the corner label is drawn flat under the centre here.
+/// Launch: `-FreyaFixture copy_basic -FreyaComplications idle|running|dimmed|dimmed-idle`.
+struct ComplicationBoard: View {
+  let mode: String
+  private let L = BundleLocalizer()
+
+  private var entry: ComplicationEntry {
+    let copy = AppModel.fixtureCopy() ?? AppModel.fixtureCopy("copy_basic")!
+    var snap = ComplicationSnapshot.make(copy: copy, queue: EventQueue(), running: nil)
+    if mode == "running" || mode == "dimmed" { snap.session = .init(start: Date().addingTimeInterval(-754), dayName: copy.days[0].name) }
+    snap.days7[0].date = String(ISO8601DateFormatter.string(from: Date(), timeZone: .current,
+                                                            formatOptions: [.withFullDate]))
+    return ComplicationTimeline.build(snap, now: Date(), tz: .current).entries[0]
+  }
+
+  var body: some View {
+    let e = entry
+    let dim = mode.hasPrefix("dimmed")
+    VStack(alignment: .leading, spacing: 8) {
+      ComplicationView(entry: e, family: .accessoryRectangular, forceDimmed: dim)
+        .frame(width: 186, height: 86).padding(6)
+        .background(RoundedRectangle(cornerRadius: 14).strokeBorder(.gray.opacity(0.5)))
+      HStack(alignment: .top, spacing: 18) {
+        ComplicationView(entry: e, family: .accessoryCircular, forceDimmed: dim).frame(width: 50, height: 50)
+        VStack(spacing: 2) {
+          ComplicationView(entry: e, family: .accessoryCorner, forceDimmed: dim).frame(width: 44, height: 32)
+          Text(verbatim: ComplicationText.cornerLabel(e, dimmed: dim, L).text).font(.footnote)
+            .foregroundStyle(Theme.secondary)
+        }
+      }
+      ComplicationView(entry: e, family: .accessoryInline, forceDimmed: dim).font(.footnote).lineLimit(1)
+    }
+    .opacity(dim ? Theme.dimOpacity : 1)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .padding(.top, 24)
+  }
+}
+
 struct PreviewScreen: View {
   @StateObject private var model: AppModel
   init(_ screen: DebugScreen, dim: Bool = false) {

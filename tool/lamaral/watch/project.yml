@@ -1,4 +1,4 @@
-# Freya Apple Watch app, stage 1 (health runbooks/freya-watch-complications-PLAN.md v5 §6). Generated project:
+# Freya Apple Watch app, stages 1–2 (health runbooks/freya-watch-complications-PLAN.md v5 §6). Generated project:
 # `xcodegen generate` (tool/lamaral/checks/watch.sh fails when FreyaWatch.xcodeproj is out of sync with this file).
 # Versions come from the command line (MARKETING_VERSION / CURRENT_PROJECT_VERSION, release.sh path (a)).
 name: FreyaWatch
@@ -20,6 +20,8 @@ targets:
     sources:
       - path: FreyaWatch
       - path: FreyaWatchCore
+      # Shared with the widget extension: the DEBUG screenshot board renders the real complication views.
+      - path: FreyaWatchWidgets/ComplicationViews.swift
       # Sample-data fixture for DEBUG previews/screenshots only; excluded from Release below.
       - path: ../../../test/lamaral/watch/fixtures/copy_basic.json
         buildPhase: resources
@@ -39,3 +41,33 @@ targets:
       configs:
         Release:
           EXCLUDED_SOURCE_FILE_NAMES: copy_basic.json
+    dependencies:
+      - target: FreyaWatchWidgets
+        embed: true
+      - sdk: WidgetKit.framework
+      - sdk: AppIntents.framework
+  # Complications (plan v5 §2.2, W-F6): WidgetKit extension embedded in FreyaWatch.app/PlugIns, App Group only.
+  FreyaWatchWidgets:
+    type: app-extension
+    platform: watchOS
+    sources:
+      - path: FreyaWatchWidgets
+      - path: FreyaWatchCore
+      - path: FreyaWatch/Theme.swift
+      - path: FreyaWatch/Localizable.xcstrings
+    dependencies:
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.lamaral.wger.watchkitapp.widgets
+        PRODUCT_NAME: FreyaWatchWidgets
+        INFOPLIST_FILE: FreyaWatchWidgets/Info.plist
+        CODE_SIGN_ENTITLEMENTS: FreyaWatchWidgets/FreyaWatchWidgets.entitlements
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "4"
+        ENABLE_PREVIEWS: YES
+        SKIP_INSTALL: YES
+        LOCALIZATION_PREFERS_STRING_CATALOGS: YES
+        SWIFT_EMIT_LOC_STRINGS: NO
+        APPLICATION_EXTENSION_API_ONLY: YES

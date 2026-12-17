@@ -338,6 +338,17 @@
         }
       }
     },
+    "Abra a Freya no iPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Freya on iPhone"
+          }
+        }
+      }
+    },
     "Abra a Freya no iPhone para começar": {
       "extractionState": "manual",
       "localizations": {
@@ -642,6 +653,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Today"
+          }
+        }
+      }
+    },
+    "Hoje · %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today · %@"
           }
         }
       }
@@ -1130,6 +1152,17 @@
         }
       }
     },
+    "Treino": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workout"
+          }
+        }
+      }
+    },
     "Treino de hoje": {
       "extractionState": "manual",
       "localizations": {
@@ -1141,6 +1174,17 @@
         }
       }
     },
+    "Treino de hoje e treinos da semana": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today's workout and this week's count"
+          }
+        }
+      }
+    },
     "Treino retomado": {
       "extractionState": "manual",
       "localizations": {
@@ -1148,6 +1192,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Workout resumed"
+          }
+        }
+      }
+    },
+    "Treino · %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workout · %@"
           }
         }
       }

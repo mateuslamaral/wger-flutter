@@ -3,6 +3,7 @@
 import Combine
 import Foundation
 import WatchKit
+import WidgetKit
 
 @MainActor
 final class AppModel: ObservableObject {
@@ -75,6 +76,7 @@ final class AppModel: ObservableObject {
     await workout.requestAuthorization()
     resendDue()
     writeSnapshot()
+    reloadComplications()
   }
 
   /// At every launch (`system: false`) and from `handleActiveWorkoutRecovery()` (`system: true`) (R2-19).
@@ -140,10 +142,21 @@ final class AppModel: ObservableObject {
     let (s, e) = started
     record(e, s)
     if !demo {
+      data.meta.noteStart(s.session.start, tz: .current)
+      persistMeta()
+    }
+    if !demo {
       workout.start(at: s.session.start)
       RestAlert.requestAuthorization()
     }
     writeSnapshot()
+    reloadComplications()
+  }
+
+  /// Action button `FreyaStartWorkoutIntent`: today's session, or nothing when a session already runs (W-F7).
+  func startFromIntent() {
+    guard session == nil else { Log.code("intent.start.running"); return }
+    startToday()
   }
 
   /// `handle(_ workoutConfiguration:)` (phone `startWatchApp`) and the Hoje button.
@@ -200,6 +213,7 @@ final class AppModel: ObservableObject {
       wc.nudge()
     }
     writeSnapshot()
+    reloadComplications()
   }
 
   /// Summary: `Salvar no Saúde` / `Não salvar` (sets are kept either way, W-D12).
@@ -214,6 +228,7 @@ final class AppModel: ObservableObject {
     if data.applyPendingCopy() { persistCopy() }
     persistMeta()
     writeSnapshot()
+    reloadComplications()
   }
 
   // MARK: rest alert
@@ -241,6 +256,7 @@ final class AppModel: ObservableObject {
   func receive(_ msg: Inbound) {
     var q = queue
     let effect = data.receive(msg, queue: &q, sessionRunning: session != nil)
+    var wiped = false
     if let qs = queueStore {
       do { try qs.mutate { $0 = q } } catch { Log.error("queue.write.failed") }
       queue = qs.queue
@@ -263,9 +279,12 @@ final class AppModel: ObservableObject {
         files?.delete(File.session)
       }
       persistCopy()
+      wiped = true
     }
     persistMeta()
     writeSnapshot()
+    // A wipe removes the snapshot: reload so the face drops the old account's day names now (privacy over budget).
+    if wiped { reloadComplications() }
   }
 
   /// After WCSession activation: re-transfer every queued event WatchConnectivity does not hold (events created
@@ -355,10 +374,16 @@ final class AppModel: ObservableObject {
       if !(files?.exists(File.copy) ?? false) { store.delete(ComplicationSnapshot.fileName) }
       return
     }
-    let snap = ComplicationSnapshot.make(copy: copy, queue: queue, running: session)
+    let snap = ComplicationSnapshot.make(copy: copy, queue: queue, running: session, usualHour: data.meta.usualHour)
     do { try store.write(try snap.data(), to: ComplicationSnapshot.fileName, protection: .untilFirstUnlock) } catch {
       Log.error("snapshot.write.failed")
     }
+  }
+
+  /// Complication reloads: app foreground, session start and end only (plus a wipe); budgeted in the background.
+  private func reloadComplications() {
+    guard !demo else { return }
+    WidgetCenter.shared.reloadTimelines(ofKind: ComplicationTimeline.kind)
   }
 
   #if DEBUG

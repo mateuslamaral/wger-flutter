@@ -13,8 +13,15 @@ struct FreyaWatchApp: App {
 
   var body: some Scene {
     WindowGroup {
-      RootView()
-        .environmentObject(model)
+      #if DEBUG
+      if let mode = UserDefaults.standard.string(forKey: "FreyaComplications") {
+        ComplicationBoard(mode: mode)
+      } else {
+        RootView().environmentObject(model)
+      }
+      #else
+      RootView().environmentObject(model)
+      #endif
     }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { Task { await model.becameActive() } }

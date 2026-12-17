@@ -27,7 +27,27 @@ public struct WatchMeta: Codable, Equatable {
   public var review = 0
   /// The last session had no heart-rate sample (HealthKit read denied or not granted yet).
   public var hrMissing = false
+  /// Local start hours (0–23) of the last 3 sessions started here: the Smart Stack's usual gym time (stage 2).
+  public var recentStartHours: [Int] = []
   public init() {}
+
+  public init(from d: Decoder) throws {
+    let c = try d.container(keyedBy: CodingKeys.self)
+    wiped = try c.decodeIfPresent(Bool.self, forKey: .wiped) ?? false
+    lastAckAt = try c.decodeIfPresent(Date.self, forKey: .lastAckAt)
+    review = try c.decodeIfPresent(Int.self, forKey: .review) ?? 0
+    hrMissing = try c.decodeIfPresent(Bool.self, forKey: .hrMissing) ?? false
+    recentStartHours = (try c.decodeIfPresent([Int].self, forKey: .recentStartHours) ?? []).filter { (0...23).contains($0) }
+  }
+
+  public mutating func noteStart(_ date: Date, tz: TimeZone) {
+    var cal = Calendar(identifier: .gregorian)
+    cal.timeZone = tz
+    recentStartHours = Array((recentStartHours + [cal.component(.hour, from: date)]).suffix(3))
+  }
+
+  /// The median of the last 3 start hours; nil until 3 sessions were started here (no relevance before that).
+  public var usualHour: Int? { recentStartHours.count == 3 ? recentStartHours.sorted()[1] : nil }
 }
 
 public enum InboundEffect: Equatable {
@@ -180,10 +200,17 @@ public enum Home {
 
 // MARK: - Complication snapshot (§2.2/§3.1; weight-free by construction, W-F3 allow-list)
 
-public struct ComplicationSnapshot: Encodable, Equatable {
-  public struct Running: Encodable, Equatable {
+/// The weight-free file the complications read (W-F6): day names, the week count, the running session's start and day
+/// name, the usual start hour. No exercise names, sets, reps or weights. Strict both ways (allow-listed keys).
+public struct ComplicationSnapshot: Codable, Equatable {
+  public struct Running: Codable, Equatable {
     public var start: Date
     public var dayName: String
+    public init(start: Date, dayName: String) { self.start = start; self.dayName = dayName }
+    public init(from d: Decoder) throws {
+      let o = try StrictObject(d, required: ["start", "dayName"])
+      start = try o.date("start"); dayName = try o.str("dayName")
+    }
     public func encode(to e: Encoder) throws {
       var w = StrictWriter(e); try w.date("start", start); try w.put("dayName", dayName)
     }
@@ -192,24 +219,49 @@ public struct ComplicationSnapshot: Encodable, Equatable {
   public var days7: [Day7]
   public var week: Week
   public var session: Running?
+  /// Local hour (0–23) around which the Smart Stack raises the rectangular widget; nil = no relevance.
+  public var usualHour: Int?
+
+  public init(owner: String, days7: [Day7], week: Week, session: Running?, usualHour: Int? = nil) {
+    self.owner = owner; self.days7 = days7; self.week = week; self.session = session; self.usualHour = usualHour
+  }
+
+  public init(from d: Decoder) throws {
+    let o = try StrictObject(d, required: ["v", "owner", "days7", "week"], optional: ["session", "usualHour"])
+    guard try o.int("v") == 1 else { throw FreyaParseError.badValue("v") }
+    owner = try o.str("owner", max: 24)
+    days7 = try o.obj("days7", [Day7].self)
+    guard days7.count <= 7 else { throw FreyaParseError.badValue("days7") }
+    week = try o.obj("week", Week.self)
+    session = try o.objOpt("session", Running.self)
+    usualHour = try o.intOpt("usualHour")
+    if let h = usualHour, !(0...23).contains(h) { throw FreyaParseError.badValue("usualHour") }
+  }
+
+  public static func decode(_ data: Data) -> ComplicationSnapshot? {
+    let dec = JSONDecoder()
+    return try? dec.decode(ComplicationSnapshot.self, from: data)
+  }
 
   public static let appGroup = "group.org.lamaral.wger.watch"
   public static let fileName = "complication.json"
   /// Every key the snapshot may contain, at any level.
   public static let allowedKeys: Set<String> = ["v", "owner", "days7", "date", "dayName", "isRest", "week", "done",
-                                                "target", "session", "start"]
+                                                "target", "session", "start", "usualHour"]
 
   /// `N/M treinos` = the phone's count plus sessions finished here and not yet confirmed.
-  public static func make(copy: WatchCopy, queue: EventQueue, running: SessionState?) -> ComplicationSnapshot {
+  public static func make(copy: WatchCopy, queue: EventQueue, running: SessionState?,
+                          usualHour: Int? = nil) -> ComplicationSnapshot {
     let week = Week(done: copy.week.done + queue.unconfirmedClosedSessions, target: copy.week.target)
     let run = running.flatMap { $0.phase == .ended ? nil : Running(start: $0.session.start, dayName: $0.dayName) }
-    return ComplicationSnapshot(owner: copy.owner, days7: copy.days7, week: week, session: run)
+    return ComplicationSnapshot(owner: copy.owner, days7: copy.days7, week: week, session: run, usualHour: usualHour)
   }
 
   public func encode(to e: Encoder) throws {
     var w = StrictWriter(e)
     try w.put("v", 1); try w.put("owner", owner); try w.put("days7", days7); try w.put("week", week)
     if let session { try w.put("session", session) }
+    if let usualHour { try w.put("usualHour", usualHour) }
   }
 
   public func data() throws -> Data {

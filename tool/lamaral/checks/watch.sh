@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Checks for the Freya Apple Watch app, stage 1 (health runbooks/freya-watch-complications-PLAN.md v5 §7.1, §12).
+# Checks for the Freya Apple Watch app + complications, stages 1–2 (health runbooks/freya-watch-complications-PLAN.md
+# v5 §2.2, §6, §7.1, §12; security review W-F6, W-F7).
 # 1. FreyaWatchCore host tests (test/lamaral/watch/swift/*_test.swift, same convention as test.sh mode_swift)
 # 2. static rules: Core is Foundation-only, logging rule, HealthKit scopes only via HealthScopes, plist/entitlements
 # 3. xcodegen: FreyaWatch.xcodeproj is in sync with project.yml
-# 4. xcodebuild Debug + Release for generic/platform=watchOS Simulator (no signing), built-product checks
+# 4. xcodebuild Debug + Release for generic/platform=watchOS Simulator (no signing): app + embedded widget extension
 # Skips (exit 0) when features.conf has watch=off. Exits non-zero on any failure.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -12,6 +13,7 @@ fail() { echo "watch check FAILED: $*" >&2; exit 1; }
 W=tool/lamaral/watch
 APP=$W/FreyaWatch
 CORE=$W/FreyaWatchCore
+WID=$W/FreyaWatchWidgets
 PB=/usr/libexec/PlistBuddy
 
 state=$(grep -E '^watch=' tool/lamaral/features.conf | cut -d= -f2 || true)
@@ -35,15 +37,28 @@ for t in test/lamaral/watch/swift/*_test.swift; do
   "$work/$(basename "$t" .swift)" || fail "host test $t"
   n=$((n + 1))
 done
-[ "$n" -ge 4 ] || fail "expected at least 4 watch host test files, ran $n"
+[ "$n" -ge 5 ] || fail "expected at least 5 watch host test files, ran $n"
 echo "watch host test files run: $n"
 
 # 2. Static rules -----------------------------------------------------------------------------------------------
 bad=$(grep -lE '^import (SwiftUI|HealthKit|WatchConnectivity|WatchKit|UIKit|WidgetKit)' "$CORE"/*.swift || true)
 [ -z "$bad" ] || fail "FreyaWatchCore must be Foundation-only: $bad"
 # Logging rule (PROTOCOL §7): no print/NSLog/dump; os_log only through Log (fixed StaticString codes)
-! grep -nE '\b(print|NSLog|debugPrint|dump)\(' "$APP"/*.swift "$CORE"/*.swift || fail "print/NSLog in watch sources"
-! grep -nE 'Log\.(code|count|error)\("[^"]*\\\(' "$APP"/*.swift || fail "interpolated value in a log code"
+! grep -nE '\b(print|NSLog|debugPrint|dump)\(' "$APP"/*.swift "$CORE"/*.swift "$WID"/*.swift || fail "print/NSLog in watch sources"
+! grep -nE 'Log\.(code|count|error)\("[^"]*\\\(' "$APP"/*.swift "$WID"/*.swift || fail "interpolated value in a log code"
+# Complications (W-F6): the widget reads only the weight-free snapshot; the App Group holds nothing else
+! grep -nE '^import (HealthKit|WatchConnectivity|WatchKit)' "$WID"/*.swift || fail "widget imports HealthKit/WC/WatchKit"
+! grep -nE 'WatchCopy|EventQueue|QueueStore|SessionState|copy\.json|session\.json|Inbound' "$WID"/*.swift \
+  || fail "widget touches the routine copy, the queue or the session"
+[ "$(grep -l 'containerURL(forSecurityApplicationGroupIdentifier' "$APP"/*.swift)" = "$APP/AppModel.swift" ] \
+  && [ "$(grep -c 'containerURL(forSecurityApplicationGroupIdentifier' "$APP/AppModel.swift")" = 1 ] \
+  && grep -A12 'containerURL(forSecurityApplicationGroupIdentifier' "$APP/AppModel.swift" | grep -q 'ComplicationSnapshot.fileName' \
+  || fail "the app may use the App Group only for the complication snapshot (writeSnapshot)"
+grep -q 'reloadTimelines(ofKind: ComplicationTimeline.kind)' "$APP/AppModel.swift" || fail "complication reload missing"
+[ "$(grep -c 'reloadComplications()' "$APP/AppModel.swift")" -le 7 ] || fail "complication reloads beyond foreground/start/end/wipe"
+# Action button intent (W-F7): one static style, no entities
+grep -q 'StartWorkoutIntent' "$APP/StartWorkoutIntent.swift" || fail "StartWorkoutIntent missing"
+! grep -nE 'AppEntity|EntityQuery|ReturnsValue|DynamicOptionsProvider' "$APP"/*.swift || fail "intent exposes entities/values"
 # HealthKit types only from FreyaWatchCore.HealthScopes (§7.1); no history queries; no workout metadata
 other=$(grep -ohE 'forIdentifier: \.[A-Za-z]+|HKQuantityTypeIdentifier\.[A-Za-z]+|HKCategoryType|HKCorrelationType|HKCharacteristicType|HKClinicalType' \
   "$APP"/*.swift | grep -vx 'forIdentifier: \.heartRate' || true)
@@ -62,6 +77,7 @@ p WKBackgroundModes | grep -qx '[[:space:]]*workout-processing' || fail "WKBackg
 [ "$(p WKBackgroundModes | grep -c '^[[:space:]]*[a-z]')" = 1 ] || fail "WKBackgroundModes has more than workout-processing"
 [ -n "$(p NSHealthShareUsageDescription)" ] && [ -n "$(p NSHealthUpdateUsageDescription)" ] || fail "HealthKit purpose strings"
 [ "$(p CFBundleDevelopmentRegion)" = pt-BR ] || fail "development region is not pt-BR"
+p WKSupportsLiveActivityLaunchAttributeTypes >/dev/null || fail "WKSupportsLiveActivityLaunchAttributeTypes missing (§3.4)"
 [ "$(p CFBundleShortVersionString)" = '$(MARKETING_VERSION)' ] && [ "$(p CFBundleVersion)" = '$(CURRENT_PROJECT_VERSION)' ] \
   || fail "versions must come from MARKETING_VERSION / CURRENT_PROJECT_VERSION"
 
@@ -76,6 +92,19 @@ groups=$($PB -c 'Print :com.apple.security.application-groups' "$E" | sed -n 's/
 [ "$groups" = group.org.lamaral.wger.watch ] || fail "App Group must be exactly group.org.lamaral.wger.watch (got: $groups)"
 n=$(grep -c '^[[:space:]]*<key>' "$E")
 [ "$n" = 3 ] || fail "entitlements have $n keys (expected healthkit, healthkit.access, application-groups)"
+
+# Widget extension: Info.plist + entitlements = the watch App Group only (no HealthKit, no keychain groups)
+plutil -lint "$WID/Info.plist" >/dev/null || fail "widget Info.plist invalid"
+wp() { $PB -c "Print :$1" "$WID/Info.plist" 2>/dev/null; }
+[ "$(wp NSExtension:NSExtensionPointIdentifier)" = com.apple.widgetkit-extension ] || fail "widget extension point"
+[ "$(wp CFBundleShortVersionString)" = '$(MARKETING_VERSION)' ] && [ "$(wp CFBundleVersion)" = '$(CURRENT_PROJECT_VERSION)' ] \
+  || fail "widget versions must come from MARKETING_VERSION / CURRENT_PROJECT_VERSION"
+WE="$WID/FreyaWatchWidgets.entitlements"
+plutil -lint "$WE" >/dev/null || fail "widget entitlements invalid"
+[ "$(grep -c '^[[:space:]]*<key>' "$WE")" = 1 ] || fail "widget entitlements must hold only application-groups"
+wg=$($PB -c 'Print :com.apple.security.application-groups' "$WE" | sed -n 's/^[[:space:]]*\(group\..*\)$/\1/p')
+[ "$wg" = group.org.lamaral.wger.watch ] || fail "widget App Group must be exactly group.org.lamaral.wger.watch (got: $wg)"
+! grep -q 'keychain-access-groups' "$E" "$WE" || fail "keychain-access-groups on a watch target"
 
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["sourceLanguage"]=="pt-BR"' "$APP/Localizable.xcstrings" \
   || fail "Localizable.xcstrings invalid or not pt-BR"
@@ -107,9 +136,29 @@ for cfg in Debug Release; do
   [ "$(bp CFBundleShortVersionString)" = 9.9.9 ] && [ "$(bp CFBundleVersion)" = 99 ] || fail "$cfg: versions not from the command line"
   [ "$(bp MinimumOSVersion)" = 26.0 ] || fail "$cfg: deployment target is not watchOS 26.0"
   [ -d "$built/pt-BR.lproj" ] && [ -d "$built/en.lproj" ] || fail "$cfg: pt-BR/en localizations missing"
+  ext="$built/PlugIns/FreyaWatchWidgets.appex"
+  [ -d "$ext" ] || fail "$cfg: FreyaWatchWidgets.appex not embedded in FreyaWatch.app/PlugIns"
+  [ "$(ls "$built/PlugIns")" = FreyaWatchWidgets.appex ] || fail "$cfg: unexpected PlugIns: $(ls "$built/PlugIns" | tr '\n' ' ')"
+  ep() { $PB -c "Print :$1" "$ext/Info.plist" 2>/dev/null; }
+  [ "$(ep CFBundleIdentifier)" = org.lamaral.wger.watchkitapp.widgets ] || fail "$cfg: widget bundle id"
+  [ "$(ep CFBundleShortVersionString)" = 9.9.9 ] && [ "$(ep CFBundleVersion)" = 99 ] || fail "$cfg: widget versions"
+  [ "$(ep MinimumOSVersion)" = 26.0 ] || fail "$cfg: widget deployment target"
+  [ -d "$ext/pt-BR.lproj" ] || fail "$cfg: widget pt-BR strings missing"
+  python3 - "$built/Metadata.appintents/extract.actionsdata" <<'PY' || fail "$cfg: App Intents metadata"
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert list(d["actions"]) == ["FreyaStartWorkoutIntent"], list(d["actions"])
+a = d["actions"]["FreyaStartWorkoutIntent"]
+assert "com.apple.link.systemProtocol.StartWorkout" in a["systemProtocols"], a["systemProtocols"]
+assert [p["name"] for p in a["parameters"]] == ["workoutStyle"], a["parameters"]
+enums = {e["identifier"]: [c["identifier"] for c in e["cases"]] for e in d.get("enums", [])}
+assert enums == {"FreyaWorkoutStyle": ["hoje"]}, enums
+assert not d.get("entities"), "AppEntity exposed"
+PY
   if [ "$cfg" = Release ]; then
     [ ! -e "$built/copy_basic.json" ] || fail "Release bundles the DEBUG fixture"
-    ! strings "$built/FreyaWatch" | grep -q 'FreyaFixture' || fail "Release contains the DEBUG fixture launch code"
+    ! strings "$built/FreyaWatch" | grep -qE 'FreyaFixture|FreyaComplications' || fail "Release contains DEBUG launch code"
+    [ ! -e "$ext/copy_basic.json" ] || fail "Release widget bundles the DEBUG fixture"
   fi
   echo "xcodebuild $cfg: OK"
 done

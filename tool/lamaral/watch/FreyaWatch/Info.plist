@@ -17,6 +17,7 @@
 	<key>WKBackgroundModes</key><array><string>workout-processing</string></array>
 	<key>NSHealthShareUsageDescription</key><string>A Freya lê a frequência cardíaca e a energia ativa do treino em andamento para mostrar no relógio.</string>
 	<key>NSHealthUpdateUsageDescription</key><string>A Freya salva seus treinos de força no app Saúde.</string>
+	<key>WKSupportsLiveActivityLaunchAttributeTypes</key><array/>
 	<key>ITSAppUsesNonExemptEncryption</key><false/>
 </dict>
 </plist>
