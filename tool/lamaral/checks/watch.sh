@@ -131,8 +131,10 @@ done
 command -v xcodegen >/dev/null || fail "xcodegen not installed (brew install xcodegen)"
 cp -R "$W/FreyaWatch.xcodeproj" "$work/before.xcodeproj"
 (cd "$W" && xcodegen generate --quiet) || fail "xcodegen generate"
-if ! diff -r -x xcuserdata "$work/before.xcodeproj" "$W/FreyaWatch.xcodeproj" >/dev/null; then
-  diff -r -x xcuserdata "$work/before.xcodeproj" "$W/FreyaWatch.xcodeproj" | head -20 >&2 || true
+# xcshareddata: xcodegen writes an empty folder (no shared schemes); git cannot track an empty folder, so a fresh
+# checkout lacks it. Excluded from the diff (a shared scheme added later would need tracking + removing this -x).
+if ! diff -r -x xcuserdata -x xcshareddata "$work/before.xcodeproj" "$W/FreyaWatch.xcodeproj" >/dev/null; then
+  diff -r -x xcuserdata -x xcshareddata "$work/before.xcodeproj" "$W/FreyaWatch.xcodeproj" | head -20 >&2 || true
   rm -rf "$W/FreyaWatch.xcodeproj" && cp -R "$work/before.xcodeproj" "$W/FreyaWatch.xcodeproj"
   fail "FreyaWatch.xcodeproj is out of sync with project.yml (run: cd $W && xcodegen generate)"
 fi
