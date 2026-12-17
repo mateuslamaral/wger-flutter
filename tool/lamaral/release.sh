@@ -88,12 +88,12 @@ xv=$(xcodebuild -version 2>/dev/null || true)
 
 # watch on → off (plan v5 §9.6, §14): the last watch-on build must have shipped `Desligar relógio` and the watch must
 # show 0 pending, or unsynced sets stay stranded on the watch.
-prev_tag=$(git tag -l 'lamaral-20*' | sort | tail -1 || true)
+prev_tag=${highest:+lamaral-$highest}
 if [ -n "$prev_tag" ] && git show "$prev_tag:tool/lamaral/features.conf" 2>/dev/null | grep -qx 'watch=on' \
    && ! grep -qx 'watch=on' tool/lamaral/features.conf; then
   echo "WARNING: watch goes on → off versus $prev_tag. Tap 'Desligar relógio' in the installed build first; the watch"
   echo "         must show 0 pending (plan §14). Type 'off' to continue:"
-  read -r answer
+  read -r answer || die "watch on → off needs confirmation (no tty)"
   [ "$answer" = off ] || die "watch on → off not confirmed"
 fi
 

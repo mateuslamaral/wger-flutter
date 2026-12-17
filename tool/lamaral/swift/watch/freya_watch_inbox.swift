@@ -32,6 +32,10 @@ struct FreyaWatchInbox {
         try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: Self.protection)
       }
     }
+    // Leftover temp files of an interrupted write (never renamed) are swept so the caps count every byte.
+    for f in (try? fm.contentsOfDirectory(atPath: inbox.path)) ?? [] where f.hasPrefix(".") && f.hasSuffix(".tmp") {
+      try? fm.removeItem(at: inbox.appendingPathComponent(f))
+    }
     var r = root
     var values = URLResourceValues()
     values.isExcludedFromBackup = true

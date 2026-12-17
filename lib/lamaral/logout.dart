@@ -40,5 +40,5 @@ Future<bool> freyaConfirmLogout(BuildContext context, WidgetRef ref) async {
       _logger.warning('confirmLogout of ${m.name} failed; logging out anyway', e, st);
     }
   }
-  return true;
+  return context.mounted;
 }

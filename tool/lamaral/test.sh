@@ -128,7 +128,10 @@ mode_checks() {
   # Every feature's extra checks (they work on the on and the off tree); `test.sh <feature>` runs one of them.
   local f
   for f in "${FEATURES[@]}"; do
-    [ -f "tool/lamaral/checks/$f.sh" ] || continue
+    if [ ! -f "tool/lamaral/checks/$f.sh" ]; then
+      ! grep -qx "$f=on" tool/lamaral/features.conf || die "feature $f is on but has no tool/lamaral/checks/$f.sh"
+      continue
+    fi
     bash "tool/lamaral/checks/$f.sh" || die "checks/$f.sh"
   done
   echo "== checks OK"

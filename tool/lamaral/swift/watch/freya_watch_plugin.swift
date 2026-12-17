@@ -29,13 +29,13 @@ final class FreyaWatchBridge: NSObject, WCSessionDelegate {
 
   func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
     guard userInfo.count == 1, let event = userInfo["freya_event"] as? String else { return }
-    queue.async {
-      switch FreyaWatchInbox.standard()?.write(event) {
-      case .written?:
-        DispatchQueue.main.async { self.channel?.invokeMethod("inboxChanged", arguments: nil) }
-      default:
-        self.dropped += 1
-      }
+    // sync: WC counts the transfer as delivered when this returns, and a background launch may be suspended
+    // right after, so the file must be on disk first (C1 review 3). WC calls us on a background queue.
+    let outcome = queue.sync { FreyaWatchInbox.standard()?.write(event) }
+    if case .written? = outcome {
+      DispatchQueue.main.async { self.channel?.invokeMethod("inboxChanged", arguments: nil) }
+    } else {
+      queue.sync { dropped += 1 }
     }
   }
 
@@ -46,13 +46,15 @@ final class FreyaWatchBridge: NSObject, WCSessionDelegate {
   }
 
   // MARK: Dart calls
-  func status() -> [String: Bool] {
+  func status() -> [String: Any] {
+    let n = queue.sync { dropped }
     guard WCSession.isSupported() else {
-      return ["supported": false, "paired": false, "installed": false, "reachable": false, "activated": false]
+      return ["supported": false, "paired": false, "installed": false, "reachable": false, "activated": false,
+              "dropped": n]
     }
     let s = WCSession.default
     return ["supported": true, "paired": s.isPaired, "installed": s.isWatchAppInstalled,
-            "reachable": s.isReachable, "activated": s.activationState == .activated]
+            "reachable": s.isReachable, "activated": s.activationState == .activated, "dropped": n]
   }
 
   func updateContext(_ json: String) throws {
