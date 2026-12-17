@@ -15,3 +15,5 @@ PLUGIN = 'ios/RestActivity/RestActivityPlugin.swift'
 append_file(PLUGIN, 'swift/watch/freya_watch_inbox.swift', 'lamaral:watch:inbox', require_imports={'UIKit'})
 # WA2 — WCSession bridge + Flutter channel
 append_file(PLUGIN, 'swift/watch/freya_watch_plugin.swift', 'lamaral:watch:plugin', require_imports={'Flutter'})
+# WA3 — the Shortcuts action for the arrival automation (stage 2, §4; W-F7: no parameters, fixed results)
+append_file(PLUGIN, 'swift/watch/freya_watch_intent.swift', 'lamaral:watch:intent', require_imports={'Flutter'})
