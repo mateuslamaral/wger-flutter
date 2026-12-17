@@ -1,0 +1,36 @@
+{
+  "v": 1,
+  "kind": "log_upsert",
+  "owner": "7@3f2a9c1e",
+  "id": "0193f1a2-7b40-7a11-9b22-0c0d0e0f1011",
+  "sentAt": "2026-12-17T12:05:01.000Z",
+  "session": {
+    "id": "0193f1a2-7b00-7c3d-8e4f-1a2b3c4d5e6f",
+    "routineId": 3,
+    "dayId": 11,
+    "iteration": 2,
+    "start": "2026-12-17T12:00:00.000Z",
+    "end": null,
+    "impression": null,
+    "rev": 1
+  },
+  "log": {
+    "id": "0193f1a2-7b40-7a11-9b22-0c0d0e0f1011",
+    "sessionId": "0193f1a2-7b00-7c3d-8e4f-1a2b3c4d5e6f",
+    "pageKey": "102:1",
+    "slotEntryId": 102,
+    "exerciseId": 45,
+    "routineId": 3,
+    "iteration": 2,
+    "repetitions": 10,
+    "repetitionsTarget": 8,
+    "repetitionsUnitId": 1,
+    "weight": 62.5,
+    "weightTarget": 60,
+    "weightUnitId": 1,
+    "rir": 2,
+    "rirTarget": 2,
+    "date": "2026-12-17T12:05:00.000Z",
+    "rev": 1
+  }
+}

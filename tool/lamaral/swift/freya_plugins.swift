@@ -8,5 +8,6 @@ enum FreyaPlugins {
     if #available(iOS 16.2, *), let r = registry.registrar(forPlugin: "FreyaWidgetPlugin") { FreyaWidgetPlugin.register(with: r) } // @feature(widget)
     if let r = registry.registrar(forPlugin: "FreyaPasskeyPlugin") { FreyaPasskeyPlugin.register(with: r) } // @feature(passkeys)
     if let r = registry.registrar(forPlugin: "FreyaAppLockPlugin") { FreyaAppLockPlugin.register(with: r) } // @feature(app_lock)
+    if let r = registry.registrar(forPlugin: "FreyaWatchPlugin") { FreyaWatchPlugin.register(with: r) } // @feature(watch)
   }
 }

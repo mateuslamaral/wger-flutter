@@ -1,4 +1,4 @@
-"""20_hooks: the shared hook layer H1–H7 + the three Swift appends (freya-SHARED-CONTRACT.md v3).
+"""20_hooks: the shared hook layer H1–H9 + the three Swift appends (freya-SHARED-CONTRACT.md v3).
 
 Only this file may touch the shared anchors. 20_hooks.py never changes per feature. Features add tagged lines to
 the committed snippets (DG4), e.g.
@@ -110,3 +110,45 @@ append_file('ios/RestActivity/RestActivityPlugin.swift', 'swift/freya_plugins.sw
             'lamaral:hooks:swift-plugins', require_imports={'ActivityKit', 'Flutter'})
 append_file('ios/RestActivity/RestWidget.swift', 'swift/freya_widgets.swift',
             'lamaral:hooks:swift-widgets', require_imports={'SwiftUI', 'WidgetKit'})
+
+# H8 — work that must run in didFinishLaunching, before the Flutter engine (watch plan v5 §3.3 "h4"; renumbered H8
+# because H4 is the widget bundle): e.g. WCSession activation so a background, scene-less launch still writes the
+# watch's transfers to disk. FreyaEarlyLaunch is an empty enum unless a feature adds a tagged line.
+insert_after('ios/Runner/AppDelegate.swift',
+             "    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?\n"
+             "  ) -> Bool {\n",
+             "    FreyaEarlyLaunch.run() // lamaral:hooks:h8-early\n",
+             'lamaral:hooks:h8-early')
+append_file('ios/RestActivity/RestActivityPlugin.swift', 'swift/freya_early_launch.swift',
+            'lamaral:hooks:swift-early', require_imports={'Flutter'})
+
+# H9 — pre-logout confirmations (watch W-D11: "N séries do relógio ainda não sincronizadas serão apagadas"): every
+# explicit logout button asks the running modules first; a false answer cancels the logout.
+DRAWER = 'lib/core/widgets/app_bar.dart'
+UNREACHABLE = 'lib/core/powersync_unreachable_screen.dart'
+insert_after(DRAWER, L10N_IMPORT,
+             "import 'package:wger/lamaral/logout.dart'; // lamaral:hooks:h9-import-drawer\n",
+             'lamaral:hooks:h9-import-drawer')
+insert_after(DRAWER,
+             "            onTap: () async {\n"
+             "              final navigator = Navigator.of(context);\n",
+             "              // lamaral:hooks:h9-drawer Freya pre-logout confirmations (lib/lamaral/logout.dart)\n"
+             "              if (!await freyaConfirmLogout(context, ref)) {\n"
+             "                return;\n"
+             "              }\n",
+             'lamaral:hooks:h9-drawer')
+insert_after(UNREACHABLE, L10N_IMPORT,
+             "import 'package:wger/lamaral/logout.dart'; // lamaral:hooks:h9-import-unreachable\n",
+             'lamaral:hooks:h9-import-unreachable')
+replace(UNREACHABLE,
+        "              onPressed: () async {\n"
+        "                final navigator = Navigator.of(context);\n"
+        "                await ref.read(authProvider.notifier).logout();\n",
+        "              onPressed: () async {\n"
+        "                final navigator = Navigator.of(context);\n"
+        "                // lamaral:hooks:h9-unreachable Freya pre-logout confirmations (lib/lamaral/logout.dart)\n"
+        "                if (!await freyaConfirmLogout(context, ref)) {\n"
+        "                  return;\n"
+        "                }\n"
+        "                await ref.read(authProvider.notifier).logout();\n",
+        'lamaral:hooks:h9-unreachable')

@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "kind": "session_open",
+  "owner": "7@3f2a9c1e",
+  "id": "0193f1a2-7b00-7c3d-8e4f-1a2b3c4d5e6f",
+  "sentAt": "2026-12-17T12:00:01.000Z",
+  "session": {
+    "id": "0193f1a2-7b00-7c3d-8e4f-1a2b3c4d5e6f",
+    "routineId": 3,
+    "dayId": 11,
+    "iteration": 2,
+    "start": "2026-12-17T12:00:00.000Z",
+    "end": null,
+    "impression": null,
+    "rev": 1
+  },
+  "log": null
+}

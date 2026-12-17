@@ -1,0 +1,121 @@
+import Flutter
+import HealthKit
+import WatchConnectivity
+
+/// Owns WCSession.default on the phone (PROTOCOL.md §6). Activated by FreyaEarlyLaunch (hook H8) before the Flutter
+/// engine starts, so userInfo delivered on a background, scene-less launch still reaches the inbox on disk. Only the
+/// `freya_event` userInfo and the `nudge` message are handled; everything else is ignored (W-F2). No payload logging.
+final class FreyaWatchBridge: NSObject, WCSessionDelegate {
+  static let shared = FreyaWatchBridge()
+  private let queue = DispatchQueue(label: "org.lamaral.freya.watch")
+  private var channel: FlutterMethodChannel?
+  private(set) var dropped = 0
+
+  func activate() {
+    guard WCSession.isSupported() else { return }
+    let s = WCSession.default
+    if s.delegate == nil { s.delegate = self }
+    if s.activationState != .activated { s.activate() }
+  }
+
+  func attach(_ channel: FlutterMethodChannel) {
+    DispatchQueue.main.async { self.channel = channel }
+  }
+
+  // MARK: WCSessionDelegate
+  func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {}
+  func sessionDidBecomeInactive(_ session: WCSession) {}
+  func sessionDidDeactivate(_ session: WCSession) { WCSession.default.activate() }
+
+  func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
+    guard userInfo.count == 1, let event = userInfo["freya_event"] as? String else { return }
+    queue.async {
+      switch FreyaWatchInbox.standard()?.write(event) {
+      case .written?:
+        DispatchQueue.main.async { self.channel?.invokeMethod("inboxChanged", arguments: nil) }
+      default:
+        self.dropped += 1
+      }
+    }
+  }
+
+  func session(_ session: WCSession, didReceiveMessage message: [String: Any],
+               replyHandler: @escaping ([String: Any]) -> Void) {
+    // The watch's nudge only needs Freya running so queued userInfo is delivered (plan §3.3).
+    replyHandler(message.count == 1 && message["nudge"] != nil ? ["ok": 1] : [:])
+  }
+
+  // MARK: Dart calls
+  func status() -> [String: Bool] {
+    guard WCSession.isSupported() else {
+      return ["supported": false, "paired": false, "installed": false, "reachable": false, "activated": false]
+    }
+    let s = WCSession.default
+    return ["supported": true, "paired": s.isPaired, "installed": s.isWatchAppInstalled,
+            "reachable": s.isReachable, "activated": s.activationState == .activated]
+  }
+
+  func updateContext(_ json: String) throws {
+    try WCSession.default.updateApplicationContext(["freya": json])
+  }
+
+  func transferAck(_ json: String) {
+    WCSession.default.transferUserInfo(["freya": json])
+  }
+
+  private let healthStore = HKHealthStore()
+
+  /// Opens the watch app with a strength workout configuration (its handle(_:) starts today's session).
+  func startWatchApp(_ done: @escaping (String) -> Void) {
+    guard WCSession.isSupported(), WCSession.default.isPaired else { return done("unavailable") }
+    guard WCSession.default.isWatchAppInstalled else { return done("notInstalled") }
+    let config = HKWorkoutConfiguration()
+    config.activityType = .traditionalStrengthTraining
+    config.locationType = .indoor
+    var finished = false
+    let finish: (String) -> Void = { r in
+      DispatchQueue.main.async {
+        guard !finished else { return }
+        finished = true
+        done(r)
+      }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 8) { finish("unavailable") }
+    healthStore.startWatchApp(with: config) { ok, _ in finish(ok ? "started" : "unavailable") }
+  }
+}
+
+/// `org.lamaral.freya/watch` (PROTOCOL.md §6).
+final class FreyaWatchPlugin: NSObject, FlutterPlugin {
+  static func register(with registrar: FlutterPluginRegistrar) {
+    let channel = FlutterMethodChannel(name: "org.lamaral.freya/watch", binaryMessenger: registrar.messenger())
+    registrar.addMethodCallDelegate(FreyaWatchPlugin(), channel: channel)
+    FreyaWatchBridge.shared.activate()
+    FreyaWatchBridge.shared.attach(channel)
+  }
+
+  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    let bridge = FreyaWatchBridge.shared
+    switch call.method {
+    case "status":
+      result(bridge.status())
+    case "updateContext":
+      guard let json = call.arguments as? String else {
+        return result(FlutterError(code: "BAD_ARGS", message: "json string expected", details: nil))
+      }
+      do { try bridge.updateContext(json); result(nil) } catch {
+        result(FlutterError(code: "WC_ERROR", message: (error as NSError).localizedDescription, details: nil))
+      }
+    case "transferAck":
+      guard let json = call.arguments as? String else {
+        return result(FlutterError(code: "BAD_ARGS", message: "json string expected", details: nil))
+      }
+      bridge.transferAck(json)
+      result(nil)
+    case "startWatchApp":
+      bridge.startWatchApp { result($0) }
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+}

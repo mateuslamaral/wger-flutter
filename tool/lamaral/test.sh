@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Freya test harness (health repo runbooks/freya-groundwork-PLAN.md §G3, contract v3 convention 8).
-# usage: tool/lamaral/test.sh [all|py|apply|analyze|leak|drift|core|swift [<feature>]|checks|suite|verify-known|reminders|live_activity|widget|passkeys|app_lock]
+# usage: tool/lamaral/test.sh [all|py|apply|analyze|leak|drift|core|swift [<feature>]|checks|suite|verify-known|reminders|live_activity|widget|passkeys|app_lock|watch]
 #        (default: all = py → verify-known → apply → analyze → leak → swift → checks → suite → drift)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -19,7 +19,7 @@ DART=${DART:-$(dirname "$FLUTTER")/dart}
 # test change, with the reason in the commit message (rebase runbook §6.1).
 MIN_PASSED=3066
 MAX_SKIPPED=7
-FEATURES=(reminders live_activity widget passkeys app_lock)
+FEATURES=(reminders live_activity widget passkeys app_lock watch)
 
 die() { echo "FAILED: $*" >&2; exit 1; }
 need_flutter() {
@@ -57,7 +57,7 @@ UPSTREAM_REF=${FREYA_UPSTREAM_REF:-upstream/master}
 
 mode_leak() {
   # No patched output in the COMMITTED tree (contract: leak guard): no markers, no identity, no icon.
-  if git grep -n -E 'lamaral(-end)?:(identity|l10n|hooks|reminders|live_activity|widget|passkeys|app_lock):' HEAD -- lib ios ':!lib/lamaral'; then
+  if git grep -n -E 'lamaral(-end)?:(identity|l10n|hooks|reminders|live_activity|widget|passkeys|app_lock|watch):' HEAD -- lib ios ':!lib/lamaral'; then
     die "patched output committed in HEAD (above)"
   fi
   if git grep -n -E 'org\.lamaral\.wger|HG522KG7YY|<string>Freya</string>' HEAD -- ios; then
@@ -184,6 +184,6 @@ case "$cmd" in
   checks) mode_checks ;;
   suite) mode_suite ;;
   verify-known) mode_verify_known ;;
-  reminders|live_activity|widget|passkeys|app_lock) mode_feature "$cmd" ;;
-  *) echo "usage: $0 [all|py|apply|analyze|leak|drift|core|swift [<feature>]|checks|suite|verify-known|reminders|live_activity|widget|passkeys|app_lock]" >&2; exit 2 ;;
+  reminders|live_activity|widget|passkeys|app_lock|watch) mode_feature "$cmd" ;;
+  *) echo "usage: $0 [all|py|apply|analyze|leak|drift|core|swift [<feature>]|checks|suite|verify-known|reminders|live_activity|widget|passkeys|app_lock|watch]" >&2; exit 2 ;;
 esac

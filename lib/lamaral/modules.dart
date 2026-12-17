@@ -26,6 +26,7 @@ import 'package:wger/lamaral/passkeys/module.dart';
 import 'package:wger/lamaral/reminders/module.dart';
 import 'package:wger/lamaral/router.dart';
 import 'package:wger/lamaral/surfaces.dart';
+import 'package:wger/lamaral/watch/module.dart';
 import 'package:wger/lamaral/widget/module.dart';
 
 /// One per feature, in `lib/lamaral/<f>/module.dart` as `const <F>Module()`. Every member has a no-op default,
@@ -72,6 +73,11 @@ abstract class FreyaFeatureModule {
   /// A widget FreyaAppShell (hook H7) stacks above the whole app, e.g. the app lock's overlay. Null = none.
   Widget? appOverlay(BuildContext context, WidgetRef ref) => null;
 
+  /// Asked before an explicit logout (hook H9, lib/lamaral/logout.dart): false cancels it. Use for a warning the
+  /// user must confirm, e.g. the watch's "N séries do relógio ainda não sincronizadas serão apagadas" (W-D11).
+  /// Must not throw (an error counts as true, logged).
+  Future<bool> confirmLogout(BuildContext context, WidgetRef ref) async => true;
+
   /// True while this feature hides the app (app lock). Watched by freyaUiLockedProvider: the app goes offstage
   /// and freyaAuthGateProvider reads pending, so router targets wait (erratum v3.3-c). Use ref.watch.
   bool locksUi(Ref ref) => false;
@@ -92,6 +98,7 @@ List<FreyaFeatureModule> get freyaModules => [
   const WidgetModule(),
   const PasskeysModule(),
   const AppLockModule(),
+  const WatchModule(),
 ];
 
 /// Tests override the module list here; tearDown resets it to null.

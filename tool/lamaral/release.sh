@@ -86,6 +86,17 @@ git merge-base --is-ancestor origin/lamaral HEAD || die "origin/lamaral is not a
 xv=$(xcodebuild -version 2>/dev/null || true)
 [[ "$xv" == 'Xcode 27.2'* ]] || echo "WARNING: Xcode is not 27.2 (${xv%%$'\n'*})"
 
+# watch on → off (plan v5 §9.6, §14): the last watch-on build must have shipped `Desligar relógio` and the watch must
+# show 0 pending, or unsynced sets stay stranded on the watch.
+prev_tag=$(git tag -l 'lamaral-20*' | sort | tail -1 || true)
+if [ -n "$prev_tag" ] && git show "$prev_tag:tool/lamaral/features.conf" 2>/dev/null | grep -qx 'watch=on' \
+   && ! grep -qx 'watch=on' tool/lamaral/features.conf; then
+  echo "WARNING: watch goes on → off versus $prev_tag. Tap 'Desligar relógio' in the installed build first; the watch"
+  echo "         must show 0 pending (plan §14). Type 'off' to continue:"
+  read -r answer
+  [ "$answer" = off ] || die "watch on → off not confirmed"
+fi
+
 # --- 2. Apply + tests (includes the leak guard on HEAD), then the strict guard ---------------------------------------
 tool/lamaral/test.sh all 2>&1 | tee "build/lamaral/release-$B-tests.log"
 MANIFEST=(ios/Runner.xcodeproj/project.pbxproj ios/Runner/Info.plist ios/fastlane/Appfile
@@ -132,6 +143,35 @@ check "$APP" ITSAppUsesNonExemptEncryption false
 check "$APP" NSSupportsLiveActivities true
 python3 tool/lamaral/release_guard.py ipa-fresh "$BUILD_LOG" build/ios/ipa/wger.ipa "$BUILD_START" \
   || die "no fresh IPA from this build (log: $BUILD_LOG). Signing errors (No Accounts / iOS Distribution): Xcode → Settings → Accounts"
+
+# Watch app (plan v5 §6, S1 path (a)): archive the xcodegen project with the phone's versions and inject it into
+# Runner.app/Watch/ before the export re-signs everything. watch=off → nothing injected, and the archive must not
+# contain a watch app.
+if grep -qx 'watch=on' tool/lamaral/features.conf; then
+  WATCH_ARCHIVE=build/lamaral/FreyaWatch-$B.xcarchive
+  rm -rf "$WATCH_ARCHIVE"
+  SHORT=$("$PB" -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")
+  xcodebuild archive -project tool/lamaral/watch/FreyaWatch.xcodeproj -scheme FreyaWatch \
+    -destination 'generic/platform=watchOS' -archivePath "$WATCH_ARCHIVE" -allowProvisioningUpdates \
+    MARKETING_VERSION="$SHORT" CURRENT_PROJECT_VERSION="$B" 2>&1 | tee "build/lamaral/watch-build-$B.log" \
+    | grep -E 'ARCHIVE (SUCCEEDED|FAILED)|error:' || true
+  grep -q '\*\* ARCHIVE SUCCEEDED \*\*' "build/lamaral/watch-build-$B.log" || die "watch archive failed (build/lamaral/watch-build-$B.log)"
+  drift_check "during the watch archive"
+  tool/lamaral/watch/inject-a.sh build/ios/archive/Runner.xcarchive "$WATCH_ARCHIVE" || die "watch inject"
+  WAPP="$APP/Watch/FreyaWatch.app"
+  check "$WAPP" CFBundleIdentifier org.lamaral.wger.watchkitapp
+  check "$WAPP" WKCompanionAppBundleIdentifier org.lamaral.wger
+  check "$WAPP" CFBundleVersion "$B"
+  check "$WAPP" CFBundleShortVersionString "$SHORT"
+  # Signed entitlements (not the profile: Apple's profile lists background-delivery for every HealthKit App ID)
+  WENT=$(codesign -d --entitlements :- "$WAPP" 2>/dev/null || true)
+  [[ "$WENT" == *com.apple.developer.healthkit* ]] || die "watch app lacks the HealthKit entitlement"
+  [[ "$WENT" == *group.org.lamaral.wger.watch* ]] || die "watch app lacks its App Group"
+  [[ "$WENT" != *background-delivery* && "$WENT" != *health-records* ]] || die "watch HealthKit entitlement has extras"
+  echo "watch app injected: $SHORT ($B)"
+else
+  [ ! -e "$APP/Watch" ] || die "watch=off but the archive contains Runner.app/Watch"
+fi
 echo "archive checks OK"
 
 # --- 5. Tag locally (before upload) -----------------------------------------------------------------------------------

@@ -35,11 +35,12 @@ from typing import Callable
 sys.modules.setdefault("patchlib", sys.modules[__name__])
 
 MARKER_RE = re.compile(r"lamaral:([a-z_0-9]+):([a-z0-9-]+)(?![A-Za-z0-9_-])")
-ANY_MARKER_RE = re.compile(r"lamaral(-end)?:(identity|l10n|hooks|reminders|live_activity|widget|passkeys|app_lock):")
+ANY_MARKER_RE = re.compile(r"lamaral(-end)?:(identity|l10n|hooks|reminders|live_activity|widget|passkeys|app_lock|watch):")
 FEATURE_OF = {"00_identity": "identity", "10_l10n_fixes": "l10n", "20_hooks": "hooks",
               "30_reminders": "reminders", "40_live_activity": "live_activity", "50_widget": "widget",
-              "60_passkeys": "passkeys", "70_app_lock": "app_lock"}
-OPTIONAL_FEATURES = ("reminders", "live_activity", "widget", "passkeys", "app_lock")
+              "60_passkeys": "passkeys", "70_app_lock": "app_lock",
+              "80_watch": "watch"}
+OPTIONAL_FEATURES = ("reminders", "live_activity", "widget", "passkeys", "app_lock", "watch")
 PBXPROJ = "ios/Runner.xcodeproj/project.pbxproj"
 TOOL_DIR = "tool/lamaral"
 ROSTER_PATH = "lib/lamaral/feature_roster.dart"
@@ -48,7 +49,8 @@ HOST_IMPORTS = {
     "ios/RestActivity/RestAttributes.swift": {"ActivityKit", "Foundation", "AppIntents"},
     "ios/RestActivity/RestWidget.swift": {"ActivityKit", "SwiftUI", "WidgetKit", "AppIntents", "Foundation"},
     "ios/RestActivity/RestActivityPlugin.swift": {"ActivityKit", "Flutter", "UIKit", "WidgetKit", "Foundation",
-                                                  "AuthenticationServices", "LocalAuthentication"},
+                                                  "AuthenticationServices", "LocalAuthentication",
+                                                  "WatchConnectivity", "HealthKit", "AppIntents"},
 }
 TAG_RE = re.compile(r"//\s*@feature\(([A-Za-z_0-9]*)\)\s*$")
 IMPORT_RE = re.compile(r"^\s*import\s+([A-Za-z_][A-Za-z_0-9]*)\s*$")

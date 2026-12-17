@@ -1,0 +1,412 @@
+{
+  "v": 1,
+  "kind": "copy",
+  "owner": "7@3f2a9c1e",
+  "ownerName": "Ana",
+  "updatedAt": "2026-12-17T10:00:00.000Z",
+  "zone": "America/Sao_Paulo",
+  "locale": "pt",
+  "routine": {
+    "id": 3,
+    "name": "Hipertrofia"
+  },
+  "days": [
+    {
+      "dayId": 11,
+      "name": "Treino A",
+      "iteration": 2,
+      "isRest": false,
+      "pages": [
+        {
+          "key": "101:1",
+          "slotEntryId": 101,
+          "slotIndex": 0,
+          "isSuperset": false,
+          "type": "warmup",
+          "exerciseId": 45,
+          "exerciseName": "Supino reto",
+          "setNr": 1,
+          "setsTotal": 4,
+          "reps": 12,
+          "repsMax": null,
+          "repsUnitId": 1,
+          "weight": 40,
+          "weightMax": null,
+          "weightUnitId": 1,
+          "rir": null,
+          "rirMax": null,
+          "rpe": null,
+          "restSeconds": 60
+        },
+        {
+          "key": "102:1",
+          "slotEntryId": 102,
+          "slotIndex": 0,
+          "isSuperset": false,
+          "type": "normal",
+          "exerciseId": 45,
+          "exerciseName": "Supino reto",
+          "setNr": 1,
+          "setsTotal": 3,
+          "reps": 8,
+          "repsMax": 10,
+          "repsUnitId": 1,
+          "weight": 60,
+          "weightMax": null,
+          "weightUnitId": 1,
+          "rir": 2,
+          "rirMax": null,
+          "rpe": null,
+          "restSeconds": 90
+        },
+        {
+          "key": "102:2",
+          "slotEntryId": 102,
+          "slotIndex": 0,
+          "isSuperset": false,
+          "type": "normal",
+          "exerciseId": 45,
+          "exerciseName": "Supino reto",
+          "setNr": 2,
+          "setsTotal": 3,
+          "reps": 8,
+          "repsMax": 10,
+          "repsUnitId": 1,
+          "weight": 60,
+          "weightMax": null,
+          "weightUnitId": 1,
+          "rir": 2,
+          "rirMax": null,
+          "rpe": null,
+          "restSeconds": 90
+        },
+        {
+          "key": "102:3",
+          "slotEntryId": 102,
+          "slotIndex": 0,
+          "isSuperset": false,
+          "type": "normal",
+          "exerciseId": 45,
+          "exerciseName": "Supino reto",
+          "setNr": 3,
+          "setsTotal": 3,
+          "reps": 8,
+          "repsMax": 10,
+          "repsUnitId": 1,
+          "weight": 60,
+          "weightMax": null,
+          "weightUnitId": 1,
+          "rir": 2,
+          "rirMax": null,
+          "rpe": null,
+          "restSeconds": 90
+        },
+        {
+          "key": "103:1",
+          "slotEntryId": 103,
+          "slotIndex": 1,
+          "isSuperset": true,
+          "type": "normal",
+          "exerciseId": 81,
+          "exerciseName": "Rosca direta",
+          "setNr": 1,
+          "setsTotal": 2,
+          "reps": 12,
+          "repsMax": null,
+          "repsUnitId": 1,
+          "weight": 14,
+          "weightMax": null,
+          "weightUnitId": 1,
+          "rir": null,
+          "rirMax": null,
+          "rpe": null,
+          "restSeconds": null
+        },
+        {
+          "key": "104:1",
+          "slotEntryId": 104,
+          "slotIndex": 1,
+          "isSuperset": true,
+          "type": "normal",
+          "exerciseId": 82,
+          "exerciseName": "Tríceps corda",
+          "setNr": 1,
+          "setsTotal": 2,
+          "reps": 12,
+          "repsMax": null,
+          "repsUnitId": 1,
+          "weight": 20,
+          "weightMax": null,
+          "weightUnitId": 1,
+          "rir": null,
+          "rirMax": null,
+          "rpe": null,
+          "restSeconds": 90
+        },
+        {
+          "key": "103:2",
+          "slotEntryId": 103,
+          "slotIndex": 1,
+          "isSuperset": true,
+          "type": "normal",
+          "exerciseId": 81,
+          "exerciseName": "Rosca direta",
+          "setNr": 2,
+          "setsTotal": 2,
+          "reps": 12,
+          "repsMax": null,
+          "repsUnitId": 1,
+          "weight": 14,
+          "weightMax": null,
+          "weightUnitId": 1,
+          "rir": null,
+          "rirMax": null,
+          "rpe": null,
+          "restSeconds": null
+        },
+        {
+          "key": "104:2",
+          "slotEntryId": 104,
+          "slotIndex": 1,
+          "isSuperset": true,
+          "type": "normal",
+          "exerciseId": 82,
+          "exerciseName": "Tríceps corda",
+          "setNr": 2,
+          "setsTotal": 2,
+          "reps": 12,
+          "repsMax": null,
+          "repsUnitId": 1,
+          "weight": 20,
+          "weightMax": null,
+          "weightUnitId": 1,
+          "rir": null,
+          "rirMax": null,
+          "rpe": null,
+          "restSeconds": 90
+        },
+        {
+          "key": "105:1",
+          "slotEntryId": 105,
+          "slotIndex": 2,
+          "isSuperset": false,
+          "type": "normal",
+          "exerciseId": 12,
+          "exerciseName": "Prancha",
+          "setNr": 1,
+          "setsTotal": 1,
+          "reps": 45,
+          "repsMax": null,
+          "repsUnitId": 3,
+          "weight": null,
+          "weightMax": null,
+          "weightUnitId": 3,
+          "rir": null,
+          "rirMax": null,
+          "rpe": null,
+          "restSeconds": 60
+        },
+        {
+          "key": "106:1",
+          "slotEntryId": 106,
+          "slotIndex": 3,
+          "isSuperset": false,
+          "type": "normal",
+          "exerciseId": 31,
+          "exerciseName": "Barra fixa",
+          "setNr": 1,
+          "setsTotal": 1,
+          "reps": 8,
+          "repsMax": 10,
+          "repsUnitId": 1,
+          "weight": null,
+          "weightMax": null,
+          "weightUnitId": 3,
+          "rir": 2,
+          "rirMax": null,
+          "rpe": null,
+          "restSeconds": 120
+        },
+        {
+          "key": "107:1",
+          "slotEntryId": 107,
+          "slotIndex": 4,
+          "isSuperset": false,
+          "type": "normal",
+          "exerciseId": 99,
+          "exerciseName": "Leg press",
+          "setNr": 1,
+          "setsTotal": 1,
+          "reps": null,
+          "repsMax": null,
+          "repsUnitId": 2,
+          "weight": 4,
+          "weightMax": null,
+          "weightUnitId": 4,
+          "rir": null,
+          "rirMax": null,
+          "rpe": null,
+          "restSeconds": 90
+        },
+        {
+          "key": "108:1",
+          "slotEntryId": 108,
+          "slotIndex": 5,
+          "isSuperset": false,
+          "type": "normal",
+          "exerciseId": 70,
+          "exerciseName": "Esteira",
+          "setNr": 1,
+          "setsTotal": 1,
+          "reps": 500,
+          "repsMax": null,
+          "repsUnitId": 8,
+          "weight": 10,
+          "weightMax": null,
+          "weightUnitId": 5,
+          "rir": null,
+          "rirMax": null,
+          "rpe": null,
+          "restSeconds": null
+        }
+      ]
+    },
+    {
+      "dayId": 12,
+      "name": "Descanso",
+      "iteration": 2,
+      "isRest": true,
+      "pages": []
+    }
+  ],
+  "today": {
+    "dayId": 11,
+    "iteration": 2
+  },
+  "week": {
+    "done": 2,
+    "target": 4
+  },
+  "days7": [
+    {
+      "date": "2026-12-17",
+      "dayName": "Treino A",
+      "isRest": false
+    },
+    {
+      "date": "2026-12-18",
+      "dayName": null,
+      "isRest": true
+    },
+    {
+      "date": "2026-12-19",
+      "dayName": "Treino B",
+      "isRest": false
+    },
+    {
+      "date": "2026-12-20",
+      "dayName": null,
+      "isRest": true
+    },
+    {
+      "date": "2026-12-21",
+      "dayName": "Treino A",
+      "isRest": false
+    },
+    {
+      "date": "2026-12-22",
+      "dayName": "Treino B",
+      "isRest": false
+    },
+    {
+      "date": "2026-12-23",
+      "dayName": null,
+      "isRest": true
+    }
+  ],
+  "plateStep": 2.5,
+  "units": {
+    "reps": [
+      {
+        "id": 1,
+        "name": "Repetitions",
+        "type": "reps"
+      },
+      {
+        "id": 2,
+        "name": "Until Failure",
+        "type": "failure"
+      },
+      {
+        "id": 3,
+        "name": "Seconds",
+        "type": "seconds"
+      },
+      {
+        "id": 4,
+        "name": "Minutes",
+        "type": "minutes"
+      },
+      {
+        "id": 5,
+        "name": "Miles",
+        "type": "miles"
+      },
+      {
+        "id": 6,
+        "name": "Kilometers",
+        "type": "kilometers"
+      },
+      {
+        "id": 7,
+        "name": "Max Reps",
+        "type": "maxReps"
+      },
+      {
+        "id": 8,
+        "name": "Meters",
+        "type": "meters"
+      }
+    ],
+    "weight": [
+      {
+        "id": 1,
+        "name": "kg",
+        "type": "kg"
+      },
+      {
+        "id": 2,
+        "name": "lb",
+        "type": "lb"
+      },
+      {
+        "id": 3,
+        "name": "Body Weight",
+        "type": "bodyweight"
+      },
+      {
+        "id": 4,
+        "name": "Plates",
+        "type": "plates"
+      },
+      {
+        "id": 5,
+        "name": "km/h",
+        "type": "kmh"
+      },
+      {
+        "id": 6,
+        "name": "mph",
+        "type": "mph"
+      }
+    ]
+  },
+  "acked": [
+    {
+      "id": "0193f0aa-1111-7222-8333-444455556666",
+      "rev": 1
+    }
+  ],
+  "lastAckAt": "2026-12-16T21:02:00.000Z",
+  "review": 0
+}

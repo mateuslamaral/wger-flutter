@@ -256,9 +256,9 @@ class AppendFile(Base):
         self.assertNotIn("P.register", self.read(self.HOST))
 
     def test_append_unknown_tag_fails(self):
-        s = self.append("X() // @feature(watch)\n")
+        s = self.append("X() // @feature(bogus)\n")
         self.assertEqual(s.results[0].status, "broken")
-        self.assertIn("unknown feature watch", s.results[0].detail)
+        self.assertIn("unknown feature bogus", s.results[0].detail)
 
     def test_append_unbalanced_tagged_line_fails(self):
         s = self.append("if x { // @feature(widget)\n}\n")
@@ -445,12 +445,12 @@ class Orchestration(Base):
                          ["lamaral:identity:a", "lamaral:l10n:a", "lamaral:hooks:a", "lamaral:hooks:b"])
 
     def test_features_conf_strict(self):
-        good = "# c\nreminders=off\n\nlive_activity=on\nwidget=off\npasskeys=off\napp_lock=off\n"
+        good = "# c\nreminders=off\n\nlive_activity=on\nwidget=off\npasskeys=off\napp_lock=off\nwatch=off\n"
         self.write("f.conf", good)
         self.assertEqual(read_features(self.tmp / "f.conf"),
                          {"reminders": False, "live_activity": True, "widget": False, "passkeys": False,
-                          "app_lock": False})
-        for bad in ("reminders=off\nlive_activity=off\nwidget=off\npasskeys=off\napp_lock=off\nwatch=on\n",
+                          "app_lock": False, "watch": False})
+        for bad in ("reminders=off\nlive_activity=off\nwidget=off\npasskeys=off\napp_lock=off\nwatch=off\nbogus=on\n",
                     "reminders=off\nreminders=on\nlive_activity=off\nwidget=off\npasskeys=off\napp_lock=off\n",
                     "reminders=maybe\nlive_activity=off\nwidget=off\npasskeys=off\napp_lock=off\n",
                     "reminders=off\nlive_activity=off\n"):
@@ -479,7 +479,7 @@ class Orchestration(Base):
         self.write("a.dart", "A\n")
         self.patch("20_hooks", 'insert_after("a.dart", "A\\n", "x // lamaral:hooks:ok\\n", "lamaral:hooks:ok")\n'
                                'insert_after("a.dart", "Z\\n", "y // lamaral:hooks:bad\\n", "lamaral:hooks:bad")\n')
-        conf = self.write("tool/lamaral/features.conf", "reminders=off\nlive_activity=off\nwidget=off\npasskeys=off\napp_lock=off\n")
+        conf = self.write("tool/lamaral/features.conf", "reminders=off\nlive_activity=off\nwidget=off\npasskeys=off\napp_lock=off\nwatch=off\n")
         buf = io.StringIO()
         with redirect_stdout(buf):
             rc = patchlib.main(["check", "--root", str(self.tmp), "--features", str(conf)])
@@ -493,7 +493,7 @@ class Orchestration(Base):
     def test_check_all_covers_off_features(self):
         self.write("a.dart", "A\n")
         self.patch("50_widget", 'insert_after("a.dart", "Z\\n", "y // lamaral:widget:w\\n", "lamaral:widget:w")\n')
-        conf = self.write("tool/lamaral/features.conf", "reminders=off\nlive_activity=off\nwidget=off\npasskeys=off\napp_lock=off\n")
+        conf = self.write("tool/lamaral/features.conf", "reminders=off\nlive_activity=off\nwidget=off\npasskeys=off\napp_lock=off\nwatch=off\n")
         buf = io.StringIO()
         with redirect_stdout(buf):
             rc0 = patchlib.main(["check", "--root", str(self.tmp), "--features", str(conf)])
@@ -504,7 +504,7 @@ class Orchestration(Base):
     def test_markers_command(self):
         self.write("a.dart", "A\n")
         self.patch("20_hooks", 'insert_after("a.dart", "A\\n", "x // lamaral:hooks:one\\n", "lamaral:hooks:one")\n')
-        conf = self.write("tool/lamaral/features.conf", "reminders=off\nlive_activity=off\nwidget=off\npasskeys=off\napp_lock=off\n")
+        conf = self.write("tool/lamaral/features.conf", "reminders=off\nlive_activity=off\nwidget=off\npasskeys=off\napp_lock=off\nwatch=off\n")
         buf = io.StringIO()
         with redirect_stdout(buf):
             rc = patchlib.main(["markers", "--root", str(self.tmp), "--features", str(conf)])
