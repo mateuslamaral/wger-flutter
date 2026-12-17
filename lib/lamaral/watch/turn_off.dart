@@ -51,7 +51,21 @@ Future<bool> watchConfirmLogout(BuildContext context, WidgetRef ref) async {
     context: context,
     builder: (ctx) => AlertDialog(
       key: const ValueKey('watch-logout-warning'),
-      content: Text(watchLogoutWarning(pt, n.sets, sessions: n.sessions)),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (n.sets + n.sessions > 0) Text(watchLogoutWarning(pt, n.sets, sessions: n.sessions)),
+          if (n.sessionOpen)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                watchLogoutSessionOpen(pt),
+                key: const ValueKey('watch-logout-session-open'),
+              ),
+            ),
+        ],
+      ),
       actions: [
         TextButton(onPressed: () => Navigator.of(ctx).pop(false), child: Text(watchCancel(pt))),
         TextButton(
@@ -78,6 +92,10 @@ Future<void> showWatchTurnOff(BuildContext context, WidgetRef ref) async {
     return;
   }
   final pt = _ptOf(context);
+  if (ref.read(freyaWatchStatusProvider).sessionOpen) {
+    await _sessionOpenDialog(context, pt);
+    return;
+  }
   final left = ref.read(freyaWatchStatusProvider).unconfirmed;
   if (left > 0) {
     final review = await showDialog<bool>(
@@ -122,12 +140,30 @@ Future<void> showWatchTurnOff(BuildContext context, WidgetRef ref) async {
   if (ok != true) {
     return;
   }
-  final remaining = await sync.turnOff();
+  final r = await sync.turnOff();
   if (context.mounted) {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
       SnackBar(
-        content: Text(remaining == 0 ? watchTurnedOff(pt) : watchUnconfirmed(pt, remaining)),
+        content: Text(
+          r.sessionOpen
+              ? watchTurnOffSessionOpen(pt)
+              : r.unconfirmed == 0
+              ? watchTurnedOff(pt)
+              : watchUnconfirmed(pt, r.unconfirmed),
+        ),
       ),
     );
   }
 }
+
+Future<void> _sessionOpenDialog(BuildContext context, bool pt) => showDialog<void>(
+  context: context,
+  builder: (ctx) => AlertDialog(
+    key: const ValueKey('watch-turn-off-session-open'),
+    title: Text(watchTurnOff(pt)),
+    content: Text(watchTurnOffSessionOpen(pt)),
+    actions: [
+      TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('OK')),
+    ],
+  ),
+);

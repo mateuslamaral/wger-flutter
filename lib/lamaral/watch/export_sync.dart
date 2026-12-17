@@ -74,6 +74,49 @@ class WatchOptInStore {
 
   Future<void> write(String? owner) =>
       owner == null ? _prefs.remove(key) : _prefs.setString(key, owner);
+
+  /// A wipe the watch has not received yet (W-F4): survives restarts until a send succeeds.
+  static const wipeDueKey = 'freya_watch_wipe_due';
+
+  Future<WatchWipeScope?> readWipeDue() async {
+    try {
+      return WatchWipeScope.values.asNameMap()[await _prefs.getString(wipeDueKey)];
+    } catch (e) {
+      _logger.fine('wipe flag unreadable (${e.runtimeType})');
+      return null;
+    }
+  }
+
+  Future<void> writeWipeDue(WatchWipeScope? scope) async {
+    try {
+      await (scope == null ? _prefs.remove(wipeDueKey) : _prefs.setString(wipeDueKey, scope.name));
+    } catch (e) {
+      _logger.warning('wipe flag not stored (${e.runtimeType})');
+    }
+  }
+}
+
+/// The copy's zone: the account's zone, else the device's; never empty. UTC only when the device lookup failed
+/// (logged with its code); null while it is still running (wait rather than export a wrong day).
+String? watchExportZone({String? owned, String? device, required bool deviceFailed}) {
+  if (owned != null && owned.isNotEmpty) {
+    return owned;
+  }
+  if (device != null && device.isNotEmpty) {
+    return device;
+  }
+  return deviceFailed ? 'UTC' : null;
+}
+
+/// `Desligar relógio`: done only with nothing unconfirmed and no watch workout running.
+@immutable
+class WatchTurnOffResult {
+  const WatchTurnOffResult({this.unconfirmed = 0, this.sessionOpen = false});
+
+  final int unconfirmed;
+  final bool sessionOpen;
+
+  bool get done => unconfirmed == 0 && !sessionOpen;
 }
 
 final freyaWatchOptInStoreProvider = Provider<WatchOptInStore>(
@@ -204,6 +247,12 @@ class WatchSync {
   DateTime? _scanBlockedUntil;
   final _hydrateTried = <int>{};
   String? _deviceZone;
+
+  /// The device zone lookup threw (then, and only then, the export falls back to UTC).
+  bool _deviceZoneFailed = false;
+
+  /// A wipe not yet delivered (mirrors the persisted flag).
+  WatchWipeScope? _wipeDue;
   WatchImporter? _importer;
 
   WatchStatus _status = const WatchStatus();
@@ -264,12 +313,18 @@ class WatchSync {
     _started = true;
     unawaited(
       _enqueue(() async {
-        _optInOwner = await _ref.read(freyaWatchOptInStoreProvider).read();
+        final store = _ref.read(freyaWatchOptInStoreProvider);
+        _optInOwner = await store.read();
         _optInLoaded = true;
+        _wipeDue = await store.readWipeDue();
+        await _flushWipe(); // a cold start is like a resume
       }),
     );
     _ref.listen<AsyncValue<AuthState>>(authProvider, _onAuth, fireImmediately: true);
-    _inboxSub = _channel.inboxChanged.listen((_) => scanNow());
+    _inboxSub = _channel.inboxChanged.listen((_) {
+      resendWipeDue(); // the watch is reachable
+      scanNow();
+    });
     if (listenSources) {
       _ref.listen(routinesRiverpodProvider, (_, _) => _changed());
       _ref.listen(workoutSessionProvider, (_, _) => _changed());
@@ -279,17 +334,30 @@ class WatchSync {
       _ref.listen(freyaTrainingWeekdaysProvider, (_, _) => _changed());
       _ref.listen(freyaTrainingDaysSinceProvider, (_, _) => _changed());
       _ref.listen(syncStatus.select((s) => s.lastSyncedAt), (_, at) => onSynced(at));
-      _life = AppLifecycleListener(onResume: scanNow);
+      _life = AppLifecycleListener(
+        onResume: () {
+          resendWipeDue();
+          scanNow();
+        },
+      );
       unawaited(_readDeviceZone());
     }
   }
 
   Future<void> _readDeviceZone() async {
     try {
-      _deviceZone = (await FlutterTimezone.getLocalTimezone()).identifier;
+      final z = (await FlutterTimezone.getLocalTimezone()).identifier;
+      if (z.isEmpty) {
+        _deviceZoneFailed = true;
+        _logger.info('device zone empty (zone_empty)');
+      } else {
+        _deviceZone = z;
+      }
     } catch (e) {
-      _logger.fine('device zone unavailable (${e.runtimeType})');
+      _deviceZoneFailed = true;
+      _logger.info('device zone unavailable (zone_lookup_failed, ${e.runtimeType})');
     }
+    _changed();
   }
 
   void dispose() {
@@ -374,22 +442,57 @@ class WatchSync {
   Future<void> _sendWipe(WatchWipeScope scope) async {
     // The application context is latest-state: a routine wipe must never replace a full wipe the watch may not
     // have received yet (wipe all ⊇ routine), nor repeat itself.
-    if (_lastSent == _Sent.wipeAll ||
-        (scope == WatchWipeScope.routine && _lastSent == _Sent.wipeRoutine)) {
+    final due = _wipeDue;
+    if (due == null &&
+        (_lastSent == _Sent.wipeAll ||
+            (scope == WatchWipeScope.routine && _lastSent == _Sent.wipeRoutine))) {
       return;
     }
-    final ok = await _channel.updateContext(encodeWatchWipe(scope));
-    _logger.fine('watch wipe ${scope.name}: ${ok ? 'sent' : 'not sent'}');
-    if (ok) {
-      _lastSent = scope == WatchWipeScope.all ? _Sent.wipeAll : _Sent.wipeRoutine;
-      _lastKey = null;
+    // Persist first (all ⊇ routine): a failed send is retried on resume, on the next channel success and before
+    // any new export, and cleared only once a send succeeds.
+    final merged = due == WatchWipeScope.all ? WatchWipeScope.all : scope;
+    if (merged != due) {
+      _wipeDue = merged;
+      await _ref.read(freyaWatchOptInStoreProvider).writeWipeDue(merged);
     }
+    await _flushWipe();
+  }
+
+  /// Sends the pending wipe, if any. True when none is left.
+  Future<bool> _flushWipe() async {
+    final scope = _wipeDue;
+    if (scope == null) {
+      return true;
+    }
+    final ok = await _channel.updateContext(encodeWatchWipe(scope));
+    _logger.fine('watch wipe ${scope.name}: ${ok ? 'sent' : 'not sent (kept due)'}');
+    if (!ok) {
+      return false;
+    }
+    _lastSent = scope == WatchWipeScope.all ? _Sent.wipeAll : _Sent.wipeRoutine;
+    _lastKey = null;
+    if (_wipeDue == scope) {
+      _wipeDue = null;
+      await _ref.read(freyaWatchOptInStoreProvider).writeWipeDue(null);
+    }
+    return true;
+  }
+
+  /// Resume / watch reachable: retry an undelivered wipe.
+  void resendWipeDue() {
+    if (!_started || _disposed || _wipeDue == null) {
+      return;
+    }
+    unawaited(_enqueue(_flushWipe));
   }
 
   Future<void> _export() async {
     final owner = _owner;
     if (!_writable || owner == null || !_optInLoaded) {
       return;
+    }
+    if (!await _flushWipe()) {
+      return; // an undelivered wipe goes first; a copy must never overtake it
     }
     if (!optedIn) {
       // W-F5: nothing is exported for an account without the opt-in; the watch drops any routine it holds.
@@ -446,9 +549,12 @@ class WatchSync {
     if (acked.isEmpty) {
       return;
     }
-    await _channel.transferAck(
+    final ok = await _channel.transferAck(
       encodeWatchAck(acked, await importer.lastAckAt(owner), await importer.reviewCount(owner)),
     );
+    if (ok) {
+      await _flushWipe(); // the channel works again
+    }
   }
 
   /// The app's providers → export inputs; null while the selected routine still has to be hydrated (the watch
@@ -459,7 +565,14 @@ class WatchSync {
     if (routines == null || sessions == null) {
       return null; // a listener fires when they arrive
     }
-    final zone = _ref.read(ownerTimeZoneProvider) ?? _deviceZone ?? '';
+    final zone = watchExportZone(
+      owned: _ref.read(ownerTimeZoneProvider),
+      device: _deviceZone,
+      deviceFailed: _deviceZoneFailed || !listenSources,
+    );
+    if (zone == null) {
+      return null; // the device zone lookup is still running; it re-exports when done
+    }
     final now = clock.now();
     final r = selectFreyaRoutine(routines, freyaDayIn(now, zone)).routine;
     if (r != null && !r.isHydrated) {
@@ -660,22 +773,26 @@ class WatchSync {
     });
   }
 
-  /// `Desligar relógio` (plan §14): only at 0 unconfirmed items; sends `wipe:"all"` and turns the opt-in off.
-  /// Returns the unconfirmed count (0 = done).
-  Future<int> turnOff() async {
-    var left = 0;
+  /// `Desligar relógio` (plan §14): only at 0 unconfirmed items and with no watch workout running (wipe:all would
+  /// end it and cancel its transfers); sends `wipe:"all"` and turns the opt-in off.
+  Future<WatchTurnOffResult> turnOff() async {
+    var result = const WatchTurnOffResult();
     await _enqueue(() async {
-      left = await (await importer()).unconfirmedCount();
-      if (left > 0) {
+      final imp = await importer();
+      final owner = _owner;
+      result = WatchTurnOffResult(
+        unconfirmed: await imp.unconfirmedCount(),
+        sessionOpen: owner != null && await imp.sessionOpen(owner),
+      );
+      if (!result.done) {
         return;
       }
       await _sendWipe(WatchWipeScope.all);
-      final owner = _owner;
       if (owner != null) {
         await _clearOptIn(owner);
       }
       await _refreshStatus();
     });
-    return left;
+    return result;
   }
 }

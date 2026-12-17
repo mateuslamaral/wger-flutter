@@ -35,13 +35,16 @@ import '../../helpers/pump_app.dart';
 
 /// A sync whose logout-relevant calls are scripted (no DB, no channel).
 class _ScriptedSync extends WatchSync {
-  _ScriptedSync(super.ref, this.unsynced) : super(listenSources: false, platformSupported: true);
+  _ScriptedSync(super.ref, this.unsynced, {this.sessionOpen = false})
+    : super(listenSources: false, platformSupported: true);
 
   final int unsynced;
+  final bool sessionOpen;
   final wipes = <bool>[];
 
   @override
-  Future<WatchLogoutCount> logoutCount() async => WatchLogoutCount(sets: unsynced);
+  Future<WatchLogoutCount> logoutCount() async =>
+      WatchLogoutCount(sets: unsynced, sessionOpen: sessionOpen);
 
   @override
   Future<void> onLogoutConfirmed({required bool wipeAll}) async => wipes.add(wipeAll);
@@ -151,6 +154,37 @@ void main() {
     await tester.pumpAndSettle();
     expect(result, isTrue);
     expect(s.platformSupported, isFalse);
+  }, skip: !FreyaFeatures.watch);
+
+  testWidgets('final cross-review 2: a running watch workout adds its line; logout still allowed', (
+    tester,
+  ) async {
+    debugFreyaModules = [const WatchModule()];
+    bool? result;
+    late _ScriptedSync sync;
+    await tester.pumpWidget(
+      testApp(
+        Consumer(
+          builder: (context, ref, _) => TextButton(
+            onPressed: () async => result = await freyaConfirmLogout(context, ref),
+            child: const Text('sair'),
+          ),
+        ),
+        overrides: [
+          freyaWatchSyncProvider.overrideWith(
+            (ref) => sync = _ScriptedSync(ref, 0, sessionOpen: true),
+          ),
+        ],
+        locale: const Locale('pt', 'BR'),
+      ),
+    );
+    await tester.tap(find.text('sair'));
+    await tester.pumpAndSettle();
+    expect(find.text(watchLogoutSessionOpen(true)), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('watch-logout-confirm')));
+    await tester.pumpAndSettle();
+    expect(result, isTrue);
+    expect(sync.wipes, [true]);
   }, skip: !FreyaFeatures.watch);
 
   test('fix 3: the warning also names unsynced workouts', () {

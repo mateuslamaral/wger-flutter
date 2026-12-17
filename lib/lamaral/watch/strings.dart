@@ -143,6 +143,17 @@ String watchTurnOffBody(bool pt) => _t(
       'Watch app.',
 );
 
+/// `Desligar relógio` while a watch workout runs (wipe:all would end it and cancel its transfers).
+String watchTurnOffSessionOpen(bool pt) =>
+    _t(pt, 'Encerre o treino no relógio primeiro', 'End the workout on the watch first');
+
+/// The logout warning's extra line while a watch workout runs (logout stays allowed, W-D11).
+String watchLogoutSessionOpen(bool pt) => _t(
+  pt,
+  'Há um treino em andamento no relógio; as séries dele serão perdidas',
+  'A workout is in progress on the watch; its sets will be lost',
+);
+
 String watchTurnOffConfirm(bool pt) => _t(pt, 'Desligar', 'Turn off');
 
 String watchTurnedOff(bool pt) => _t(pt, 'Relógio desligado', 'Watch turned off');

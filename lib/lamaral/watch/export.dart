@@ -213,7 +213,7 @@ List<WatchPage> watchPagesFor(DayData day, String Function(int exerciseId) nameO
           'rir': c.rir,
           'rirMax': c.maxRir,
           'rpe': c.rpe,
-          'restSeconds': c.restTime?.round(),
+          'restSeconds': watchRestSeconds(c.restTime),
         }),
       );
     }
@@ -222,6 +222,15 @@ List<WatchPage> watchPagesFor(DayData day, String Function(int exerciseId) nameO
 }
 
 /// Everything the copy references, for the import's referential check (W-F3).
+/// Rest in whole seconds for the watch: 0..3600, anything else (negative, above an hour, non-finite) → null.
+int? watchRestSeconds(num? rest) {
+  if (rest == null || !rest.isFinite) {
+    return null;
+  }
+  final s = rest.round();
+  return s < 0 || s > 3600 ? null : s;
+}
+
 Map<WatchRefKind, Set<int>> watchCopyRefs(Map<String, Object?> copy) {
   final out = {for (final k in WatchRefKind.values) k: <int>{}};
   final r = copy['routine'];

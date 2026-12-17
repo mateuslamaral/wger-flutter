@@ -43,6 +43,7 @@ import 'package:wger/lamaral/watch/export_sync.dart';
 import 'package:wger/lamaral/watch/ledger.dart';
 import 'package:wger/lamaral/watch/paths.dart';
 import 'package:wger/lamaral/watch/protocol.dart';
+import 'package:wger/lamaral/watch/strings.dart';
 
 import '../../../test_data/exercises.dart' show testCategoryArms;
 import '../reminders/helpers.dart' show SettableAuth, freshPrefs, initTz, loggedIn, loggedOut;
@@ -262,6 +263,46 @@ void main() {
       expect(watchOwnerTag('https://example.invalid', null), isNull);
     });
 
+    test('fix 4: restSeconds is 0..3600, else null', () {
+      expect(
+        [
+          for (final v in [null, -1, 0, 90.4, 3600, 3601, double.nan]) watchRestSeconds(v),
+        ],
+        [
+          null,
+          null,
+          0,
+          90,
+          3600,
+          null,
+          null,
+        ],
+      );
+    });
+
+    test('fix 3: the copy zone is never empty; UTC only when the device lookup failed', () {
+      expect(
+        watchExportZone(owned: 'America/Sao_Paulo', device: 'UTC', deviceFailed: false),
+        'America/Sao_Paulo',
+      );
+      expect(
+        watchExportZone(owned: '', device: 'Europe/Lisbon', deviceFailed: false),
+        'Europe/Lisbon',
+      );
+      expect(watchExportZone(owned: null, device: null, deviceFailed: false), isNull);
+      expect(watchExportZone(owned: '', device: '', deviceFailed: true), 'UTC');
+    });
+
+    test('fix 1: an ack with only resolved/tombstone ids encodes lastAckAt as null', () {
+      final m = jsonDecode(encodeWatchAck([const WatchAck(fixtureLogId, 2)], null, 0)) as Map;
+      expect(m.containsKey('lastAckAt'), isTrue);
+      expect(m['lastAckAt'], isNull);
+      expect(m.keys.toSet(), fixture('ack').keys.toSet());
+      expect(m['acked'], [
+        {'id': fixtureLogId, 'rev': 2},
+      ]);
+    });
+
     test('wipe and ack encodings match their fixtures', () {
       expect(jsonDecode(encodeWatchWipe(WatchWipeScope.all)), fixture('wipe_all'));
       expect(jsonDecode(encodeWatchWipe(WatchWipeScope.routine)), fixture('wipe_routine'));
@@ -429,12 +470,95 @@ void main() {
       await settle();
       env.drop(logEvent(owner: owner7!));
       final mark = channel.contexts.length;
-      expect(await s.turnOff(), 1);
+      expect((await s.turnOff()).unconfirmed, 1);
       expect(channel.contexts.skip(mark).where((m) => m['kind'] == 'wipe'), isEmpty);
       env.paths.inbox.deleteSync(recursive: true);
-      expect(await s.turnOff(), 0);
+      expect((await s.turnOff()).done, isTrue);
       expect(channel.contexts.last, fixture('wipe_all'));
       expect(s.optedIn, isFalse);
+    });
+
+    /// A watch workout running for owner 7: imported session, no end, started now.
+    Future<void> openWatchSession() async {
+      await env.db
+          .into(env.db.workoutSessionTable)
+          .insert(
+            WorkoutSession(
+              id: fixtureSessionId,
+              routineId: 3,
+              dayId: 11,
+              datetimeStart: DateTime.now().toUtc(),
+            ).toCompanion(),
+          );
+      final now = DateTime.now().toUtc();
+      await env.ledger.put(
+        WatchLedgerRow(
+          id: fixtureSessionId,
+          subject: WatchSubject.session,
+          owner: owner7!,
+          rev: 1,
+          state: WatchLedgerState.uploaded,
+          firstSeen: now,
+          updatedAt: now,
+        ),
+      );
+    }
+
+    test('fix 2: Desligar relógio refuses while a watch workout runs (no wipe)', () async {
+      final s = await boot();
+      await openWatchSession();
+      final mark = channel.contexts.length;
+      final r = await s.turnOff();
+      expect(r.sessionOpen, isTrue);
+      expect(r.done, isFalse);
+      expect(channel.contexts.skip(mark).where((m) => m['kind'] == 'wipe'), isEmpty);
+      expect(watchTurnOffSessionOpen(true), 'Encerre o treino no relógio primeiro');
+    });
+
+    test('fix 2: the logout count reports the running workout', () async {
+      final s = await boot();
+      await openWatchSession();
+      final n = await s.logoutCount();
+      expect(n.sessionOpen, isTrue);
+      expect(n.isEmpty, isFalse, reason: 'the dialog shows, logout still allowed');
+    });
+
+    test(
+      'fix 5: a failed wipe is kept, never overtaken by a copy, resent and then cleared',
+      () async {
+        final s = await boot();
+        await s.setOptIn(true);
+        await settle();
+        channel.fail = true;
+        expect((await s.turnOff()).done, isTrue);
+        expect(await SharedPreferencesAsync().getString(WatchOptInStore.wipeDueKey), 'all');
+        // Still failing: no copy goes out ahead of it.
+        await s.setOptIn(true);
+        await settle();
+        expect(await SharedPreferencesAsync().getString(WatchOptInStore.wipeDueKey), 'all');
+        channel.fail = false;
+        final mark = channel.calls.length;
+        s.resendWipeDue();
+        await settle();
+        final sent = [
+          for (final (m, a) in channel.calls.skip(mark))
+            if (m == 'updateContext') jsonDecode(a!),
+        ];
+        expect(sent.first, fixture('wipe_all'), reason: 'the wipe goes before any copy');
+        expect(await SharedPreferencesAsync().getString(WatchOptInStore.wipeDueKey), isNull);
+      },
+    );
+
+    test('fix 5: the wipe flag survives a restart and is sent on start', () async {
+      final s = await boot();
+      channel.fail = true;
+      await s.onLogoutConfirmed(wipeAll: true);
+      expect(await SharedPreferencesAsync().getString(WatchOptInStore.wipeDueKey), 'all');
+      c.dispose();
+      channel = FakeWatchChannel();
+      await boot();
+      expect(channel.contexts.first, fixture('wipe_all'));
+      expect(await SharedPreferencesAsync().getString(WatchOptInStore.wipeDueKey), isNull);
     });
 
     test('Iniciar no relógio calls startWatchApp', () async {

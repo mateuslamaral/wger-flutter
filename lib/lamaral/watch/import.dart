@@ -924,7 +924,11 @@ class WatchImporter {
         sets.add('file:${p.basename(f.path)}');
       }
     }
-    return WatchLogoutCount(sets: sets.length, sessions: sessions.length);
+    return WatchLogoutCount(
+      sets: sets.length,
+      sessions: sessions.length,
+      sessionOpen: await sessionOpen(owner),
+    );
   }
 
   /// `Treino em andamento no relógio` (plan §3.5): a watch session of [owner] in drift with no end, started less
@@ -1037,12 +1041,16 @@ class WatchImporter {
 /// What the confirmed logout deletes (W-D11).
 @immutable
 class WatchLogoutCount {
-  const WatchLogoutCount({this.sets = 0, this.sessions = 0});
+  const WatchLogoutCount({this.sets = 0, this.sessions = 0, this.sessionOpen = false});
 
   final int sets;
   final int sessions;
 
-  bool get isEmpty => sets + sessions == 0;
+  /// A watch workout is running (session_open seen, no close): its later sets are lost too.
+  final bool sessionOpen;
+
+  /// Nothing to warn about: no dialog.
+  bool get isEmpty => sets + sessions == 0 && !sessionOpen;
 }
 
 class _Decision {

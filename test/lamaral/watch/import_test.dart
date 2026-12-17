@@ -764,6 +764,22 @@ void main() {
     },
   );
 
+  test('final cross-review 1: a tombstone-only ack has no lastAckAt (null on the wire)', () async {
+    env.drop(logEvent());
+    await env.scan();
+    final imp = env.importer();
+    await imp.resolve(fixtureLogId, tombstone: true);
+    final acked = await imp.acked(fixtureOwner);
+    expect(acked, [const WatchAck(fixtureLogId, 1)]);
+    final last = await imp.lastAckAt(fixtureOwner);
+    expect(last, isNull, reason: 'lastAckAt counts server-confirmed ids only');
+    final m = jsonDecode(encodeWatchAck(acked, last, 0)) as Map;
+    expect(m['lastAckAt'], isNull);
+    expect(m['acked'], [
+      {'id': fixtureLogId, 'rev': 1},
+    ]);
+  });
+
   test('W-F9: the import source never logs an event, payload or value', () {
     final src = File('lib/lamaral/watch/import.dart').readAsStringSync();
     for (final m in RegExp(r'_logger\.\w+\(([^;]*)\);', dotAll: true).allMatches(src)) {
