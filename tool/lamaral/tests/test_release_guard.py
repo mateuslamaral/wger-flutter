@@ -122,18 +122,223 @@ class ReleaseScript(unittest.TestCase):
         self.assertRegex(block, re.compile(r"TAG_KEEP=0.*\n\s*die ", re.S))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class NoAscKey(unittest.TestCase):
-    def test_hits_and_clean(self):
-        import tempfile
+    """W-F10 amended: runtime variables pass, literal key material fails."""
+
+    def hits(self, text: str) -> list[str]:
         from release_guard import asc_key_hits
         with tempfile.TemporaryDirectory() as d:
-            bad = Path(d) / "bad.sh"
-            bad.write_text("xcodebuild -exportArchive -authenticationKeyPath ~/keys/AuthKey_ABC123.p8\n")
-            good = Path(d) / "good.sh"
-            good.write_text("xcodebuild -exportArchive -allowProvisioningUpdates\n")
-            self.assertEqual(len(asc_key_hits([bad])), 1)
-            self.assertEqual(asc_key_hits([good]), [])
+            f = Path(d) / "x.sh"
+            f.write_text(text)
+            return asc_key_hits([f])
+
+    def test_runtime_variables_pass(self):
+        for line in ('xcrun altool "$1" "$2" --api-key "$SIGN_KEY_ID" --api-issuer "$SIGN_ISSUER" \\',
+                     '    --p8-file-path "$SIGN_WORK/AuthKey.p8" --output-format normal',
+                     'xcodebuild -exportArchive -allowProvisioningUpdates',
+                     '[[ "$SIGN_ISSUER" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]'):
+            self.assertEqual(self.hits(line + "\n"), [], line)
+
+    def test_literal_key_material_fails(self):
+        for line in ("xcodebuild -exportArchive -authenticationKeyPath ~/keys/key.p8",
+                     "cp ~/Downloads/AuthKey_AB12CD34EF.p8 .",
+                     "xcrun altool --upload-package x.ipa --api-key AB12CD34EF --api-issuer \"$I\"",
+                     "xcrun altool --upload-package x.ipa --apiKey 'AB12CD34EF'",
+                     "xcrun altool --upload-package x.ipa --api-key \"$K\" --api-issuer 57246542-96fe-1a63-e053-0824d011072a",
+                     "ISSUER=57246542-96fe-1a63-e053-0824d011072a",
+                     "-----BEGIN " + "PRIVATE KEY-----",   # split so this file never holds the marker
+                     "xcrun altool --upload-package x.ipa --auth-string \"$P8\"",
+                     "xcrun altool --upload-package x.ipa --username me --password @keychain:x",
+                     "export APP_STORE_CONNECT_API_KEY=1",
+                     "xcrun altool --upload-package x.ipa -u me -p @env:PW"):
+            self.assertEqual(len(self.hits(line + "\n")), 1, line)
+
+    def test_release_tooling_is_clean(self):
+        from release_guard import asc_key_hits
+        files = (sorted(LAMARAL.glob("*.sh")) + [LAMARAL / "signing.py"] + sorted(LAMARAL.glob("watch/*.sh"))
+                 + sorted(LAMARAL.glob("watch/*.plist")))
+        self.assertEqual(asc_key_hits(files), [])
+
+
+class NoSigningFiles(unittest.TestCase):
+    def test_signing_files_are_refused(self):
+        from release_guard import signing_file_hits
+        bad = ["ios/AuthKey_AB12CD34EF.p8", "keys/dist.p12", "x/y.pfx", "ios/Freya.mobileprovision",
+               "a.provisionprofile", "dist.cer", "req.certSigningRequest", "tool/lamaral/AuthKey.txt",
+               "secrets/asc_key_id.txt", "api-key-id", "ci/dist.p12.b64", "AuthKey", "x/AuthKey.p8.enc",
+               "build.keychain-db", "old.keychain"]
+        self.assertEqual(len(signing_file_hits(bad, [])), len(bad))
+        self.assertEqual(len(signing_file_hits([], ["notes.md"])), 1)
+
+    def test_ordinary_files_pass(self):
+        from release_guard import signing_file_hits
+        ok = ["tool/lamaral/signing.sh", "tool/lamaral/signing.py", "ios/Runner/Info.plist",
+              "lib/features/certificates.dart", "README.md"]
+        self.assertEqual(signing_file_hits(ok, []), [])
+
+    def test_this_repository_is_clean(self):
+        root = LAMARAL.parent.parent
+        r = subprocess.run([sys.executable, str(LAMARAL / "release_guard.py"), "no-signing-files"], cwd=root,
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
+class NoSigningHistory(unittest.TestCase):
+    def test_secret_added_then_deleted_is_found(self):
+        with tempfile.TemporaryDirectory() as d:
+            def git(*a):
+                subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *a], cwd=d,
+                               check=True, capture_output=True)
+            git("init", "-q")
+            Path(d, "README").write_text("x\n")
+            git("add", "."); git("commit", "-qm", "base")
+            git("tag", "base")
+            Path(d, "dist.p12").write_bytes(b"x")
+            Path(d, "notes.txt").write_text("-----BEGIN " + "PRIVATE KEY-----\n")
+            git("add", "."); git("commit", "-qm", "oops")
+            git("rm", "-q", "dist.p12", "notes.txt"); git("commit", "-qm", "remove")
+            Path(d, "readme2").write_bytes(b"binary")
+            git("add", "."); git("commit", "-qm", "plain")
+            git("mv", "readme2", "renamed.p12"); git("commit", "-qm", "rename into a signing file")
+            git("rm", "-q", "renamed.p12"); git("commit", "-qm", "remove again")
+            r = subprocess.run([sys.executable, str(LAMARAL / "release_guard.py"), "no-signing-files"], cwd=d,
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, "HEAD's tree is clean")
+            r = subprocess.run([sys.executable, str(LAMARAL / "release_guard.py"), "no-signing-history",
+                                "base..HEAD"], cwd=d, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("dist.p12", r.stderr)
+            self.assertIn("private-key block", r.stderr)
+            self.assertIn("renamed.p12", r.stderr)
+            r = subprocess.run([sys.executable, str(LAMARAL / "release_guard.py"), "no-signing-history",
+                                "HEAD..HEAD"], cwd=d, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+
+class UploadStarted(unittest.TestCase):
+    def test_real_altool_refusal_did_not_start(self):
+        log = (HERE / "fixtures" / "altool-401-refusal.txt").read_text()
+        self.assertFalse(release_guard.upload_started(log))
+
+    def test_real_argument_and_file_errors_did_not_start(self):
+        for name in ("altool-upload-401-no-app-id.txt", "altool-missing-file.txt"):
+            log = (HERE / "fixtures" / name).read_text()
+            self.assertFalse(release_guard.upload_started(log), name)
+
+    def test_refusal_hint_tells_401_from_403(self):
+        def hint(text):
+            with tempfile.TemporaryDirectory() as d:
+                f = Path(d) / "log"
+                f.write_text(text)
+                return subprocess.run(["bash", "-c", f'. "{LAMARAL}/signing.sh"; signing_refusal_hint "{f}"'],
+                                      capture_output=True, text=True).stdout
+        self.assertIn("Not a role problem", hint((HERE / "fixtures" / "altool-401-refusal.txt").read_text()))
+        self.assertIn("App Manager", hint("ERROR: received status code 403, FORBIDDEN_ERROR\n"))
+        self.assertIn("before contacting", hint((HERE / "fixtures" / "altool-missing-file.txt").read_text()))
+        self.assertNotIn("App Manager", hint((HERE / "fixtures" / "altool-401-refusal.txt").read_text()))
+
+    def test_upload_passes_the_apple_id(self):
+        src = (LAMARAL / "signing.sh").read_text()
+        self.assertIn('--apple-id "$SIGN_APP_ID"', src)
+
+    def test_progress_line_counts_as_started(self):
+        self.assertTrue(release_guard.upload_started("Upload 45% complete\nERROR: received status code 401, auth issue.\n"))
+
+    def test_auth_refusal_before_transfer_did_not_start(self):
+        log = ("Running altool at path '/x/altool'...\n"
+               "ERROR: [ContentDelivery.Uploader] Unable to authenticate. (401) NOT_AUTHORIZED\n")
+        self.assertFalse(release_guard.upload_started(log))
+
+    def test_role_refusal_before_transfer_did_not_start(self):
+        self.assertFalse(release_guard.upload_started("ERROR: 403 FORBIDDEN_ERROR: role not allowed\n"))
+
+    def test_unknown_failure_counts_as_started(self):
+        self.assertTrue(release_guard.upload_started("ERROR: something odd happened\n"))
+
+    def test_refusal_after_transfer_counts_as_started(self):
+        log = "Upload progress: 40%\nTransferring 120000000 bytes\nERROR: (401) NOT_AUTHORIZED\n"
+        self.assertTrue(release_guard.upload_started(log))
+
+
+class KeyModeWiring(unittest.TestCase):
+    """release.sh key mode: material set up before the build, removed on exit, offline export, altool upload."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.src = (LAMARAL / "release.sh").read_text()
+        cls.sign = (LAMARAL / "signing.sh").read_text()
+
+    def pos(self, needle: str) -> int:
+        i = self.src.find(needle)
+        self.assertGreaterEqual(i, 0, f"release.sh lacks: {needle}")
+        return i
+
+    def test_default_is_the_account_and_mode_is_validated(self):
+        self.pos("SIGNING=${FREYA_SIGNING:-account}")
+        self.pos("case \"$SIGNING\" in account|key) ;;")
+
+    def test_key_mode_archives_the_phone_without_flutter_signing(self):
+        cfg = self.pos('"$FLUTTER" build ios --config-only --release --build-number="$B"')
+        arch = self.pos('xcodebuild archive -workspace ios/Runner.xcworkspace -scheme Runner')
+        self.assertLess(cfg, arch)
+        self.assertIn('"${PHONE_SIGN_ARGS[@]}"', self.src[arch:arch + 300])
+        self.assertNotIn("allowProvisioningUpdates", self.src[cfg:arch + 300])
+
+    def test_bash_32_compatible(self):
+        for src in (self.src, self.sign):
+            self.assertNotIn("mapfile", src)
+            self.assertNotIn("declare -A", src)
+
+    def test_codesign_output_is_captured_not_piped_to_grep_q(self):
+        self.assertNotRegex(self.src, r"codesign[^\n]*\|\s*grep -q")
+
+    def test_history_guard_before_push(self):
+        self.assertLess(self.pos("release_guard.py no-signing-history origin/lamaral..HEAD"),
+                        self.pos("tool/lamaral/test.sh all"))
+
+    def test_cleanup_trap_is_set_before_any_signing_material(self):
+        trap = self.pos("trap on_exit EXIT")
+        self.assertLess(trap, self.pos("  signing_setup "))
+        body = self.src[self.pos("on_exit() {"):trap]
+        self.assertIn("signing_cleanup", body)
+
+    def test_guards_run_in_preconditions(self):
+        guard = self.pos("release_guard.py no-signing-files")
+        self.assertLess(guard, self.pos("tool/lamaral/test.sh all"))
+        self.assertLess(self.pos("release_guard.py no-asc-key tool/lamaral/*.sh tool/lamaral/signing.py"),
+                        self.pos("tool/lamaral/test.sh all"))
+
+    def test_offline_export_before_tag_and_upload_after(self):
+        export = self.pos('-exportOptionsPlist "$SIGN_WORK/ExportOptions.plist" -exportPath "$SIGN_WORK/export"')
+        tag = self.pos('git tag -a "$TAG"')
+        upload = self.pos('signing_altool --upload-package "$UPLOAD_IPA" "$UPLOAD_LOG"')
+        self.assertLess(export, tag)
+        self.assertLess(tag, upload)
+        block = self.src[export - 400:export]
+        self.assertNotIn("allowProvisioningUpdates", block)
+
+    def test_key_refusal_before_upload_removes_the_tag(self):
+        upload = self.pos('signing_altool --upload-package "$UPLOAD_IPA" "$UPLOAD_LOG"')
+        self.assertLess(self.src.rfind("TAG_KEEP=1", 0, upload), upload)
+        block = self.src[upload:upload + 500]
+        self.assertRegex(block, re.compile(r"upload-started.*\n\s*TAG_KEEP=0.*\n\s*die ", re.S))
+
+    def test_watch_archive_has_no_provisioning_updates_in_key_mode(self):
+        self.pos('done < <(signing_archive_args watch)')
+        self.pos('"${WATCH_SIGN_ARGS[@]}"')
+        self.assertNotIn("allowProvisioningUpdates", self.sign)
+
+    def test_watch_declares_encryption_exemption(self):
+        self.pos('check "$WAPP" ITSAppUsesNonExemptEncryption false')
+
+    def test_signing_material_is_written_by_op_to_files(self):
+        self.assertIn("op read --force --file-mode 0600 --out-file", self.sign)
+        self.assertIn("security create-keychain", self.sign)
+        self.assertIn("security delete-keychain", self.sign)
+        self.assertIn('rm -f "$SIGN_WORK/distribution.p12"', self.sign)
+        self.assertNotRegex(self.sign, r"op read [^\n]*(AuthKey\.p8|distribution\.p12)[^\n]*\|")
+
+
+if __name__ == "__main__":
+    unittest.main()

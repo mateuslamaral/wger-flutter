@@ -13,8 +13,14 @@
 # usage: tool/lamaral/release.sh <build-number> [--dry-run]   # build-number = YYYYMMDDnn, e.g. 2026121406
 #        tool/lamaral/release.sh <build-number> --push-only   # resume: push branch + existing tag, nothing else
 #
-# Test hook: FREYA_RELEASE_FAIL_AT=upload makes step 6 fail before xcodebuild runs (trap check).
-# Upload uses the Xcode-signed-in account (no API key, no secret in the repo), as for builds 02–05.
+# Test hook: FREYA_RELEASE_FAIL_AT=upload makes step 6 fail before the upload runs (trap check).
+#
+# Signing (FREYA_SIGNING):
+#   account (default) — Xcode's signed-in Apple ID signs (cloud signing) and uploads, as for builds 02–05.
+#   key — no Xcode account needed: an Apple Distribution certificate and App Store profiles from the password
+#         manager sign an offline export, and a Developer-role App Store Connect key uploads it with altool
+#         (tool/lamaral/signing.sh; needs FREYA_SIGNING_OP_ITEM). No key material is ever kept in the repo
+#         (release_guard.py no-asc-key + no-signing-files). Rollback = FREYA_SIGNING=account.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
@@ -37,6 +43,8 @@ esac
 [ $# -le 1 ] || usage
 [[ "$B" =~ ^20[0-9]{8}$ ]] || usage
 TAG="lamaral-$B"
+SIGNING=${FREYA_SIGNING:-account}
+case "$SIGNING" in account|key) ;; *) die "FREYA_SIGNING must be 'account' or 'key', not '$SIGNING'" ;; esac
 FLUTTER=${FLUTTER:-$HOME/sdk/flutter-3.47.9/bin/flutter}
 mkdir -p build/lamaral
 
@@ -57,9 +65,33 @@ push_and_summary() {
   if [ -f "build/lamaral/release-$B-tests.log" ]; then
     counts=$(grep -E '^passed [0-9]+' "build/lamaral/release-$B-tests.log" | tail -1 | sed 's/  */ /g')
   fi
-  [ -f build/ios/ipa/wger.ipa ] && ipa=$(du -h build/ios/ipa/wger.ipa | cut -f1 | tr -d ' ')
+  local f=${UPLOAD_IPA:-build/ios/ipa/wger.ipa}       # key mode: the exported IPA that was uploaded
+  [ -f "$f" ] && ipa=$(du -h "$f" | cut -f1 | tr -d ' ')
   echo "| $B | $TAG | $(git rev-parse --short HEAD) | $(features_line) | $counts | $ipa |"
 }
+
+# shellcheck source=tool/lamaral/signing.sh
+. tool/lamaral/signing.sh
+# EXIT (not ERR): also covers `exit` from die and failures inside functions. Removes the local tag while nothing can
+# have been uploaded (TAG_KEEP=0) and always deletes the key-mode signing material (temp keychain, files, profiles).
+TAG_SET=0
+TAG_KEEP=0
+on_exit() {
+  local rc=$?
+  if [ "$TAG_SET" = 1 ] && [ "$rc" != 0 ]; then
+    if [ "$TAG_KEEP" = 0 ]; then
+      git tag -d "$TAG" >/dev/null 2>&1 || true
+      echo "release FAILED before the upload started: local tag $TAG removed" >&2
+    else
+      echo "release FAILED after the upload started: build $B may already be on App Store Connect." >&2
+      echo "  Verify in App Store Connect (TestFlight → builds). Delivered → tool/lamaral/release.sh $B --push-only" >&2
+      echo "  Not delivered → git tag -d $TAG, fix, and release again with a NEW build number." >&2
+    fi
+  fi
+  signing_cleanup
+}
+trap on_exit EXIT
+trap 'exit 130' INT TERM
 
 if [ "$MODE" = push ]; then
   git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || die "tag $TAG does not exist locally (see runbook: confirm the build in App Store Connect, recreate the tag at HEAD, then --push-only)"
@@ -83,8 +115,14 @@ highest=$(git tag -l 'lamaral-20*' | sed 's/^lamaral-//' | grep -E '^[0-9]{10}$'
 [ -z "$highest" ] || [ "$B" -gt "$highest" ] || die "build $B is not greater than the highest tag (lamaral-$highest)"
 git fetch -q origin lamaral || die "git fetch origin lamaral failed"
 git merge-base --is-ancestor origin/lamaral HEAD || die "origin/lamaral is not an ancestor of HEAD (diverged)"
-python3 tool/lamaral/release_guard.py no-asc-key tool/lamaral/release.sh tool/lamaral/watch/inject-a.sh \
-  tool/lamaral/watch/ExportOptions-validate.plist || die "App Store Connect key reference in the release tooling (W-F10)"
+python3 tool/lamaral/release_guard.py no-asc-key tool/lamaral/*.sh tool/lamaral/signing.py tool/lamaral/watch/*.sh \
+  tool/lamaral/watch/*.plist || die "literal App Store Connect key material in the release tooling (W-F10)"
+python3 tool/lamaral/release_guard.py no-signing-files || die "a signing secret is tracked by git (remove it, then rotate it)"
+# The push publishes every commit since origin/lamaral to the public fork, not just HEAD's tree.
+python3 tool/lamaral/release_guard.py no-signing-history origin/lamaral..HEAD \
+  || die "a signing secret was committed since origin/lamaral (rewrite that history and rotate the secret)"
+[ "$SIGNING" = account ] || signing_preflight
+echo "signing: $SIGNING"
 xv=$(xcodebuild -version 2>/dev/null || true)
 [[ "$xv" == 'Xcode 27.2'* ]] || echo "WARNING: Xcode is not 27.2 (${xv%%$'\n'*})"
 
@@ -120,58 +158,36 @@ cmp -s "$HASHES" build/lamaral/manifest.sha256 || die "manifest changed between 
 drift_check() { python3 tool/lamaral/manifest.py check "$HASHES" || die "patched tree drifted $1 (see list above)"; }
 
 # --- 3. Build ---------------------------------------------------------------------------------------------------------
+# account: `flutter build ipa` archives and exports with automatic signing (Xcode account). key: flutter only writes
+# the Xcode config; xcodebuild archives with manual signing (temp keychain identity + App Store profiles, no
+# -allowProvisioningUpdates), and the IPA comes from the offline export in step 4b. Kept bash 3.2 compatible (while-read loops).
+PHONE_SIGN_ARGS=()
+WATCH_SIGN_ARGS=(-allowProvisioningUpdates)
+if [ "$SIGNING" = key ]; then
+  signing_setup                                    # cleaned up by on_exit, whatever happens next
+  while IFS= read -r l; do PHONE_SIGN_ARGS+=("$l"); done < <(signing_archive_args phone)
+  WATCH_SIGN_ARGS=()
+  while IFS= read -r l; do WATCH_SIGN_ARGS+=("$l"); done < <(signing_archive_args watch)
+fi
 drift_check "before flutter build ipa"
 rm -rf build/ios/ipa build/ios/archive     # R1: nothing from an earlier build can pass as this one's
 BUILD_START=$(date +%s)
 BUILD_LOG="build/lamaral/build-$B.log"
-"$FLUTTER" build ipa --release --build-number="$B" 2>&1 | tee "$BUILD_LOG"
+if [ "$SIGNING" = account ]; then
+  "$FLUTTER" build ipa --release --build-number="$B" 2>&1 | tee "$BUILD_LOG"
+else
+  "$FLUTTER" build ios --config-only --release --build-number="$B" 2>&1 | tee "$BUILD_LOG"
+  xcodebuild archive -workspace ios/Runner.xcworkspace -scheme Runner -configuration Release \
+    -destination 'generic/platform=iOS' -archivePath build/ios/archive/Runner.xcarchive "${PHONE_SIGN_ARGS[@]}" \
+    2>&1 | tee -a "$BUILD_LOG" | grep -E 'ARCHIVE (SUCCEEDED|FAILED)|error:' || true
+  grep -q '\*\* ARCHIVE SUCCEEDED \*\*' "$BUILD_LOG" || die "phone archive failed (log: $BUILD_LOG)"
+fi
 drift_check "during flutter build ipa"
 
-# --- 4. Archive checks ------------------------------------------------------------------------------------------------
-PB=/usr/libexec/PlistBuddy
-APP=build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app
-EXT="$APP/PlugIns/WgerRestWidget.appex"
-[ -d "$EXT" ] || die "widget extension not found at $EXT"
-check() { # <plist> <key> <expected>
-  local v; v=$("$PB" -c "Print :$2" "$1/Info.plist" 2>/dev/null || echo '<missing>')
-  [ "$v" = "$3" ] || die "archive check: $1 $2 = '$v', expected '$3'"
-}
-check "$APP" CFBundleVersion "$B"
-check "$EXT" CFBundleVersion "$B"
-check "$APP" CFBundleIdentifier org.lamaral.wger
-check "$EXT" CFBundleIdentifier org.lamaral.wger.rest
-check "$APP" CFBundleDisplayName Freya
-check "$APP" ITSAppUsesNonExemptEncryption false
-check "$APP" NSSupportsLiveActivities true
-python3 tool/lamaral/release_guard.py ipa-fresh "$BUILD_LOG" build/ios/ipa/wger.ipa "$BUILD_START" \
-  || die "no fresh IPA from this build (log: $BUILD_LOG). Signing errors (No Accounts / iOS Distribution): Xcode → Settings → Accounts"
-
-# Watch app (plan v5 §6, S1 path (a)): archive the xcodegen project with the phone's versions and inject it into
-# Runner.app/Watch/ before the export re-signs everything. watch=off → nothing injected, and the archive must not
-# contain a watch app.
-if grep -qx 'watch=on' tool/lamaral/features.conf; then
-  WATCH_ARCHIVE=build/lamaral/FreyaWatch-$B.xcarchive
-  rm -rf "$WATCH_ARCHIVE"
-  SHORT=$("$PB" -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")
-  xcodebuild archive -project tool/lamaral/watch/FreyaWatch.xcodeproj -scheme FreyaWatch \
-    -destination 'generic/platform=watchOS' -archivePath "$WATCH_ARCHIVE" -allowProvisioningUpdates \
-    MARKETING_VERSION="$SHORT" CURRENT_PROJECT_VERSION="$B" 2>&1 | tee "build/lamaral/watch-build-$B.log" \
-    | grep -E 'ARCHIVE (SUCCEEDED|FAILED)|error:' || true
-  grep -q '\*\* ARCHIVE SUCCEEDED \*\*' "build/lamaral/watch-build-$B.log" || die "watch archive failed (build/lamaral/watch-build-$B.log)"
-  drift_check "during the watch archive"
-  tool/lamaral/watch/inject-a.sh build/ios/archive/Runner.xcarchive "$WATCH_ARCHIVE" || die "watch inject"
-  WAPP="$APP/Watch/FreyaWatch.app"
-  check "$WAPP" CFBundleIdentifier org.lamaral.wger.watchkitapp
-  check "$WAPP" WKCompanionAppBundleIdentifier org.lamaral.wger
-  check "$WAPP" CFBundleVersion "$B"
-  check "$WAPP" CFBundleShortVersionString "$SHORT"
-  WEXT="$WAPP/PlugIns/FreyaWatchWidgets.appex"
-  [ -d "$WEXT" ] || die "complications extension not embedded at $WEXT"
-  check "$WEXT" CFBundleIdentifier org.lamaral.wger.watchkitapp.widgets
-  check "$WEXT" CFBundleVersion "$B"
-  # Signed entitlements, exact (security review W-F6; not the profile: Apple's profile lists background-delivery for
-  # every HealthKit App ID). Keys other than the signing identity ones must be exactly the expected set.
-  python3 - "$WAPP" "$WEXT" <<'PY' || die "watch entitlements differ from the allow-list (above)"
+# Signed entitlements, exact (security review W-F6; not the profile: Apple's profile lists background-delivery for
+# every HealthKit App ID). Keys other than the signing identity ones must be exactly the expected set.
+watch_entitlements() { # <watch.app> <widgets.appex>
+  python3 - "$1" "$2" <<'PY'
 import plistlib, subprocess, sys
 SIGNING = {"application-identifier", "com.apple.developer.team-identifier", "get-task-allow",
            "beta-reports-active", "com.apple.developer.healthkit.access"}
@@ -191,44 +207,143 @@ for path, expected in want.items():
         print(f"{path}: healthkit.access extras {ent['com.apple.developer.healthkit.access']}"); ok = False
 sys.exit(0 if ok else 1)
 PY
+}
+
+# --- 4. Archive checks ------------------------------------------------------------------------------------------------
+PB=/usr/libexec/PlistBuddy
+APP=build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app
+EXT="$APP/PlugIns/WgerRestWidget.appex"
+[ -d "$EXT" ] || die "widget extension not found at $EXT"
+check() { # <plist> <key> <expected>
+  local v; v=$("$PB" -c "Print :$2" "$1/Info.plist" 2>/dev/null || echo '<missing>')
+  [ "$v" = "$3" ] || die "archive check: $1 $2 = '$v', expected '$3'"
+}
+check "$APP" CFBundleVersion "$B"
+check "$EXT" CFBundleVersion "$B"
+check "$APP" CFBundleIdentifier org.lamaral.wger
+check "$EXT" CFBundleIdentifier org.lamaral.wger.rest
+check "$APP" CFBundleDisplayName Freya
+check "$APP" ITSAppUsesNonExemptEncryption false
+check "$APP" NSSupportsLiveActivities true
+if [ "$SIGNING" = account ]; then
+  python3 tool/lamaral/release_guard.py ipa-fresh "$BUILD_LOG" build/ios/ipa/wger.ipa "$BUILD_START" \
+    || die "no fresh IPA from this build (log: $BUILD_LOG). Signing errors (No Accounts / iOS Distribution): Xcode → Settings → Accounts, or FREYA_SIGNING=key"
+else
+  [ "$(stat -f %m "$APP/Info.plist")" -ge "$BUILD_START" ] || die "archive is older than this build"
+fi
+
+# Watch app (plan v5 §6, S1 path (a)): archive the xcodegen project with the phone's versions and inject it into
+# Runner.app/Watch/ before the export re-signs everything. watch=off → nothing injected, and the archive must not
+# contain a watch app.
+if grep -qx 'watch=on' tool/lamaral/features.conf; then
+  WATCH_ARCHIVE=build/lamaral/FreyaWatch-$B.xcarchive
+  rm -rf "$WATCH_ARCHIVE"
+  SHORT=$("$PB" -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")
+  xcodebuild archive -project tool/lamaral/watch/FreyaWatch.xcodeproj -scheme FreyaWatch \
+    -destination 'generic/platform=watchOS' -archivePath "$WATCH_ARCHIVE" "${WATCH_SIGN_ARGS[@]}" \
+    MARKETING_VERSION="$SHORT" CURRENT_PROJECT_VERSION="$B" 2>&1 | tee "build/lamaral/watch-build-$B.log" \
+    | grep -E 'ARCHIVE (SUCCEEDED|FAILED)|error:' || true
+  grep -q '\*\* ARCHIVE SUCCEEDED \*\*' "build/lamaral/watch-build-$B.log" || die "watch archive failed (build/lamaral/watch-build-$B.log)"
+  drift_check "during the watch archive"
+  tool/lamaral/watch/inject-a.sh build/ios/archive/Runner.xcarchive "$WATCH_ARCHIVE" || die "watch inject"
+  WAPP="$APP/Watch/FreyaWatch.app"
+  check "$WAPP" CFBundleIdentifier org.lamaral.wger.watchkitapp
+  check "$WAPP" WKCompanionAppBundleIdentifier org.lamaral.wger
+  check "$WAPP" CFBundleVersion "$B"
+  check "$WAPP" CFBundleShortVersionString "$SHORT"
+  check "$WAPP" ITSAppUsesNonExemptEncryption false   # a Developer key cannot answer "Missing Compliance"
+  WEXT="$WAPP/PlugIns/FreyaWatchWidgets.appex"
+  [ -d "$WEXT" ] || die "complications extension not embedded at $WEXT"
+  check "$WEXT" CFBundleIdentifier org.lamaral.wger.watchkitapp.widgets
+  check "$WEXT" CFBundleVersion "$B"
+  watch_entitlements "$WAPP" "$WEXT" || die "watch entitlements differ from the allow-list (above)"
   echo "watch app injected: $SHORT ($B)"
 else
   [ ! -e "$APP/Watch" ] || die "watch=off but the archive contains Runner.app/Watch"
 fi
 echo "archive checks OK"
 
+# --- 4b. Key mode: offline export, then check what will be uploaded ---------------------------------------------------
+if [ "$SIGNING" = key ]; then
+  EXPORT_LOG="build/lamaral/export-$B.log"
+  xcodebuild -exportArchive -archivePath build/ios/archive/Runner.xcarchive \
+    -exportOptionsPlist "$SIGN_WORK/ExportOptions.plist" -exportPath "$SIGN_WORK/export" 2>&1 | tee "$EXPORT_LOG" \
+    | grep -E 'EXPORT (SUCCEEDED|FAILED)|error:' || true
+  grep -q '\*\* EXPORT SUCCEEDED \*\*' "$EXPORT_LOG" || die "offline export failed (log: $EXPORT_LOG); nothing was uploaded"
+  shopt -s nullglob; ipas=("$SIGN_WORK"/export/*.ipa); shopt -u nullglob
+  [ ${#ipas[@]} = 1 ] || die "offline export: expected one .ipa, found ${#ipas[@]}"
+  UPLOAD_IPA=${ipas[0]}
+  rm -rf "$SIGN_WORK/ipa"; mkdir "$SIGN_WORK/ipa"
+  ditto -x -k "$UPLOAD_IPA" "$SIGN_WORK/ipa"
+  XAPP="$SIGN_WORK/ipa/Payload/Runner.app"
+  codesign --verify --deep --strict "$XAPP" || die "exported app fails codesign --verify"
+  signed=("$XAPP" "$XAPP/PlugIns/WgerRestWidget.appex")
+  grep -qx 'watch=on' tool/lamaral/features.conf \
+    && signed+=("$XAPP/Watch/FreyaWatch.app" "$XAPP/Watch/FreyaWatch.app/PlugIns/FreyaWatchWidgets.appex")
+  for x in "${signed[@]}"; do
+    [ -d "$x" ] || die "exported IPA lacks $x"
+    sig=$(codesign -dvv "$x" 2>&1) || die "codesign -dvv $x failed"     # captured: grep -q in a pipe → SIGPIPE
+    grep -q "^Authority=Apple Distribution: .*($SIGN_TEAM)\$" <<<"$sig" \
+      || die "$x is not signed with the team's Apple Distribution certificate"
+  done
+  python3 - "$XAPP" "$XAPP/PlugIns/WgerRestWidget.appex" <<'PY' || die "exported phone entitlements wrong (above)"
+import plistlib, subprocess, sys
+ok = True
+for path in sys.argv[1:]:
+    raw = subprocess.run(["codesign", "-d", "--entitlements", ":-", path], capture_output=True).stdout
+    ent = plistlib.loads(raw) if raw else {}
+    if ent.get("com.apple.security.application-groups") != ["group.org.lamaral.wger"]:
+        print(f"{path}: App Groups {ent.get('com.apple.security.application-groups')!r}"); ok = False
+    if ent.get("get-task-allow") is True:
+        print(f"{path}: get-task-allow is true (debuggable)"); ok = False
+sys.exit(0 if ok else 1)
+PY
+  if grep -qx 'watch=on' tool/lamaral/features.conf; then
+    watch_entitlements "$XAPP/Watch/FreyaWatch.app" "$XAPP/Watch/FreyaWatch.app/PlugIns/FreyaWatchWidgets.appex" \
+      || die "exported watch entitlements differ from the allow-list (above)"
+  fi
+  echo "offline export OK: $(du -h "$UPLOAD_IPA" | cut -f1 | tr -d ' '), Apple Distribution, entitlements checked"
+fi
+
 # --- 5. Tag locally (before upload) -----------------------------------------------------------------------------------
 UPSTREAM_REF=${FREYA_UPSTREAM_REF:-upstream/master}
 base=$(git merge-base HEAD "$UPSTREAM_REF") || die "no merge-base with $UPSTREAM_REF"
 git tag -a "$TAG" -m "Freya build $B · features: $(features_line) · base ${base:0:8} ($UPSTREAM_REF) · HEAD $(git rev-parse --short HEAD)"
-# EXIT (not ERR): also covers `exit` from die and failures inside functions.
-untag_on_failure() {
-  local rc=$?
-  [ "$rc" != 0 ] || return 0
-  if [ "$TAG_KEEP" = 0 ]; then
-    git tag -d "$TAG" >/dev/null 2>&1 || true
-    echo "release FAILED before the upload started: local tag $TAG removed" >&2
-  else
-    echo "release FAILED after the upload started: build $B may already be on App Store Connect." >&2
-    echo "  Verify in App Store Connect (TestFlight → builds). Delivered → tool/lamaral/release.sh $B --push-only" >&2
-    echo "  Not delivered → git tag -d $TAG, fix, and release again with a NEW build number." >&2
-  fi
-}
-TAG_KEEP=0
-trap untag_on_failure EXIT
+TAG_SET=1
 echo "tagged $TAG (local)"
 
 if [ "$MODE" = dry ]; then
-  echo "dry run: would upload build/ios/archive/Runner.xcarchive (xcodebuild -exportArchive, destination upload, team HG522KG7YY)"
+  if [ "$SIGNING" = key ]; then
+    # Proves the key and the signed IPA without creating a build: altool validation, no upload.
+    signing_altool --validate-app "$UPLOAD_IPA" "build/lamaral/validate-$B.log" \
+      || die "validation failed: $(signing_refusal_hint "build/lamaral/validate-$B.log") (log: build/lamaral/validate-$B.log)"
+    echo "dry run: key accepted, IPA validated; would upload with altool --upload-package"
+  else
+    echo "dry run: would upload build/ios/archive/Runner.xcarchive (xcodebuild -exportArchive, destination upload, team HG522KG7YY)"
+  fi
   push_and_summary
-  trap - EXIT
   git tag -d "$TAG" >/dev/null
+  TAG_SET=0
   echo "dry run OK: local tag $TAG removed, nothing uploaded or pushed"
   exit 0
 fi
 
 # --- 6. Upload --------------------------------------------------------------------------------------------------------
 [ "${FREYA_RELEASE_FAIL_AT:-}" != upload ] || false   # test hook (trap check)
+if [ "$SIGNING" = key ]; then
+  UPLOAD_LOG="build/lamaral/upload-$B.log"
+  TAG_KEEP=1                   # upload starts now: a failure from here on may still have delivered the build
+  if ! signing_altool --upload-package "$UPLOAD_IPA" "$UPLOAD_LOG"; then
+    if ! python3 tool/lamaral/release_guard.py upload-started "$UPLOAD_LOG"; then
+      TAG_KEEP=0               # refused before any transfer (auth, role, arguments, file): nothing delivered
+      die "upload did not start: $(signing_refusal_hint "$UPLOAD_LOG") (log: $UPLOAD_LOG)"
+    fi
+    die "altool upload failed (log: $UPLOAD_LOG)"
+  fi
+  echo "uploaded build $B (key)"
+  push_and_summary
+  exit 0
+fi
 WORK=$(mktemp -d -t freya-release)
 cat > "$WORK/ExportOptions.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>

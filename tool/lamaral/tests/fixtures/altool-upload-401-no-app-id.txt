@@ -1,0 +1,26 @@
+Running altool at path '/Applications/Xcode.app/Contents/SharedFrameworks/ContentDelivery.framework/Resources/altool'...
+
+2026-12-18 00:21:15.212 ERROR: [x] GET APP SETTINGS: failed to authenticate. The server response was: {
+    errors =     (
+                {
+            code = "NOT_AUTHORIZED";
+            detail = "Provide a properly configured and signed bearer token, and make sure that it has not expired. Learn more about Generating Tokens for API Requests https://developer.apple.com/go/?id=api-generating-tokens";
+            status = 401;
+            title = "Authentication credentials are missing or invalid.";
+        }
+    );
+}
+2026-12-18 00:21:15.214 ERROR: [x] GET APP SETTINGS: received status code 401, auth issue.
+2026-12-18 00:21:16.075 ERROR: [x] APP STORE CONNECT API list-apps: failed to authenticate. The server response was: {
+    errors =     (
+                {
+            code = "NOT_AUTHORIZED";
+            detail = "Provide a properly configured and signed bearer token, and make sure that it has not expired. Learn more about Generating Tokens for API Requests https://developer.apple.com/go/?id=api-generating-tokens";
+            status = 401;
+            title = "Authentication credentials are missing or invalid.";
+        }
+    );
+}
+2026-12-18 00:21:16.075 ERROR: [x] APP STORE CONNECT API list-apps: received status code 401, auth issue.
+2026-12-18 00:21:16.080 ERROR: [x] Unable to find Apple ID for Bundle ID 'org.lamaral.wger' on platform 'iOS App'. Either create this app in App Store Connect first, or provide the Apple ID directly with --apple-id <id>. (19)
+2026-12-18 00:21:16.081 ERROR: [altool.main] ExitFailure (31)

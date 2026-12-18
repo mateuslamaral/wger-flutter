@@ -1,0 +1,6 @@
+Running altool at path '/Applications/Xcode.app/Contents/SharedFrameworks/ContentDelivery.framework/Resources/altool'...
+
+2026-12-18 00:20:57.226 ERROR: [x] IPA file not found at path: nope.ipa
+
+Verify the file path is correct and the file exists. (20)
+2026-12-18 00:20:57.229 ERROR: [altool.main] ExitFailure (31)
