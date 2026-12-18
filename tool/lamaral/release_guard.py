@@ -8,11 +8,25 @@
   release_guard.py export-started <xcodebuild-export-log>
       exit 1 when the log proves the export failed BEFORE anything could be uploaded (account / signing errors,
       no upload activity); exit 0 otherwise (the upload may have started: keep the tag, check App Store Connect).
+  release_guard.py upload-started <altool-upload-log>
+      Same contract for `xcrun altool --upload-package` (FREYA_SIGNING=key): exit 1 only when the log shows an
+      authentication / authorization refusal and no transfer activity.
+  release_guard.py no-asc-key <file>...
+      Security review W-F10, amended for FREYA_SIGNING=key: the release tooling may pass an App Store Connect key
+      only through variables filled at runtime from the password manager. Fails on any literal key material: a key
+      file name with its ID, a literal --api-key / --api-issuer value, a UUID (issuer IDs are UUIDs), a private-key
+      block, password or --auth-string authentication, and xcodebuild's -authenticationKey* upload path (the upload
+      is altool, after an offline export).
+  release_guard.py no-signing-files
+      Fails when git tracks a signing secret anywhere in the repository: *.p8, *.p12, *.pfx, *.mobileprovision,
+      *.provisionprofile, *.cer, *.certSigningRequest, AuthKey_* or a key-ID file, or any file holding a
+      private-key block. Run from the repository root.
 """
 from __future__ import annotations
 
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -48,10 +62,37 @@ def export_started(log_text: str) -> bool:
     return bool(activity)
 
 
-# Security review W-F10: the health project never uses an App Store Connect API key (uploads go through the
-# Xcode-signed-in account). Any trace of one in the release tooling fails the release.
-ASC_KEY_RE = re.compile(r"AuthKey_[A-Z0-9]+\.p8|-authenticationKey(Path|ID|IssuerID)|--apiKey|--apiIssuer|"
-                        r"APP_STORE_CONNECT_API_KEY|asc_key", re.IGNORECASE)
+# altool refusals that happen before any byte is sent: bad key, wrong issuer, role not allowed, no such app.
+ALTOOL_PRE_UPLOAD = re.compile(
+    r"NOT_AUTHORIZED|Authentication failed|Unable to authenticate|\b401\b|\b403\b|FORBIDDEN|"
+    r"ENTITY_ERROR\.NOT_FOUND|Could not find (the )?(private key|AuthKey)|Failed to (load|read) (the )?(private key|p8)",
+    re.IGNORECASE,
+)
+ALTOOL_ACTIVITY = re.compile(r"UPLOAD SUCCEEDED|Uploaded |bytes|Transferring|Upload progress|delivery[- ]?(id|uuid)",
+                             re.IGNORECASE)
+
+
+def upload_started(log_text: str) -> bool:
+    """False only when the altool log shows a pre-upload auth refusal and no transfer activity."""
+    lines = log_text.splitlines()
+    if not any(ALTOOL_PRE_UPLOAD.search(l) for l in lines):
+        return True
+    return any(ALTOOL_ACTIVITY.search(l) and not ALTOOL_PRE_UPLOAD.search(l) for l in lines)
+
+
+# Security review W-F10 (amended for FREYA_SIGNING=key): literal key material in the release tooling fails the
+# release. Variables ("$KEY_ID", "$P8") are allowed; their values come from the password manager at runtime.
+ASC_KEY_RE = re.compile(
+    r"AuthKey_[A-Z0-9]{6,}\.p8"                                   # a key file named with its key ID
+    r"|--api-?key[ =]+['\"]?[A-Z0-9]{6,}"                          # literal --api-key / --apiKey value
+    r"|--api-?issuer[ =]+['\"]?[0-9a-f]{8}-"                       # literal issuer ID
+    r"|\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b"  # any UUID
+    r"|BEGIN (EC |ENCRYPTED |RSA )?PRIVATE KEY"
+    r"|--auth-string|--username|--app-password|--password"
+    r"|-authenticationKey(Path|ID|IssuerID)"
+    r"|APP_STORE_CONNECT_API_KEY",
+    re.IGNORECASE,
+)
 
 
 def asc_key_hits(paths: list[Path]) -> list[str]:
@@ -63,7 +104,37 @@ def asc_key_hits(paths: list[Path]) -> list[str]:
     return hits
 
 
+SIGNING_FILE_RE = re.compile(
+    r"(\.(p8|p12|pfx|mobileprovision|provisionprofile|cer|certSigningRequest)$)|(^|/)AuthKey[_.][^/]*$"
+    r"|(^|/)(asc|api)[-_]?key[-_]?id[^/]*$",
+    re.IGNORECASE,
+)
+PRIVATE_KEY_BLOCK = r"-----BEGIN (EC |ENCRYPTED |RSA )?PRIVATE KEY-----"
+
+
+def signing_file_hits(tracked: list[str], with_key_block: list[str]) -> list[str]:
+    hits = [f"{t}: signing file" for t in tracked if SIGNING_FILE_RE.search(t)]
+    hits += [f"{t}: holds a private-key block" for t in with_key_block]
+    return hits
+
+
+def _git_lines(*args: str) -> list[str]:
+    r = subprocess.run(["git", *args], capture_output=True)
+    if r.returncode not in (0, 1):           # git grep: 1 = no match
+        raise RuntimeError(f"git {' '.join(args)} failed: {r.stderr.decode(errors='replace').strip()}")
+    return [x for x in r.stdout.decode(errors="replace").split("\0") if x]
+
+
 def main(argv: list[str]) -> int:
+    if len(argv) == 2 and argv[1] == "no-signing-files":
+        hits = signing_file_hits(_git_lines("ls-files", "-z"),
+                                 _git_lines("grep", "-l", "-z", "-I", "-E", "-e", PRIVATE_KEY_BLOCK, "--", "."))
+        for h in hits:
+            print(f"release guard: tracked signing secret: {h}", file=sys.stderr)
+        return 1 if hits else 0
+    if len(argv) == 3 and argv[1] == "upload-started":
+        text = Path(argv[2]).read_text(errors="replace") if os.path.exists(argv[2]) else ""
+        return 0 if upload_started(text) else 1
     if len(argv) >= 3 and argv[1] == "no-asc-key":
         hits = asc_key_hits([Path(a) for a in argv[2:]])
         for h in hits:

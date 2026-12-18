@@ -11,6 +11,10 @@ settings:
   base:
     DEVELOPMENT_TEAM: HG522KG7YY
     CODE_SIGN_STYLE: Automatic
+    # FREYA_SIGNING=key (release.sh) sets CODE_SIGN_STYLE=Manual and these two profile names on the command line;
+    # empty by default, so automatic signing is unchanged.
+    FREYA_PROFILE_WATCHAPP: ""
+    FREYA_PROFILE_WATCHWIDGETS: ""
     MARKETING_VERSION: "0.0.0"
     CURRENT_PROJECT_VERSION: "0"
 targets:
@@ -28,6 +32,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.lamaral.wger.watchkitapp
+        PROVISIONING_PROFILE_SPECIFIER: $(FREYA_PROFILE_WATCHAPP)
         PRODUCT_NAME: FreyaWatch
         INFOPLIST_FILE: FreyaWatch/Info.plist
         CODE_SIGN_ENTITLEMENTS: FreyaWatch/FreyaWatch.entitlements
@@ -61,6 +66,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.lamaral.wger.watchkitapp.widgets
+        PROVISIONING_PROFILE_SPECIFIER: $(FREYA_PROFILE_WATCHWIDGETS)
         PRODUCT_NAME: FreyaWatchWidgets
         INFOPLIST_FILE: FreyaWatchWidgets/Info.plist
         CODE_SIGN_ENTITLEMENTS: FreyaWatchWidgets/FreyaWatchWidgets.entitlements
