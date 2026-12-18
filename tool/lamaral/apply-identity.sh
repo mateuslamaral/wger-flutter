@@ -73,6 +73,9 @@ sed -i '' \
   -e "s/PRODUCT_BUNDLE_IDENTIFIER = de\.wger\.flutter\.community;/PRODUCT_BUNDLE_IDENTIFIER = ${APP_ID};/" \
   -e "s/DEVELOPMENT_TEAM = U92KZ4HZ4C;/DEVELOPMENT_TEAM = ${TEAM};/" \
   "$PBX"
+# Per-target profile for release.sh FREYA_SIGNING=key (manual signing on the command line). The variables are unset
+# by default, so the specifier is empty and automatic signing is unchanged.
+perl -pi -e 's{^(\t+)PRODUCT_BUNDLE_IDENTIFIER = \Q'"${REST_ID}"'\E;\n}{$&$1PROVISIONING_PROFILE_SPECIFIER = "\$(FREYA_PROFILE_REST)";\n}; s{^(\t+)PRODUCT_BUNDLE_IDENTIFIER = \Q'"${APP_ID}"'\E;\n}{$&$1PROVISIONING_PROFILE_SPECIFIER = "\$(FREYA_PROFILE_RUNNER)";\n}' "$PBX"
 
 # Insert two keys right after the top-level <dict> (text edit keeps the diff to 4 lines; PlistBuddy reformats the file).
 perl -0pi -e 's{\n\t<key>CFBundleDisplayName</key>\n\t<string>[^<]*</string>}{}g; s{\n\t<key>ITSAppUsesNonExemptEncryption</key>\n\t<(?:true|false)/>}{}g' "$PLIST"
@@ -112,6 +115,11 @@ n_team=$(grep -c "DEVELOPMENT_TEAM = ${TEAM};" "$PBX" || true)
 [ "$n_app" = 3 ] || { echo "expected 3 app bundle ids, got $n_app"; fail=1; }
 [ "$n_rest" = 3 ] || { echo "expected 3 rest bundle ids, got $n_rest"; fail=1; }
 [ "$n_team" = 6 ] || { echo "expected 6 team lines, got $n_team"; fail=1; }
+n_prof_app=$(grep -c 'PROVISIONING_PROFILE_SPECIFIER = "$(FREYA_PROFILE_RUNNER)";' "$PBX" || true)
+n_prof_rest=$(grep -c 'PROVISIONING_PROFILE_SPECIFIER = "$(FREYA_PROFILE_REST)";' "$PBX" || true)
+n_prof=$(grep -c 'PROVISIONING_PROFILE_SPECIFIER' "$PBX" || true)
+[ "$n_prof_app" = 3 ] && [ "$n_prof_rest" = 3 ] && [ "$n_prof" = 6 ] \
+  || { echo "expected 3+3 profile specifiers (FREYA_PROFILE_RUNNER/REST), got $n_prof_app+$n_prof_rest of $n_prof"; fail=1; }
 if grep -rn "de\.wger\.flutter\.community\|U92KZ4HZ4C" ios/ --exclude-dir=metadata; then
   echo "upstream identity still present (above)"; fail=1
 fi

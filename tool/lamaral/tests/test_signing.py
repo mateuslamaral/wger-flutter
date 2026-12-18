@@ -60,6 +60,16 @@ class Profile(unittest.TestCase):
     def test_other_certificate_fails(self):
         self.assertTrue(self.check(store_profile(), cert=b"other")[3])
 
+    def test_warning_starts_at_30_days(self):
+        with tempfile.TemporaryDirectory() as d:
+            for days, warned in ((30, True), (31, False)):
+                f = Path(d) / "p.plist"
+                f.write_bytes(plistlib.dumps(store_profile(days=days)))
+                r = subprocess.run([sys.executable, str(LAMARAL / "signing.py"), "profile", str(f),
+                                    "org.lamaral.wger", TEAM, "--now", str(NOW.timestamp())],
+                                   capture_output=True, text=True)
+                self.assertEqual("WARNING" in r.stderr, warned, days)
+
     def test_cli_warns_within_30_days(self):
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "p.plist"
@@ -94,7 +104,9 @@ class CertDays(unittest.TestCase):
 
 class ExportPlist(unittest.TestCase):
     def test_manual_offline_export(self):
-        d = plistlib.loads(signing.export_plist(TEAM, {"org.lamaral.wger": "U1", "org.lamaral.wger.rest": "U2"}))
+        d = plistlib.loads(signing.export_plist(TEAM, "AB" * 20, {"org.lamaral.wger": "U1",
+                                                                  "org.lamaral.wger.rest": "U2"}))
+        self.assertEqual(d["signingCertificate"], "AB" * 20)
         self.assertEqual(d["destination"], "export")
         self.assertEqual(d["signingStyle"], "manual")
         self.assertEqual(d["method"], "app-store-connect")

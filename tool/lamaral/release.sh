@@ -65,7 +65,8 @@ push_and_summary() {
   if [ -f "build/lamaral/release-$B-tests.log" ]; then
     counts=$(grep -E '^passed [0-9]+' "build/lamaral/release-$B-tests.log" | tail -1 | sed 's/  */ /g')
   fi
-  [ -f build/ios/ipa/wger.ipa ] && ipa=$(du -h build/ios/ipa/wger.ipa | cut -f1 | tr -d ' ')
+  local f=${UPLOAD_IPA:-build/ios/ipa/wger.ipa}       # key mode: the exported IPA that was uploaded
+  [ -f "$f" ] && ipa=$(du -h "$f" | cut -f1 | tr -d ' ')
   echo "| $B | $TAG | $(git rev-parse --short HEAD) | $(features_line) | $counts | $ipa |"
 }
 
@@ -114,10 +115,12 @@ highest=$(git tag -l 'lamaral-20*' | sed 's/^lamaral-//' | grep -E '^[0-9]{10}$'
 [ -z "$highest" ] || [ "$B" -gt "$highest" ] || die "build $B is not greater than the highest tag (lamaral-$highest)"
 git fetch -q origin lamaral || die "git fetch origin lamaral failed"
 git merge-base --is-ancestor origin/lamaral HEAD || die "origin/lamaral is not an ancestor of HEAD (diverged)"
-python3 tool/lamaral/release_guard.py no-asc-key tool/lamaral/release.sh tool/lamaral/signing.sh \
-  tool/lamaral/signing.py tool/lamaral/watch/inject-a.sh tool/lamaral/watch/ExportOptions-validate.plist \
-  || die "literal App Store Connect key material in the release tooling (W-F10)"
+python3 tool/lamaral/release_guard.py no-asc-key tool/lamaral/*.sh tool/lamaral/signing.py tool/lamaral/watch/*.sh \
+  tool/lamaral/watch/*.plist || die "literal App Store Connect key material in the release tooling (W-F10)"
 python3 tool/lamaral/release_guard.py no-signing-files || die "a signing secret is tracked by git (remove it, then rotate it)"
+# The push publishes every commit since origin/lamaral to the public fork, not just HEAD's tree.
+python3 tool/lamaral/release_guard.py no-signing-history origin/lamaral..HEAD \
+  || die "a signing secret was committed since origin/lamaral (rewrite that history and rotate the secret)"
 [ "$SIGNING" = account ] || signing_preflight
 echo "signing: $SIGNING"
 xv=$(xcodebuild -version 2>/dev/null || true)
@@ -155,18 +158,30 @@ cmp -s "$HASHES" build/lamaral/manifest.sha256 || die "manifest changed between 
 drift_check() { python3 tool/lamaral/manifest.py check "$HASHES" || die "patched tree drifted $1 (see list above)"; }
 
 # --- 3. Build ---------------------------------------------------------------------------------------------------------
-EXPORT_ARGS=()
+# account: `flutter build ipa` archives and exports with automatic signing (Xcode account). key: flutter only writes
+# the Xcode config; xcodebuild archives with manual signing (temp keychain identity + App Store profiles, no
+# -allowProvisioningUpdates), and the IPA comes from the offline export in step 4b. Kept bash 3.2 compatible (while-read loops).
+PHONE_SIGN_ARGS=()
 WATCH_SIGN_ARGS=(-allowProvisioningUpdates)
 if [ "$SIGNING" = key ]; then
   signing_setup                                    # cleaned up by on_exit, whatever happens next
-  EXPORT_ARGS=(--export-options-plist="$SIGN_WORK/ExportOptions.plist")
-  mapfile -t WATCH_SIGN_ARGS < <(signing_watch_args)
+  while IFS= read -r l; do PHONE_SIGN_ARGS+=("$l"); done < <(signing_archive_args phone)
+  WATCH_SIGN_ARGS=()
+  while IFS= read -r l; do WATCH_SIGN_ARGS+=("$l"); done < <(signing_archive_args watch)
 fi
 drift_check "before flutter build ipa"
 rm -rf build/ios/ipa build/ios/archive     # R1: nothing from an earlier build can pass as this one's
 BUILD_START=$(date +%s)
 BUILD_LOG="build/lamaral/build-$B.log"
-"$FLUTTER" build ipa --release --build-number="$B" "${EXPORT_ARGS[@]}" 2>&1 | tee "$BUILD_LOG"
+if [ "$SIGNING" = account ]; then
+  "$FLUTTER" build ipa --release --build-number="$B" 2>&1 | tee "$BUILD_LOG"
+else
+  "$FLUTTER" build ios --config-only --release --build-number="$B" 2>&1 | tee "$BUILD_LOG"
+  xcodebuild archive -workspace ios/Runner.xcworkspace -scheme Runner -configuration Release \
+    -destination 'generic/platform=iOS' -archivePath build/ios/archive/Runner.xcarchive "${PHONE_SIGN_ARGS[@]}" \
+    2>&1 | tee -a "$BUILD_LOG" | grep -E 'ARCHIVE (SUCCEEDED|FAILED)|error:' || true
+  grep -q '\*\* ARCHIVE SUCCEEDED \*\*' "$BUILD_LOG" || die "phone archive failed (log: $BUILD_LOG)"
+fi
 drift_check "during flutter build ipa"
 
 # Signed entitlements, exact (security review W-F6; not the profile: Apple's profile lists background-delivery for
@@ -210,8 +225,12 @@ check "$EXT" CFBundleIdentifier org.lamaral.wger.rest
 check "$APP" CFBundleDisplayName Freya
 check "$APP" ITSAppUsesNonExemptEncryption false
 check "$APP" NSSupportsLiveActivities true
-python3 tool/lamaral/release_guard.py ipa-fresh "$BUILD_LOG" build/ios/ipa/wger.ipa "$BUILD_START" \
-  || die "no fresh IPA from this build (log: $BUILD_LOG). Signing errors (No Accounts / iOS Distribution): Xcode → Settings → Accounts, or FREYA_SIGNING=key"
+if [ "$SIGNING" = account ]; then
+  python3 tool/lamaral/release_guard.py ipa-fresh "$BUILD_LOG" build/ios/ipa/wger.ipa "$BUILD_START" \
+    || die "no fresh IPA from this build (log: $BUILD_LOG). Signing errors (No Accounts / iOS Distribution): Xcode → Settings → Accounts, or FREYA_SIGNING=key"
+else
+  [ "$(stat -f %m "$APP/Info.plist")" -ge "$BUILD_START" ] || die "archive is older than this build"
+fi
 
 # Watch app (plan v5 §6, S1 path (a)): archive the xcodegen project with the phone's versions and inject it into
 # Runner.app/Watch/ before the export re-signs everything. watch=off → nothing injected, and the archive must not
@@ -263,8 +282,14 @@ if [ "$SIGNING" = key ]; then
     && signed+=("$XAPP/Watch/FreyaWatch.app" "$XAPP/Watch/FreyaWatch.app/PlugIns/FreyaWatchWidgets.appex")
   for x in "${signed[@]}"; do
     [ -d "$x" ] || die "exported IPA lacks $x"
-    codesign -dvv "$x" 2>&1 | grep -q "^Authority=Apple Distribution: .*($SIGN_TEAM)\$" \
+    sig=$(codesign -dvv "$x" 2>&1) || die "codesign -dvv $x failed"     # captured: grep -q in a pipe → SIGPIPE
+    grep -q "^Authority=Apple Distribution: .*($SIGN_TEAM)\$" <<<"$sig" \
       || die "$x is not signed with the team's Apple Distribution certificate"
+  done
+  for x in "$XAPP" "$XAPP/PlugIns/WgerRestWidget.appex"; do
+    ent=$(codesign -d --entitlements :- "$x" 2>/dev/null) || die "cannot read the entitlements of $x"
+    grep -q '<string>group.org.lamaral.wger</string>' <<<"$ent" || die "$x lost the App Group group.org.lamaral.wger"
+    ! grep -q '<key>get-task-allow</key>[[:space:]]*<true/>' <<<"$ent" || die "$x is debuggable (get-task-allow)"
   done
   if grep -qx 'watch=on' tool/lamaral/features.conf; then
     watch_entitlements "$XAPP/Watch/FreyaWatch.app" "$XAPP/Watch/FreyaWatch.app/PlugIns/FreyaWatchWidgets.appex" \

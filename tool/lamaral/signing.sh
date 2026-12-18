@@ -11,6 +11,7 @@
 # and deleted at exit with the folder, whatever happens (signing_cleanup, called from release.sh's EXIT trap). The
 # .p12 file is removed right after the import. The key ID and issuer ID are not secret; the .p8 is.
 # Known exposure: `security import -P` takes the .p12 password in argv for the duration of that one command.
+# Kept bash 3.2 compatible (plain arrays, while-read loops).
 
 SIGN_TEAM=HG522KG7YY
 SIGN_BUNDLES=(org.lamaral.wger org.lamaral.wger.rest org.lamaral.wger.watchkitapp org.lamaral.wger.watchkitapp.widgets)
@@ -21,7 +22,8 @@ SIGN_ISSUER=''
 SIGN_LIST_CHANGED=0
 SIGN_KC_OLD=()
 SIGN_INSTALLED=()
-declare -A SIGN_UUID=() SIGN_NAME=()
+SIGN_SHA1=''                       # the Apple Distribution identity, by fingerprint (unambiguous)
+SIGN_PROFILES=()                   # "<bundle-id>=<profile-uuid>", in SIGN_BUNDLES order
 
 signing_die() { echo "release (signing): $*" >&2; exit 1; }
 
@@ -45,6 +47,27 @@ signing_decode() { # <profile> <out.plist>; tests feed plain plists (FREYA_TEST_
   if [ "${FREYA_TEST_RAW_PROFILES:-}" = 1 ]; then cp "$1" "$2"; else security cms -D -i "$1" >"$2" 2>/dev/null; fi
 }
 
+signing_uuid() { # <bundle-id> → profile UUID
+  local e
+  for e in "${SIGN_PROFILES[@]}"; do [ "${e%%=*}" != "$1" ] || { echo "${e#*=}"; return 0; }; done
+  signing_die "no profile for $1"
+}
+
+# A run killed with SIGKILL or a power cut leaves its temp keychain on the search list: drop and delete it.
+signing_purge_stale() {
+  local l keep=() stale=0
+  while IFS= read -r l; do
+    l=${l#*\"}; l=${l%\"*}
+    case "$l" in */freya-sign.*/freya-release.keychain-db) stale=1; security delete-keychain "$l" 2>/dev/null || true ;;
+                 *) keep+=("$l") ;; esac
+  done < <(security list-keychains -d user)
+  if [ "$stale" = 1 ]; then
+    echo "signing: removed a temporary keychain left by an interrupted run" >&2
+    [ ${#keep[@]} -gt 0 ] && security list-keychains -d user -s "${keep[@]}"
+  fi
+  return 0
+}
+
 signing_op_file() { # <field> <dest>
   op read --force --file-mode 0600 --out-file "$2" "$FREYA_SIGNING_OP_ITEM/$1" >/dev/null 2>&1 \
     || signing_die "could not read '$1' from the signing item (1Password unlocked? field present?)"
@@ -53,6 +76,7 @@ signing_op_file() { # <field> <dest>
 
 signing_setup() {
   local kcpw p12pw b f out uuid name days l
+  signing_purge_stale
   SIGN_WORK=$(mktemp -d -t freya-sign)
   chmod 700 "$SIGN_WORK"
 
@@ -68,10 +92,14 @@ signing_setup() {
   # Fresh temporary keychain for this run only (review fix 3).
   signing_op_file distribution.p12 "$SIGN_WORK/distribution.p12"
   p12pw=$(op read "$FREYA_SIGNING_OP_ITEM/p12-password" 2>/dev/null) || signing_die "could not read p12-password"
+  # Search list saved BEFORE create-keychain (which adds the new keychain to it).
+  while IFS= read -r l; do l=${l#*\"}; SIGN_KC_OLD+=("${l%\"*}"); done < <(security list-keychains -d user)
+  [ ${#SIGN_KC_OLD[@]} -gt 0 ] || signing_die "could not read the keychain search list"
   SIGN_KC="$SIGN_WORK/freya-release.keychain-db"
   kcpw=$(openssl rand -hex 24)
+  SIGN_LIST_CHANGED=1              # from here on cleanup restores the saved list
   security create-keychain -p "$kcpw" "$SIGN_KC" || signing_die "create-keychain"
-  security set-keychain-settings -lut 3600 "$SIGN_KC"
+  security set-keychain-settings "$SIGN_KC"   # no auto-lock: a long build or sleep must not lock it mid-run
   security unlock-keychain -p "$kcpw" "$SIGN_KC" || signing_die "unlock-keychain"
   security import "$SIGN_WORK/distribution.p12" -k "$SIGN_KC" -f pkcs12 -P "$p12pw" -T /usr/bin/codesign >/dev/null \
     || signing_die "importing distribution.p12 failed (wrong p12-password?)"
@@ -80,15 +108,14 @@ signing_setup() {
   security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kcpw" "$SIGN_KC" >/dev/null 2>&1 \
     || signing_die "set-key-partition-list"
   kcpw=''
-  while IFS= read -r l; do l=${l#*\"}; SIGN_KC_OLD+=("${l%\"*}"); done < <(security list-keychains -d user)
-  [ ${#SIGN_KC_OLD[@]} -gt 0 ] || signing_die "could not read the keychain search list"
   security list-keychains -d user -s "$SIGN_KC" "${SIGN_KC_OLD[@]}" || signing_die "list-keychains"
-  SIGN_LIST_CHANGED=1
 
   # Exactly one Apple Distribution identity of the team; certificate expiry (review fix 9).
   out=$(security find-identity -v -p codesigning "$SIGN_KC")
   grep -q '1 valid identities found' <<<"$out" || signing_die "the .p12 must hold exactly one valid signing identity"
   grep -q "Apple Distribution: .*($SIGN_TEAM)" <<<"$out" || signing_die "the .p12 is not an Apple Distribution identity of $SIGN_TEAM"
+  SIGN_SHA1=$(awk '/ 1\) /{print $2; exit}' <<<"$out")
+  [[ "$SIGN_SHA1" =~ ^[0-9A-F]{40}$ ]] || signing_die "could not read the identity's SHA-1"
   security find-certificate -c "Apple Distribution" -p "$SIGN_KC" >"$SIGN_WORK/dist.pem"
   openssl x509 -in "$SIGN_WORK/dist.pem" -outform der -out "$SIGN_WORK/dist.der"
   days=$(python3 tool/lamaral/signing.py cert-days "$SIGN_WORK/dist.pem") || signing_die "Apple Distribution certificate"
@@ -102,8 +129,7 @@ signing_setup() {
     out=$(python3 tool/lamaral/signing.py profile "$SIGN_WORK/$b.plist" "$b" "$SIGN_TEAM" \
             --cert-der "$SIGN_WORK/dist.der") || signing_die "profile for $b rejected (above)"
     IFS=$'\t' read -r uuid name days <<<"$out"
-    SIGN_UUID[$b]=$uuid
-    SIGN_NAME[$b]=$name
+    SIGN_PROFILES+=("$b=$uuid")
     while IFS= read -r l; do
       mkdir -p "$l"
       if [ ! -e "$l/$uuid.mobileprovision" ]; then
@@ -113,27 +139,31 @@ signing_setup() {
     done < <(signing_profile_dirs)
   done
 
-  local pairs=()
-  for b in "${SIGN_BUNDLES[@]}"; do pairs+=("$b=${SIGN_UUID[$b]}"); done
-  python3 tool/lamaral/signing.py export-plist "$SIGN_WORK/ExportOptions.plist" "$SIGN_TEAM" "${pairs[@]}" \
+  python3 tool/lamaral/signing.py export-plist "$SIGN_WORK/ExportOptions.plist" "$SIGN_TEAM" "$SIGN_SHA1" \
+    "${SIGN_PROFILES[@]}" \
     || signing_die "export-plist"
   plutil -lint "$SIGN_WORK/ExportOptions.plist" >/dev/null || signing_die "ExportOptions.plist"
   echo "signing: key mode ready (temporary keychain, ${#SIGN_BUNDLES[@]} App Store profiles)"
 }
 
-# Manual signing for the watch archive (project.yml reads FREYA_PROFILE_* per target).
-signing_watch_args() {
-  printf '%s\n' CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=Apple Distribution" \
-    "FREYA_PROFILE_WATCHAPP=${SIGN_NAME[org.lamaral.wger.watchkitapp]}" \
-    "FREYA_PROFILE_WATCHWIDGETS=${SIGN_NAME[org.lamaral.wger.watchkitapp.widgets]}" \
-    "OTHER_CODE_SIGN_FLAGS=--keychain $SIGN_KC"
+# Manual-signing build settings for xcodebuild archive. The projects read FREYA_PROFILE_* per target
+# (watch: project.yml; phone: apply-identity.sh), so each target gets its own profile, by UUID.
+signing_archive_args() { # phone|watch
+  printf '%s\n' CODE_SIGN_STYLE=Manual "CODE_SIGN_IDENTITY=$SIGN_SHA1" "OTHER_CODE_SIGN_FLAGS=--keychain $SIGN_KC"
+  if [ "$1" = phone ]; then
+    printf '%s\n' "FREYA_PROFILE_RUNNER=$(signing_uuid org.lamaral.wger)" \
+                  "FREYA_PROFILE_REST=$(signing_uuid org.lamaral.wger.rest)"
+  else
+    printf '%s\n' "FREYA_PROFILE_WATCHAPP=$(signing_uuid org.lamaral.wger.watchkitapp)" \
+                  "FREYA_PROFILE_WATCHWIDGETS=$(signing_uuid org.lamaral.wger.watchkitapp.widgets)"
+  fi
 }
 
 signing_altool() { # <--upload-package|--validate-app> <ipa> <log>; returns altool's exit status
   local rc
   set +e
   xcrun altool "$1" "$2" --api-key "$SIGN_KEY_ID" --api-issuer "$SIGN_ISSUER" \
-    --p8-file-path "$SIGN_WORK/AuthKey.p8" --output-format normal 2>&1 | tee "$3"
+    --p8-file-path "$SIGN_WORK/AuthKey.p8" --show-progress --output-format normal 2>&1 | tee "$3"
   rc=${PIPESTATUS[0]}
   set -e
   return "$rc"
@@ -150,7 +180,7 @@ signing_cleanup() {
     security delete-keychain "$SIGN_KC" 2>/dev/null || echo "WARNING: could not delete $SIGN_KC" >&2
   fi
   local f
-  for f in "${SIGN_INSTALLED[@]}"; do rm -f "$f"; done
+  for f in ${SIGN_INSTALLED[@]+"${SIGN_INSTALLED[@]}"}; do rm -f "$f"; done
   SIGN_INSTALLED=()
   rm -rf "$SIGN_WORK"
   SIGN_WORK=''

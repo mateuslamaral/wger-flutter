@@ -11,8 +11,8 @@ and the public certificate, and writes the ExportOptions plist.
       Warns on stderr when it expires within WARN_DAYS; exit 1 on any failure (expired included).
   signing.py cert-days <pem-file> [--now <epoch>]
       Days until the certificate's notAfter (openssl). Prints the number; warns within WARN_DAYS; exit 1 if expired.
-  signing.py export-plist <out> <team-id> <bundle-id>=<profile-uuid>...
-      Manual-signing ExportOptions for an offline export (destination export, Apple Distribution).
+  signing.py export-plist <out> <team-id> <identity-sha1> <bundle-id>=<profile-uuid>...
+      Manual-signing ExportOptions for an offline export (destination export, that identity, those profiles).
 """
 from __future__ import annotations
 
@@ -73,13 +73,13 @@ def cert_days(pem: Path, now: float) -> int:
     return int((end.timestamp() - now) // DAY)
 
 
-def export_plist(team: str, profiles: dict[str, str]) -> bytes:
+def export_plist(team: str, identity: str, profiles: dict[str, str]) -> bytes:
     return plistlib.dumps({
         "method": "app-store-connect",
         "destination": "export",           # offline: the upload is a separate altool step
         "teamID": team,
         "signingStyle": "manual",
-        "signingCertificate": "Apple Distribution",
+        "signingCertificate": identity,     # SHA-1 of the temp keychain's identity: never another one
         "provisioningProfiles": dict(sorted(profiles.items())),
         "testFlightInternalTestingOnly": True,
         "manageAppVersionAndBuildNumber": False,
@@ -95,7 +95,7 @@ def _opt(argv: list[str], flag: str) -> tuple[list[str], str | None]:
 
 
 def _warn(what: str, days: int) -> None:
-    if 0 <= days < WARN_DAYS:
+    if 0 <= days <= WARN_DAYS:
         print(f"WARNING: {what} expires in {days} days: renew it now (runbook: Freya release signing)",
               file=sys.stderr)
 
@@ -123,15 +123,15 @@ def main(argv: list[str]) -> int:
         _warn("the Apple Distribution certificate", days)
         print(days)
         return 0
-    if len(argv) >= 5 and argv[1] == "export-plist":
+    if len(argv) >= 6 and argv[1] == "export-plist":
         pairs = {}
-        for a in argv[4:]:
+        for a in argv[5:]:
             bundle, sep, uuid = a.partition("=")
             if not sep or not bundle or not uuid:
                 print(f"signing: bad bundle=uuid pair {a!r}", file=sys.stderr)
                 return 2
             pairs[bundle] = uuid
-        Path(argv[2]).write_bytes(export_plist(argv[3], pairs))
+        Path(argv[2]).write_bytes(export_plist(argv[3], argv[4], pairs))
         return 0
     print(__doc__, file=sys.stderr)
     return 2
