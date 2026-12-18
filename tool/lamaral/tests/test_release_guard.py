@@ -221,6 +221,27 @@ class UploadStarted(unittest.TestCase):
         log = (HERE / "fixtures" / "altool-401-refusal.txt").read_text()
         self.assertFalse(release_guard.upload_started(log))
 
+    def test_real_argument_and_file_errors_did_not_start(self):
+        for name in ("altool-upload-401-no-app-id.txt", "altool-missing-file.txt"):
+            log = (HERE / "fixtures" / name).read_text()
+            self.assertFalse(release_guard.upload_started(log), name)
+
+    def test_refusal_hint_tells_401_from_403(self):
+        def hint(text):
+            with tempfile.TemporaryDirectory() as d:
+                f = Path(d) / "log"
+                f.write_text(text)
+                return subprocess.run(["bash", "-c", f'. "{LAMARAL}/signing.sh"; signing_refusal_hint "{f}"'],
+                                      capture_output=True, text=True).stdout
+        self.assertIn("Not a role problem", hint((HERE / "fixtures" / "altool-401-refusal.txt").read_text()))
+        self.assertIn("App Manager", hint("ERROR: received status code 403, FORBIDDEN_ERROR\n"))
+        self.assertIn("before contacting", hint((HERE / "fixtures" / "altool-missing-file.txt").read_text()))
+        self.assertNotIn("App Manager", hint((HERE / "fixtures" / "altool-401-refusal.txt").read_text()))
+
+    def test_upload_passes_the_apple_id(self):
+        src = (LAMARAL / "signing.sh").read_text()
+        self.assertIn('--apple-id "$SIGN_APP_ID"', src)
+
     def test_progress_line_counts_as_started(self):
         self.assertTrue(release_guard.upload_started("Upload 45% complete\nERROR: received status code 401, auth issue.\n"))
 

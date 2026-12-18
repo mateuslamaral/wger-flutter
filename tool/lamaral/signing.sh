@@ -2,7 +2,8 @@
 # Freya FREYA_SIGNING=key: sign and upload without the Xcode-signed-in account. Sourced by tool/lamaral/release.sh.
 #
 # Everything comes from ONE password-manager item, named by FREYA_SIGNING_OP_ITEM=op://<vault>/<item> (set in the
-# shell; the name is not kept in this public repo). Fields: asc-key-id, asc-issuer-id, p12-password. Files:
+# shell; the name is not kept in this public repo). Fields: asc-key-id, asc-issuer-id, asc-app-id (the app's
+# numeric Apple ID in App Store Connect, not secret), p12-password. Files:
 # AuthKey.p8, distribution.p12 and <bundle-id>.mobileprovision for each bundle in SIGN_BUNDLES.
 # The role of the key is Developer (uploads to TestFlight; it cannot add external testers or release).
 #
@@ -19,6 +20,7 @@ SIGN_WORK=''
 SIGN_KC=''
 SIGN_KEY_ID=''
 SIGN_ISSUER=''
+SIGN_APP_ID=''
 SIGN_LIST_CHANGED=0
 SIGN_KC_OLD=()
 SIGN_INSTALLED=()
@@ -86,6 +88,10 @@ signing_setup() {
   [[ "$SIGN_KEY_ID" =~ ^[A-Z0-9]{10}$ ]] || signing_die "asc-key-id is not a 10-character key ID"
   [[ "$SIGN_ISSUER" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
     || signing_die "asc-issuer-id is not an issuer ID (UUID)"
+  # altool --upload-package reads bundle ID, version and build from the IPA; without --apple-id it looks the app up
+  # through the API first (probe 2026-12-18, altool 27.10.4). Passing it removes that lookup.
+  SIGN_APP_ID=$(op read "$FREYA_SIGNING_OP_ITEM/asc-app-id" 2>/dev/null) || signing_die "could not read asc-app-id"
+  [[ "$SIGN_APP_ID" =~ ^[0-9]{6,12}$ ]] || signing_die "asc-app-id is not a numeric App Store Connect Apple ID"
   signing_op_file AuthKey.p8 "$SIGN_WORK/AuthKey.p8"
   head -1 "$SIGN_WORK/AuthKey.p8" | grep -q 'PRIVATE KEY-----$' || signing_die "AuthKey.p8 is not a private key file"
 
@@ -162,11 +168,22 @@ signing_archive_args() { # phone|watch
 signing_altool() { # <--upload-package|--validate-app> <ipa> <log>; returns altool's exit status
   local rc
   set +e
-  xcrun altool "$1" "$2" --api-key "$SIGN_KEY_ID" --api-issuer "$SIGN_ISSUER" \
+  xcrun altool "$1" "$2" --apple-id "$SIGN_APP_ID" --api-key "$SIGN_KEY_ID" --api-issuer "$SIGN_ISSUER" \
     --p8-file-path "$SIGN_WORK/AuthKey.p8" --show-progress --output-format normal 2>&1 | tee "$3"
   rc=${PIPESTATUS[0]}
   set -e
   return "$rc"
+}
+
+# Why altool stopped before any transfer, from its log: the fix differs (runbook §2).
+signing_refusal_hint() { # <log>
+  if grep -qE '\b403\b|FORBIDDEN|not (allowed|permitted)|insufficient (role|permission)|does not have (the )?(required )?(role|permission)' "$1"; then
+    echo "the key's role lacks a permission (403): per the runbook, step up to App Manager (never Admin) only after telling the technical manager"
+  elif grep -qE '\b401\b|NOT_AUTHORIZED|auth issue|credentials are missing or invalid' "$1"; then
+    echo "authentication failed (401): asc-key-id, asc-issuer-id and AuthKey.p8 don't match, or the key was revoked. Not a role problem"
+  else
+    echo "altool rejected the command or the file before contacting App Store Connect (arguments, path, package, Apple ID)"
+  fi
 }
 
 signing_cleanup() {

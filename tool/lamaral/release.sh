@@ -316,7 +316,7 @@ if [ "$MODE" = dry ]; then
   if [ "$SIGNING" = key ]; then
     # Proves the key and the signed IPA without creating a build: altool validation, no upload.
     signing_altool --validate-app "$UPLOAD_IPA" "build/lamaral/validate-$B.log" \
-      || die "App Store Connect refused validation with the key (log: build/lamaral/validate-$B.log)"
+      || die "validation failed: $(signing_refusal_hint "build/lamaral/validate-$B.log") (log: build/lamaral/validate-$B.log)"
     echo "dry run: key accepted, IPA validated; would upload with altool --upload-package"
   else
     echo "dry run: would upload build/ios/archive/Runner.xcarchive (xcodebuild -exportArchive, destination upload, team HG522KG7YY)"
@@ -335,8 +335,8 @@ if [ "$SIGNING" = key ]; then
   TAG_KEEP=1                   # upload starts now: a failure from here on may still have delivered the build
   if ! signing_altool --upload-package "$UPLOAD_IPA" "$UPLOAD_LOG"; then
     if ! python3 tool/lamaral/release_guard.py upload-started "$UPLOAD_LOG"; then
-      TAG_KEEP=0               # the key was refused before any transfer: nothing can have been delivered
-      die "App Store Connect refused the key before the upload (log: $UPLOAD_LOG): check the key's role (runbook)"
+      TAG_KEEP=0               # refused before any transfer (auth, role, arguments, file): nothing delivered
+      die "upload did not start: $(signing_refusal_hint "$UPLOAD_LOG") (log: $UPLOAD_LOG)"
     fi
     die "altool upload failed (log: $UPLOAD_LOG)"
   fi

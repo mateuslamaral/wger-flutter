@@ -20,6 +20,7 @@ pw=$(openssl rand -hex 8)
 openssl pkcs12 -export -legacy -inkey "$T/k.pem" -in "$T/c.pem" -out "$T/item/distribution.p12" -passout "pass:$pw"
 printf '%s' "$pw" >"$T/item/p12-password"
 printf 'ABCDE12345' >"$T/item/asc-key-id"
+printf '1234567890' >"$T/item/asc-app-id"
 python3 -c 'import uuid; print(uuid.uuid4(), end="")' >"$T/item/asc-issuer-id"
 printf -- '-----BEGIN %s-----\nMIGT\n-----END %s-----\n' "PRIVATE KEY" "PRIVATE KEY" >"$T/item/AuthKey.p8"
 

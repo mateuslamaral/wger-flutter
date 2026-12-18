@@ -66,9 +66,12 @@ def export_started(log_text: str) -> bool:
 
 
 # altool refusals that happen before any byte is sent: bad key, wrong issuer, role not allowed, no such app.
-# Calibrated on a real altool 27.10.4 refusal (tests/fixtures/altool-401-refusal.txt, fake key, 2026-12-17).
+# Calibrated on real altool 27.10.4 output (tests/fixtures/altool-*.txt, fake key, 2026-12-17/18): auth refusals,
+# and argument / file / package / app-lookup errors that stop altool before any transfer.
 ALTOOL_PRE_UPLOAD = re.compile(
     r"NOT_AUTHORIZED|failed to authenticate|auth issue|credentials are missing or invalid|"
+    r"Unable to find Apple ID|File not found|Verify the file path|FailedToExpandPackage|Expected --\S+ argument|"
+    r"Unknown (option|argument)|Missing (required )?(option|argument)|"
     r"Authentication failed|Unable to authenticate|\b401\b|\b403\b|FORBIDDEN|"
     r"ENTITY_ERROR\.NOT_FOUND|Could not find (the )?(private key|AuthKey)|Failed to (load|read) (the )?(private key|p8)",
     re.IGNORECASE,
