@@ -129,7 +129,8 @@ def signing_file_hits(tracked: list[str], with_key_block: list[str]) -> list[str
 
 
 def history_hits(rev_range: str) -> list[str]:
-    added = _git_lines("log", "-z", "--diff-filter=A", "--name-only", "--format=", rev_range)
+    added = _git_lines("log", "-z", "--no-renames", "-m", "--diff-filter=A", "--name-only", "--format=",
+                       rev_range)
     hits = [f"{h} (in {rev_range})" for h in signing_file_hits(sorted({a.strip() for a in added if a.strip()}), [])]
     shas = _git_lines("log", "-z", "--format=%h", "-G", PRIVATE_KEY_BLOCK, rev_range)
     hits += [f"commit {c.strip()} adds or removes a private-key block" for c in shas if c.strip()]

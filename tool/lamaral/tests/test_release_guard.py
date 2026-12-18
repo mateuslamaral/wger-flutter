@@ -198,6 +198,10 @@ class NoSigningHistory(unittest.TestCase):
             Path(d, "notes.txt").write_text("-----BEGIN " + "PRIVATE KEY-----\n")
             git("add", "."); git("commit", "-qm", "oops")
             git("rm", "-q", "dist.p12", "notes.txt"); git("commit", "-qm", "remove")
+            Path(d, "readme2").write_bytes(b"binary")
+            git("add", "."); git("commit", "-qm", "plain")
+            git("mv", "readme2", "renamed.p12"); git("commit", "-qm", "rename into a signing file")
+            git("rm", "-q", "renamed.p12"); git("commit", "-qm", "remove again")
             r = subprocess.run([sys.executable, str(LAMARAL / "release_guard.py"), "no-signing-files"], cwd=d,
                                capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, "HEAD's tree is clean")
@@ -206,6 +210,7 @@ class NoSigningHistory(unittest.TestCase):
             self.assertEqual(r.returncode, 1)
             self.assertIn("dist.p12", r.stderr)
             self.assertIn("private-key block", r.stderr)
+            self.assertIn("renamed.p12", r.stderr)
             r = subprocess.run([sys.executable, str(LAMARAL / "release_guard.py"), "no-signing-history",
                                 "HEAD..HEAD"], cwd=d, capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr)

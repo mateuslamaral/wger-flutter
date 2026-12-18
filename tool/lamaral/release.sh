@@ -286,11 +286,18 @@ if [ "$SIGNING" = key ]; then
     grep -q "^Authority=Apple Distribution: .*($SIGN_TEAM)\$" <<<"$sig" \
       || die "$x is not signed with the team's Apple Distribution certificate"
   done
-  for x in "$XAPP" "$XAPP/PlugIns/WgerRestWidget.appex"; do
-    ent=$(codesign -d --entitlements :- "$x" 2>/dev/null) || die "cannot read the entitlements of $x"
-    grep -q '<string>group.org.lamaral.wger</string>' <<<"$ent" || die "$x lost the App Group group.org.lamaral.wger"
-    ! grep -q '<key>get-task-allow</key>[[:space:]]*<true/>' <<<"$ent" || die "$x is debuggable (get-task-allow)"
-  done
+  python3 - "$XAPP" "$XAPP/PlugIns/WgerRestWidget.appex" <<'PY' || die "exported phone entitlements wrong (above)"
+import plistlib, subprocess, sys
+ok = True
+for path in sys.argv[1:]:
+    raw = subprocess.run(["codesign", "-d", "--entitlements", ":-", path], capture_output=True).stdout
+    ent = plistlib.loads(raw) if raw else {}
+    if ent.get("com.apple.security.application-groups") != ["group.org.lamaral.wger"]:
+        print(f"{path}: App Groups {ent.get('com.apple.security.application-groups')!r}"); ok = False
+    if ent.get("get-task-allow") is True:
+        print(f"{path}: get-task-allow is true (debuggable)"); ok = False
+sys.exit(0 if ok else 1)
+PY
   if grep -qx 'watch=on' tool/lamaral/features.conf; then
     watch_entitlements "$XAPP/Watch/FreyaWatch.app" "$XAPP/Watch/FreyaWatch.app/PlugIns/FreyaWatchWidgets.appex" \
       || die "exported watch entitlements differ from the allow-list (above)"
