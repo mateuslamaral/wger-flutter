@@ -379,7 +379,8 @@ void main() {
 
   test('RT5 modules.dart lists each landed feature once, unconditionally', () {
     // Reminders landed in build 07 (freya-reminders-PLAN.md §4.2), live_activity in build 08, widget in build 09,
-    // passkeys and app_lock in build 10 (freya-login-passkey-PLAN.md), watch in build 11 (freya-watch-complications-PLAN.md).
+    // passkeys and app_lock in build 10 (freya-login-passkey-PLAN.md), watch in build 11 (freya-watch-complications-PLAN.md),
+    // gym_ui (direction A gym pages + theme) in the gym build of 2026-12-29 (freya-direction-A-PLAN.md).
     expect(freyaModules.map((m) => m.name), [
       'reminders',
       'live_activity',
@@ -387,6 +388,7 @@ void main() {
       'passkeys',
       'app_lock',
       'watch',
+      'gym_ui',
     ]);
     for (final m in freyaModules) {
       expect(m.enabled, FreyaFeatures.byName[m.name], reason: m.name);
