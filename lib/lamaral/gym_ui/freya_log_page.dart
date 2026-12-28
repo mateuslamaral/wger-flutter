@@ -24,6 +24,7 @@ import 'dart:math' as math;
 import 'package:clock/clock.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:wger/core/formatting/formatting.dart';
 import 'package:wger/core/snackbar.dart';
@@ -224,6 +225,10 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
   }
 
   Future<void> _save(Log log) async {
+    // A second tap before the rebuild that disables the button must not save twice.
+    if (_saving) {
+      return;
+    }
     final i18n = AppLocalizations.of(context);
     // Same checks and call as upstream's LogFormWidget save button.
     final error = validateWorkoutLogCrossField(
@@ -399,17 +404,19 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
     // "Última vez" = the last earlier workout: today's sets are the ones being logged now.
     final today = DateUtils.dateOnly(clock.now());
     final earlier = logs.where((l) => DateUtils.dateOnly(l.date).isBefore(today)).toList();
-    if (earlier.isEmpty) {
+    if (logs.isEmpty) {
       return const SizedBox.shrink();
     }
-    final last = earlier.first;
+    final last = earlier.isEmpty ? null : earlier.first;
     final dateFormat = localizedDate(context);
-    final days = DateUtils.dateOnly(clock.now()).difference(DateUtils.dateOnly(last.date)).inDays;
+    final days = last == null
+        ? 0
+        : DateUtils.dateOnly(clock.now()).difference(DateUtils.dateOnly(last.date)).inDays;
     final when = switch (days) {
       <= 0 => 'hoje',
       1 => 'ontem',
       <= 30 => 'há\u00A0$days\u00A0dias',
-      _ => dateFormat.format(last.date),
+      _ => dateFormat.format(last!.date),
     };
     return FreyaChamferCard(
       padding: EdgeInsets.zero,
@@ -425,22 +432,28 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
                   Icon(Icons.history_rounded, color: c.secondaryLabel, size: 20),
                   const SizedBox(width: 10),
                   Expanded(
-                    child: Text.rich(
-                      TextSpan(
-                        children: [
-                          const TextSpan(text: 'Última vez: '),
-                          TextSpan(
-                            text: _logText(context, last),
-                            style: freyaNumberStyle(text.bodyLarge!.fontSize!, color: c.label),
+                    // Only today's sets so far: no "Última vez", but the list stays so a set can be copied.
+                    child: last == null
+                        ? Text('Séries de hoje', style: text.bodyLarge)
+                        : Text.rich(
+                            TextSpan(
+                              children: [
+                                const TextSpan(text: 'Última vez: '),
+                                TextSpan(
+                                  text: _logText(context, last),
+                                  style: freyaNumberStyle(
+                                    text.bodyLarge!.fontSize!,
+                                    color: c.label,
+                                  ),
+                                ),
+                                TextSpan(
+                                  text: ' · $when',
+                                  style: TextStyle(color: c.secondaryLabel),
+                                ),
+                              ],
+                            ),
+                            style: text.bodyLarge,
                           ),
-                          TextSpan(
-                            text: ' · $when',
-                            style: TextStyle(color: c.secondaryLabel),
-                          ),
-                        ],
-                      ),
-                      style: text.bodyLarge,
-                    ),
                   ),
                   Icon(
                     _historyOpen ? Icons.expand_less_rounded : Icons.expand_more_rounded,
@@ -529,7 +542,12 @@ class _StepperTile extends StatelessWidget {
   num _round(num v) => num.parse(v.toStringAsFixed(2));
 
   Future<void> _keypad(BuildContext context) async {
-    final ctrl = TextEditingController(text: value == null ? '' : freyaNum(context, value!));
+    final ctrl = TextEditingController(
+      // No thousands separator: "1.000" would fail the keypad's own check.
+      text: value == null
+          ? ''
+          : NumberFormat('0.##', Localizations.localeOf(context).toString()).format(value),
+    );
     final m = MaterialLocalizations.of(context);
     try {
       final result = await showDialog<num>(

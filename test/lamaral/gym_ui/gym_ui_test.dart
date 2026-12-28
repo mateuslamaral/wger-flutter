@@ -1,3 +1,5 @@
+import 'dart:async';
+
 /*
  * This file is part of wger Workout Manager <https://github.com/wger-project>.
  * Copyright (c) 2026 wger Team
@@ -48,6 +50,7 @@ import 'package:wger/features/trophies/providers/trophy_repository.dart';
 import 'package:wger/lamaral/feature_roster.dart';
 import 'package:wger/lamaral/gym_ui/freya_log_page.dart';
 import 'package:wger/lamaral/gym_ui/freya_rest_page.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 
 import '../../../test_data/exercises.dart';
 import '../../../test_data/routines.dart';
@@ -241,10 +244,23 @@ void main() {
     testWidgets('a double tap on Registrar série saves the set once', (tester) async {
       await withClock(Clock.fixed(DateTime(2021, 5, 4, 18)), () async {
         await openGym(tester);
-        await tester.tap(find.text('Registrar série'));
-        await tester.tap(find.text('Registrar série'), warnIfMissed: false);
+        // The first save is still running when the second tap lands (no rebuild in between).
+        final pending = Completer<void>();
+        when(
+          logRepo.addLocalDrift(any, dayId: anyNamed('dayId')),
+        ).thenAnswer((_) => pending.future);
+        final button = tester.widget<FreyaPrimaryButton>(
+          find.ancestor(
+            of: find.text('Registrar série'),
+            matching: find.byType(FreyaPrimaryButton),
+          ),
+        );
+        button.onPressed!();
+        button.onPressed!();
+        pending.complete();
         await tester.pumpAndSettle();
         verify(logRepo.addLocalDrift(any, dayId: anyNamed('dayId'))).called(1);
+        expect(find.text('Pular descanso'), findsOneWidget);
         await tester.pump(const Duration(seconds: 3));
       });
     });

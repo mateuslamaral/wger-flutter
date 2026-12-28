@@ -323,7 +323,13 @@ class _UpNextCard extends ConsumerWidget {
         .where((e) => e.type == SlotPageType.log)
         .length;
     final setText =
-        freyaSetText(context, data.repetitions, data.weight, data.weightUnit?.name) ??
+        freyaSetText(
+          context,
+          data.repetitions,
+          data.weight,
+          data.weightUnit?.name,
+          repUnit: freyaRepUnit(data.repetitionsUnit),
+        ) ??
         data.textRepr;
     final caption = text.bodySmall!.copyWith(
       color: c.secondaryLabel,
