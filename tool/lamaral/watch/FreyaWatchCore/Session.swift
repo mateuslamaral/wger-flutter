@@ -365,3 +365,48 @@ public enum Recovery {
     return r
   }
 }
+
+// MARK: - Haptics and the rest-end alert (watch rest fixes, gym build 2026-12-29)
+
+public enum WatchHaptic: Equatable {
+  /// `.success`: a set logged with no rest after it.
+  case logged
+  /// `.start`: a rest starts (the same tap confirms the log).
+  case restStart
+  /// `.notification`: the rest is over (stronger than the start tap).
+  case restEnd
+}
+
+/// How the backup local notification `Descanso acabou` is presented when it reaches `willPresent`.
+public enum RestBackupPresentation: Equatable {
+  /// Wrist up, app on screen: the in-app tap and the green screen already said it.
+  case hidden
+  /// Wrist down (app inactive or in the background during the workout): shown in the list and as a banner, without
+  /// its sound, so the in-app tap stays the only one.
+  case silentBanner
+}
+
+public enum RestAlertPlan {
+  /// The tap after a log: a rest starting gets the rest-start tap, otherwise the log tap.
+  public static func afterLog(_ s: SessionState) -> WatchHaptic {
+    s.rest != nil && !s.isPaused ? .restStart : .logged
+  }
+
+  /// When the rest-end tap fires: nil with no rest or while the workout is paused (no taps while paused).
+  public static func alertAt(_ s: SessionState) -> Date? {
+    guard let r = s.rest, !s.isPaused else { return nil }
+    return r.endsAt
+  }
+
+  /// After Retomar: only a rest still running gets its tap; one that ran out during the pause stays silent.
+  public static func alertAfterResume(_ s: SessionState, now: Date) -> Date? {
+    guard let end = alertAt(s), end > now else { return nil }
+    return end
+  }
+
+  public static func backup(appActive: Bool) -> RestBackupPresentation { appActive ? .hidden : .silentBanner }
+
+  /// After the in-app tap: on screen, the backup is removed (nothing more to say); off screen it stays, so the alert
+  /// is still there when the wrist comes up.
+  public static func removeBackupAfterTap(appActive: Bool) -> Bool { appActive }
+}

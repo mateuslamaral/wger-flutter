@@ -2,6 +2,7 @@
 // set; the rest page replaces the set it leads to; timed sets run a hold timer. Always-On (`isLuminanceReduced`):
 // timer, `Série n de N` and HR only — no weight, no exercise or routine names; static rest ring.
 import SwiftUI
+import WatchKit
 
 struct SessionView: View {
   @EnvironmentObject private var m: AppModel
@@ -277,74 +278,94 @@ struct RestView: View {
   @Environment(\.isLuminanceReduced) private var systemDim
   private var dim: Bool { systemDim || m.debugDim }
   let rest: RestState
+  private static let ring = (WKInterfaceDevice.current().screenBounds.height * 0.5).rounded()
 
+  // Sketches 04 (rest), 05 (rest over) and 06 (Always On), health design/freya/watch-sketches: one place nobody can
+  // mistake for a set page. A ring across the screen with DESCANSO and the big countdown inside; at 0:00 the ring
+  // turns green with "Descanso terminado". Always On: grey ring, DESCANSO, the countdown, "Próxima: série n de N" only
+  // (no names, no weights, W-D rule).
   var body: some View {
     if let s = m.session {
       let next = s.pages[rest.nextIndex]
       let pos = SessionEngine.position(s, rest.nextIndex)
       let setLine = pos.map { m.L.t("Série %lld de %lld", $0.n, $0.of) } ?? m.L.t("Aquecimento")
+      let shortPos = pos.map { "\($0.n)/\($0.of)" } ?? m.L.t("Aquecimento")
       TimelineView(.periodic(from: m.now, by: 1)) { ctx in
         let now = m.demo ? m.now : ctx.date
         let remaining = max(0, rest.endsAt.timeIntervalSince(now))
         let over = remaining <= 0
+        let ringColor: Color = dim ? Theme.outline : (over ? Theme.done : Theme.crimson)
         ScrollView {
-        VStack(spacing: 3) {
-          ZStack {
-            Circle().stroke(Theme.fill, lineWidth: 7)
-            Circle()
-              .trim(from: 0, to: dim || over ? 1 : CGFloat(remaining / Double(max(1, rest.total))))
-              .stroke(dim ? Theme.outline : Theme.crimson, style: StrokeStyle(lineWidth: 7, lineCap: .round))
-              .rotationEffect(.degrees(-90))
-            VStack(spacing: 0) {
-              Group {
-                if over || m.demo {
-                  Text(SessionHeader.clock(remaining.rounded(.up)))
-                } else {
-                  Text(timerInterval: now...rest.endsAt, countsDown: true)
+          VStack(spacing: 6) {
+            ZStack {
+              Circle().stroke(Theme.fill, lineWidth: 9)
+              Circle()
+                .trim(from: 0, to: dim || over ? 1 : CGFloat(remaining / Double(max(1, rest.total))))
+                .stroke(ringColor, style: StrokeStyle(lineWidth: 9, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .shadow(color: dim ? .clear : ringColor.opacity(0.6), radius: 6)
+              if over && !dim {
+                VStack(spacing: 2) {
+                  Image(systemName: "checkmark")
+                    .font(.system(size: 34, weight: .bold))
+                    .foregroundStyle(Theme.done)
+                  Text(m.L.t("Descanso terminado"))
+                    .font(.system(size: 17, weight: .bold))
+                    .multilineTextAlignment(.center)
+                    .minimumScaleFactor(0.7)
                 }
+                .padding(.horizontal, 14)
+              } else {
+                VStack(spacing: 0) {
+                  Text(m.L.t("DESCANSO"))
+                    .font(.system(size: 13, weight: .bold))
+                    .tracking(1.5)
+                    .foregroundStyle(dim ? Theme.secondary.opacity(Theme.dimOpacity) : Theme.crimsonText)
+                  Group {
+                    if over || m.demo {
+                      Text(SessionHeader.clock(remaining.rounded(.up)))
+                    } else {
+                      Text(timerInterval: now...rest.endsAt, countsDown: true)
+                    }
+                  }
+                  .font(.system(size: 46, weight: .bold, design: .rounded))
+                  .monospacedDigit()
+                  .multilineTextAlignment(.center)
+                  .minimumScaleFactor(0.6)
+                  .lineLimit(1)
+                  .foregroundStyle(dim ? Theme.secondary : .white)
+                  Text(m.L.t("de %@", SessionHeader.clock(TimeInterval(rest.total))))
+                    .font(.footnote)
+                    .foregroundStyle(Theme.secondary.opacity(dim ? Theme.dimOpacity : 1))
+                }
+                .padding(.horizontal, 12)
               }
-              .font(.system(size: 26, weight: .bold, design: .rounded))
-              .monospacedDigit()
-              .multilineTextAlignment(.center)
-              Text(m.L.t("de %@", SessionHeader.clock(TimeInterval(rest.total))))
+            }
+            // Sized so the next line and the buttons stay on screen without scrolling (sketches 04/05).
+            .frame(width: Self.ring, height: Self.ring)
+            .frame(maxWidth: .infinity)
+            .accessibilityElement(children: .combine)
+            if dim {
+              Text(m.L.t("Próxima: %@", setLine))
                 .font(.footnote)
-                .foregroundStyle(Theme.secondary)
-            }
-          }
-          .frame(width: 74, height: 74)
-          .accessibilityElement(children: .combine)
-          if dim {
-            Text(m.L.t("Próxima: %@", setLine))
-              .font(.footnote)
-              .foregroundStyle(Theme.secondary.opacity(Theme.dimOpacity))
-          } else {
-            Text(m.L.t("Próxima: %@", next.exerciseName)).font(.footnote.bold()).lineLimit(1)
-            if over {
-              Text("\(setLine) · \(SetFormat.values(SessionEngine.draft(s, at: rest.nextIndex), next, s.units, m.L))")
-                .font(.footnote).foregroundStyle(Theme.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                .foregroundStyle(Theme.secondary.opacity(Theme.dimOpacity))
+            } else if over {
+              Text("\(next.exerciseName) · \(shortPos) · \(SetFormat.values(SessionEngine.draft(s, at: rest.nextIndex), next, s.units, m.L))")
+                .font(.footnote.bold()).lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.8)
+              Button { m.skipRest() } label: { Label(m.L.t("Começar série"), systemImage: "play.fill") }
+                .freyaButton(.go)
             } else {
-              Text(setLine).font(.footnote).foregroundStyle(Theme.secondary)
-              if let last = s.logs[rest.lastKey], let lp = s.pages.first(where: { $0.key == rest.lastKey }) {
-                Text(m.L.t("Última: %@", SetFormat.values(SetValues(reps: last.repetitions, weight: last.weight), lp, s.units, m.L)))
-                  .font(.footnote).foregroundStyle(Theme.secondary).lineLimit(1).minimumScaleFactor(0.8)
-              }
-            }
-            if over {
-              Button { m.skipRest() } label: { Text(m.L.t("Próxima série")) }
-                .freyaButton()
-                .padding(.top, 2)
-            } else {
+              Text(m.L.t("A seguir · %@", "\(next.exerciseName) \(shortPos)"))
+                .font(.footnote.bold()).lineLimit(1).minimumScaleFactor(0.8)
               HStack(spacing: Theme.stackSpacing) {
                 Button { m.addRest() } label: { Text(m.L.t("+30 s")) }.freyaButton(.secondary)
                 Button { m.skipRest() } label: { Text(m.L.t("Pular")) }.freyaButton()
               }
-              .padding(.top, 2)
             }
           }
+          .frame(maxWidth: .infinity)
         }
-        .frame(maxWidth: .infinity)
-        }
-        .navigationTitle(over ? m.L.t("Descanso acabou") : m.L.t("Descanso"))
+        .navigationTitle(m.L.t("Descanso"))
       }
     }
   }

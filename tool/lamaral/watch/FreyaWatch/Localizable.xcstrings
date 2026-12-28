@@ -338,6 +338,17 @@
         }
       }
     },
+    "A seguir · %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up next · %@"
+          }
+        }
+      }
+    },
     "Abra a Freya no iPhone": {
       "extractionState": "manual",
       "localizations": {
@@ -470,6 +481,17 @@
         }
       }
     },
+    "Começar série": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start set"
+          }
+        }
+      }
+    },
     "Configurações › Usar o Apple Watch": {
       "extractionState": "manual",
       "localizations": {
@@ -477,6 +499,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Settings › Use the Apple Watch"
+          }
+        }
+      }
+    },
+    "DESCANSO": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "REST"
           }
         }
       }
@@ -510,6 +543,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Rest is over"
+          }
+        }
+      }
+    },
+    "Descanso terminado": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rest over"
           }
         }
       }

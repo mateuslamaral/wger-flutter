@@ -21,7 +21,8 @@ enum Theme {
   static let dimOpacity = 0.62
 }
 
-enum FreyaButtonKind { case primary, secondary, destructive }
+/// `go`: the green "Começar série" after a rest (sketch 05).
+enum FreyaButtonKind { case primary, secondary, destructive, go }
 
 struct FreyaButtonStyle: ButtonStyle {
   var kind: FreyaButtonKind = .primary
@@ -32,13 +33,13 @@ struct FreyaButtonStyle: ButtonStyle {
       .font(Theme.buttonFont)
       .lineLimit(1)
       .minimumScaleFactor(0.8)
-      .foregroundStyle(kind == .destructive ? Theme.crimsonText : .white)
+      .foregroundStyle(kind == .destructive ? Theme.crimsonText : (kind == .go && !dim ? .black : .white))
       .frame(maxWidth: .infinity, minHeight: Theme.buttonHeight)
       .background {
-        Capsule().fill(kind == .primary && !dim ? Theme.crimson : (dim ? .black : Theme.fill))
+        Capsule().fill(dim ? .black : (kind == .primary ? Theme.crimson : (kind == .go ? Theme.done : Theme.fill)))
       }
       .overlay {
-        if kind != .primary || dim { Capsule().strokeBorder(Theme.outline, lineWidth: 1.5) }
+        if (kind != .primary && kind != .go) || dim { Capsule().strokeBorder(Theme.outline, lineWidth: 1.5) }
       }
       .opacity(configuration.isPressed ? 0.7 : (dim ? Theme.dimOpacity : 1))
       .contentShape(Capsule())

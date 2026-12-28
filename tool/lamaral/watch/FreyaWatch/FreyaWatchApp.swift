@@ -45,9 +45,19 @@ final class AppDelegate: NSObject, WKApplicationDelegate, UNUserNotificationCent
     Task { @MainActor in AppModel.shared.startToday() }
   }
 
-  /// In the foreground the app plays its own haptic; the backup notification is for wrist-down only.
+  /// The rest-end backup (`Descanso acabou`). During a workout the app counts as frontmost, so it lands here instead of
+  /// being shown. Wrist up: hidden (the in-app tap and the green screen already said it). Wrist down: shown in the
+  /// list and as a banner but silent, so the in-app tap stays the only one. A suspended app never gets here: the
+  /// system shows it with its own sound and tap, and no in-app tap runs.
   func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
-    -> UNNotificationPresentationOptions { [] }
+    -> UNNotificationPresentationOptions {
+    guard notification.request.identifier == RestAlert.id else { return [] }
+    let active = await MainActor.run { WKApplication.shared().applicationState == .active }
+    switch RestAlertPlan.backup(appActive: active) {
+    case .hidden: return []
+    case .silentBanner: return [.banner, .list]
+    }
+  }
 }
 
 struct RootView: View {
