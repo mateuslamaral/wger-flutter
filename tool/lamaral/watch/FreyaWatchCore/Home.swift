@@ -23,6 +23,8 @@ public struct WipePlan: Equatable {
 public struct WatchMeta: Codable, Equatable {
   /// A wipe arrived and no copy since (`Entre na Freya no iPhone`).
   public var wiped = false
+  /// The last wipe said the phone is signed in but this account's opt-in is off (`Ative o relógio no iPhone`).
+  public var notOptedIn = false
   public var lastAckAt: Date?
   public var review = 0
   /// The last session had no heart-rate sample (HealthKit read denied or not granted yet).
@@ -34,6 +36,7 @@ public struct WatchMeta: Codable, Equatable {
   public init(from d: Decoder) throws {
     let c = try d.container(keyedBy: CodingKeys.self)
     wiped = try c.decodeIfPresent(Bool.self, forKey: .wiped) ?? false
+    notOptedIn = try c.decodeIfPresent(Bool.self, forKey: .notOptedIn) ?? false
     lastAckAt = try c.decodeIfPresent(Date.self, forKey: .lastAckAt)
     review = try c.decodeIfPresent(Int.self, forKey: .review) ?? 0
     hrMissing = try c.decodeIfPresent(Bool.self, forKey: .hrMissing) ?? false
@@ -79,6 +82,7 @@ public struct WatchData: Equatable {
       copy = c
       pendingCopy = nil
       meta.wiped = false
+      meta.notOptedIn = false
       return .copyApplied
     case .ack(let a):
       let n = queue.applyAcks(a.acked)
@@ -90,6 +94,7 @@ public struct WatchData: Equatable {
       copy = nil
       pendingCopy = nil
       meta.wiped = true
+      meta.notOptedIn = w.notOptedIn
       if plan.deleteQueue { queue.removeAll(); meta.lastAckAt = nil; meta.review = 0 }
       return .wiped(plan)
     }
@@ -106,6 +111,7 @@ public struct WatchData: Equatable {
     copy = p
     pendingCopy = nil
     meta.wiped = false
+    meta.notOptedIn = false
     return true
   }
 }
@@ -117,6 +123,8 @@ public enum HomeState: Equatable {
   case firstUse
   /// After a wipe: `Entre na Freya no iPhone`.
   case loggedOut
+  /// After a "not opted in" wipe: signed in on the phone, `Usar o Apple Watch` off (`Ative o relógio no iPhone`).
+  case notOptedIn
   /// The watch holds unsynced sets of another account: `Esta rotina é de outra conta. Entre como <nome> no iPhone.`
   case ownerMismatch(name: String)
   case restDay(next: Day7?)
@@ -128,7 +136,7 @@ public enum Home {
     if let qo = queue.owner, !queue.isEmpty, let c = d.copy, c.owner != qo {
       return .ownerMismatch(name: queue.ownerName ?? "")
     }
-    guard let c = d.copy else { return d.meta.wiped ? .loggedOut : .firstUse }
+    guard let c = d.copy else { return d.meta.wiped ? (d.meta.notOptedIn ? .notOptedIn : .loggedOut) : .firstUse }
     guard c.routine != nil else { return .firstUse }  // no active routine: the empty state, nothing can start
     return today(c, now: now)
   }

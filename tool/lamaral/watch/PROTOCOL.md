@@ -56,11 +56,19 @@ watch's `Sincronizado …` line). `review` = count of rejected/quarantined items
 Size guard: the encoded string ≤ 64 KiB, else `days` keeps only today's day (and `today`).
 
 ## 2. Phone → watch: wipe (`kind: "wipe"`) — security review W-F4
-`{ "v": 1, "kind": "wipe", "scope": "routine" | "all" }` — replaces the stored context (which held the weights).
+`{ "v": 1, "kind": "wipe", "scope": "routine" | "all", "optIn": false? }` — replaces the stored context (which held the weights).
+- `"optIn": false` (optional, either scope; any other value is a parse error): the phone is signed in but
+  this account has not turned on `Usar o Apple Watch` (W-F5). Hoje shows `Ative o relógio na Freya do iPhone` /
+  `Configurações › Usar o Apple Watch` instead of `Entre na Freya no iPhone` (device check, build 2026122802). Sent
+  for the opt-in being off or turned off, and by `Desligar relógio` while signed in (scope `all`). After a full wipe
+  the phone sends later wipes as `all` with the new reason (a routine wipe must not replace a full one that may not
+  have arrived). A logout, owner change or cold start logged out sends the plain wipe.
 - `routine`: delete the routine copy and the complication snapshot; **keep the event queue**. Sent on owner mismatch,
   when the current account has not opted in (`Usar o Apple Watch`, W-F5), and on a cold start in `loggedOut`.
 - `all`: also delete the event queue and end a running session without saving to Health. Sent **only** after the
-  confirmed logout warning (W-D11) or by `Desligar relógio` (after the phone showed 0 pending).
+  confirmed logout warning (W-D11) or by `Desligar relógio` (after the phone showed 0 pending). Until the next copy,
+  any later wipe is sent as `all` too (with its own `optIn`), so it never replaces a full wipe still in flight; the
+  watch has no copy and an empty queue by then, so nothing more is lost.
 
 ## 3. Phone → watch: ack only (`kind: "ack"`)
 `{ "v": 1, "kind": "ack", "acked": [ { "id", "rev" } ], "lastAckAt": "<iso>" | null, "review": 0 }` (null when no row

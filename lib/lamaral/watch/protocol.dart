@@ -404,8 +404,15 @@ String? watchLooseOwner(String text) {
 /// W-F4 scopes.
 enum WatchWipeScope { routine, all }
 
-String encodeWatchWipe(WatchWipeScope scope) =>
-    jsonEncode({'v': watchProtocolVersion, 'kind': 'wipe', 'scope': scope.name});
+/// [notOptedIn]: the phone is signed in but this account has not turned on `Usar o Apple Watch` (W-F5), so the
+/// watch says how to turn it on instead of `Entre na Freya no iPhone` (device check, build 2026122802).
+/// Only with the routine scope.
+String encodeWatchWipe(WatchWipeScope scope, {bool notOptedIn = false}) => jsonEncode({
+  'v': watchProtocolVersion,
+  'kind': 'wipe',
+  'scope': scope.name,
+  if (notOptedIn) 'optIn': false,
+});
 
 @immutable
 class WatchAck {

@@ -148,6 +148,19 @@ struct QueueTests {
       check(!d.meta.wiped, "a new copy clears the wiped state")
       _ = d.receive(.wipe(WipeCommand(scope: .all)), queue: &q, sessionRunning: true)
       check(d.copy == nil && d.pendingCopy == nil && q.isEmpty && d.meta.wiped, "all: queue gone too")
+      _ = d.receive(.wipe(WipeCommand(scope: .routine, notOptedIn: true)), queue: &q, sessionRunning: false)
+      check(d.meta.wiped && d.meta.notOptedIn, "routine wipe, not opted in")
+      _ = d.receive(.wipe(WipeCommand(scope: .routine)), queue: &q, sessionRunning: false)
+      check(d.meta.wiped && !d.meta.notOptedIn, "a plain wipe (logout) clears it")
+      _ = d.receive(.wipe(WipeCommand(scope: .routine, notOptedIn: true)), queue: &q, sessionRunning: false)
+      _ = d.receive(.copy(basicCopy()), queue: &q, sessionRunning: false)
+      check(!d.meta.wiped && !d.meta.notOptedIn, "a copy clears both")
+      _ = d.receive(.wipe(WipeCommand(scope: .all, notOptedIn: true)), queue: &q, sessionRunning: false)
+      check(d.meta.wiped && d.meta.notOptedIn && q.isEmpty, "all, not opted in")
+      let m = try JSONDecoder().decode(WatchMeta.self, from: try JSONEncoder().encode(d.meta))
+      check(m.notOptedIn && m.wiped, "meta round trip keeps it")
+      let old = try JSONDecoder().decode(WatchMeta.self, from: Data(#"{"wiped":true}"#.utf8))
+      check(old.wiped && !old.notOptedIn, "an old meta file without the key")
     }
 
     run("re-transfer after activation: entries WatchConnectivity does not hold") {

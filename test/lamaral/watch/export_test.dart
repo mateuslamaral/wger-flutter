@@ -373,12 +373,61 @@ void main() {
       await env.dispose();
     });
 
-    test('opt-in off (default) → nothing exported, the routine wipe is sent', () async {
+    test('opt-in off (default) → nothing exported, the routine wipe says "not opted in"', () async {
+      // Build 2026122802 (device check): the watch showed `Entre na Freya no iPhone` to a signed-in user whose
+      // opt-in was off, because this wipe was the same as the logout's. It now carries optIn:false.
       final s = await boot();
       await s.exportNow();
       await settle();
       expect(channel.contexts.where((m) => m['kind'] == 'copy'), isEmpty);
-      expect(channel.contexts.last, fixture('wipe_routine'));
+      expect(channel.contexts.last, fixture('wipe_routine_optin'));
+    });
+
+    test(
+      'turning the opt-in off sends the "not opted in" wipe, even right after a plain one',
+      () async {
+        final s = await boot();
+        await s.setOptIn(true);
+        await settle();
+        await s.setOptIn(false);
+        await settle();
+        expect(channel.contexts.last, fixture('wipe_routine_optin'));
+        // A forced logout afterwards still sends the plain routine wipe (the watch must say "sign in").
+        auth.set(loggedOut);
+        await settle();
+        expect(channel.contexts.last, fixture('wipe_routine'));
+      },
+    );
+
+    test('opt-in off by default, then on: the copy follows the "not opted in" wipe', () async {
+      final s = await boot();
+      await s.exportNow();
+      await settle();
+      expect(channel.contexts.last, fixture('wipe_routine_optin'));
+      await s.setOptIn(true);
+      await settle();
+      expect(channel.contexts.last['kind'], 'copy');
+    });
+
+    test('after a full wipe, later wipes stay full and carry the new reason', () async {
+      // A routine wipe must not replace a full one the watch may not have received; the reason must still change.
+      final s = await boot();
+      await s.setOptIn(true);
+      await settle();
+      expect((await s.turnOff()).done, isTrue);
+      expect(channel.contexts.last, fixture('wipe_all_optin'));
+      final mark = channel.contexts.length;
+      await s.exportNow(); // still not opted in: nothing new to say
+      await settle();
+      expect(channel.contexts.skip(mark), isEmpty);
+      auth.set(loggedOut); // a forced logout: now the watch must say "sign in"
+      await settle();
+      expect(channel.contexts.last, fixture('wipe_all'));
+      auth.set(loggedIn(user: '7')); // signed in again, opt-in cleared by Desligar relógio
+      await settle();
+      await s.exportNow();
+      await settle();
+      expect(channel.contexts.last, fixture('wipe_all_optin'));
     });
 
     test('opt-in on → the copy goes, with its refs recorded first', () async {
@@ -406,7 +455,11 @@ void main() {
       await settle();
       final owner8 = watchOwnerTag('https://a.example', '8');
       expect(channel.contexts.where((m) => m['owner'] == owner8), isEmpty);
-      expect(channel.contexts.last, fixture('wipe_routine'));
+      expect(
+        channel.contexts.last,
+        fixture('wipe_routine_optin'),
+        reason: 'account 8 is signed in, not opted in',
+      );
       expect(s.optedIn, isFalse);
     });
 
@@ -474,7 +527,8 @@ void main() {
       expect(channel.contexts.skip(mark).where((m) => m['kind'] == 'wipe'), isEmpty);
       env.paths.inbox.deleteSync(recursive: true);
       expect((await s.turnOff()).done, isTrue);
-      expect(channel.contexts.last, fixture('wipe_all'));
+      // Still signed in: the full wipe says "not opted in", not "sign in" (review of the device fix).
+      expect(channel.contexts.last, fixture('wipe_all_optin'));
       expect(s.optedIn, isFalse);
     });
 
@@ -544,7 +598,8 @@ void main() {
           for (final (m, a) in channel.calls.skip(mark))
             if (m == 'updateContext') jsonDecode(a!),
         ];
-        expect(sent.first, fixture('wipe_all'), reason: 'the wipe goes before any copy');
+        // Desligar relógio while signed in: the full wipe carries optIn:false.
+        expect(sent.first, fixture('wipe_all_optin'), reason: 'the wipe goes before any copy');
         expect(await SharedPreferencesAsync().getString(WatchOptInStore.wipeDueKey), isNull);
       },
     );
@@ -556,9 +611,13 @@ void main() {
       expect(await SharedPreferencesAsync().getString(WatchOptInStore.wipeDueKey), 'all');
       c.dispose();
       channel = FakeWatchChannel();
-      await boot();
+      final s2 = await boot();
       expect(channel.contexts.first, fixture('wipe_all'));
       expect(await SharedPreferencesAsync().getString(WatchOptInStore.wipeDueKey), isNull);
+      // The reason is memory-only: signed in and not opted in, the next export restores it (re-check finding 3).
+      await s2.exportNow();
+      await settle();
+      expect(channel.contexts.last, fixture('wipe_all_optin'));
     });
 
     test('Iniciar no relógio calls startWatchApp', () async {

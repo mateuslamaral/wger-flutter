@@ -137,6 +137,9 @@ struct FormatTests {
       check(Home.state(d, queue: q, now: now) == .firstUse, "first use")
       d.meta.wiped = true
       check(Home.state(d, queue: q, now: now) == .loggedOut, "after wipe")
+      d.meta.notOptedIn = true
+      check(Home.state(d, queue: q, now: now) == .notOptedIn, "signed in on the phone, opt-in off (device check 2026122802)")
+      d.meta.notOptedIn = false
       d.copy = copy; d.meta.wiped = false
       check(Home.state(d, queue: q, now: now) == .training(day), "training day")
       check(Home.exerciseNames(day) == ["Supino reto", "Rosca direta", "Tríceps corda", "Prancha", "Barra fixa", "Leg press",

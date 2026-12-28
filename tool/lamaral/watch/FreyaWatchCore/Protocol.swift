@@ -358,15 +358,28 @@ public enum WipeScope: String, Codable, Equatable { case routine, all }
 
 public struct WipeCommand: Codable, Equatable {
   public var scope: WipeScope
-  public init(scope: WipeScope) { self.scope = scope }
+  /// `"optIn": false`: the phone is signed in, but this account has not turned on `Usar o Apple
+  /// Watch`; Hoje says how to turn it on (device check, build 2026122802).
+  public var notOptedIn: Bool
+  public init(scope: WipeScope, notOptedIn: Bool = false) { self.scope = scope; self.notOptedIn = notOptedIn }
   public init(from d: Decoder) throws {
-    let o = try StrictObject(d, required: ["v", "kind", "scope"])
+    let o = try StrictObject(d, required: ["v", "kind", "scope"], optional: ["optIn"])
     try o.expectVersion(); try o.expect("kind", "wipe")
     guard let s = WipeScope(rawValue: try o.str("scope", max: 10)) else { throw FreyaParseError.badValue("scope") }
     scope = s
+    let c = o.c
+    if c.contains(AnyKey("optIn")) {
+      guard try c.decode(Bool.self, forKey: AnyKey("optIn")) == false else {
+        throw FreyaParseError.badValue("optIn")
+      }
+      notOptedIn = true
+    } else {
+      notOptedIn = false
+    }
   }
   public func encode(to e: Encoder) throws {
     var w = StrictWriter(e); try w.put("v", 1); try w.put("kind", "wipe"); try w.put("scope", scope.rawValue)
+    if notOptedIn { try w.put("optIn", false) }
   }
 }
 
