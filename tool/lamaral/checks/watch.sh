@@ -88,16 +88,17 @@ plutil -lint "$APP/Info.plist" >/dev/null || fail "Info.plist invalid"
 p() { $PB -c "Print :$1" "$APP/Info.plist" 2>/dev/null; }
 [ "$(p WKCompanionAppBundleIdentifier)" = org.lamaral.wger ] || fail "WKCompanionAppBundleIdentifier"
 [ "$(p WKApplication)" = true ] || fail "WKApplication"
-# Exactly these two lists, nothing more (Mateus allowed these two modes, 2026-12-28).
+# Exactly these two lists, nothing more (Mateus allowed these two modes, 2026-12-28): PlistBuddy's whole output
+# must match, so another type, an extra or a duplicate entry fails.
 # WKBackgroundModes: the workout session.
-[ "$(p WKBackgroundModes | grep '^[[:space:]]*[a-z]' | tr -d '[:space:]')" = workout-processing ] \
+[ "$(p WKBackgroundModes)" = "$(printf 'Array {\n    workout-processing\n}')" ] \
   || fail "WKBackgroundModes must be exactly [workout-processing]"
 # UIBackgroundModes audio: Apple requires the Audio background mode for haptics during a workout session (HealthKit,
 # "Running workout sessions": "If your app … provides haptic feedback during the workout session, you must also add
 # the Audio background mode"). The app plays no audio; it is the rest-end tap with the wrist down. On watchOS it goes
 # in UIBackgroundModes: App Store Connect refuses `audio` inside WKBackgroundModes (build 2026122803, "Invalid
 # Info.plist value"); an archive with this layout passed `xcodebuild -exportArchive` method validation.
-[ "$(p UIBackgroundModes | grep '^[[:space:]]*[a-z]' | tr -d '[:space:]')" = audio ] \
+[ "$(p UIBackgroundModes)" = "$(printf 'Array {\n    audio\n}')" ] \
   || fail "UIBackgroundModes must be exactly [audio]"
 [ -n "$(p NSHealthShareUsageDescription)" ] && [ -n "$(p NSHealthUpdateUsageDescription)" ] || fail "HealthKit purpose strings"
 [ "$(p CFBundleDevelopmentRegion)" = pt-BR ] || fail "development region is not pt-BR"
