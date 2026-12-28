@@ -415,6 +415,17 @@
         }
       }
     },
+    "Ative o relógio na Freya do iPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on the watch in Freya on your iPhone"
+          }
+        }
+      }
+    },
     "Até a falha": {
       "extractionState": "manual",
       "localizations": {
@@ -455,6 +466,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Extra load"
+          }
+        }
+      }
+    },
+    "Configurações › Usar o Apple Watch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings › Use the Apple Watch"
           }
         }
       }

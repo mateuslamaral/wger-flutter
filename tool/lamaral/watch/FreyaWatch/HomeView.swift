@@ -15,6 +15,10 @@ struct HomeView: View {
       MessageView(icon: "heart.text.square.fill", title: m.L.t("Abra a Freya no iPhone para começar"), detail: nil)
     case .loggedOut:
       MessageView(icon: "person.crop.circle", title: m.L.t("Entre na Freya no iPhone"), detail: nil)
+    case .notOptedIn:
+      MessageView(icon: "applewatch", title: m.L.t("Ative o relógio na Freya do iPhone"),
+                  detail: m.L.t("Configurações › Usar o Apple Watch"))
+        .accessibilityElement(children: .combine)
     case .ownerMismatch(let name):
       MessageView(icon: "person.crop.circle.badge.exclamationmark", title: m.L.t("Esta rotina é de outra conta."),
                   detail: m.L.t("Entre como %@ no iPhone.", name))

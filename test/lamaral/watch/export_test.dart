@@ -373,11 +373,26 @@ void main() {
       await env.dispose();
     });
 
-    test('opt-in off (default) → nothing exported, the routine wipe is sent', () async {
+    test('opt-in off (default) → nothing exported, the routine wipe says "not opted in"', () async {
+      // Build 2026122802 (device check): the watch showed `Entre na Freya no iPhone` to a signed-in user whose
+      // opt-in was off, because this wipe was the same as the logout's. It now carries optIn:false.
       final s = await boot();
       await s.exportNow();
       await settle();
       expect(channel.contexts.where((m) => m['kind'] == 'copy'), isEmpty);
+      expect(channel.contexts.last, fixture('wipe_routine_optin'));
+    });
+
+    test('turning the opt-in off sends the "not opted in" wipe, even right after a plain one', () async {
+      final s = await boot();
+      await s.setOptIn(true);
+      await settle();
+      await s.setOptIn(false);
+      await settle();
+      expect(channel.contexts.last, fixture('wipe_routine_optin'));
+      // A forced logout afterwards still sends the plain routine wipe (the watch must say "sign in").
+      auth.set(loggedOut);
+      await settle();
       expect(channel.contexts.last, fixture('wipe_routine'));
     });
 
@@ -406,7 +421,7 @@ void main() {
       await settle();
       final owner8 = watchOwnerTag('https://a.example', '8');
       expect(channel.contexts.where((m) => m['owner'] == owner8), isEmpty);
-      expect(channel.contexts.last, fixture('wipe_routine'));
+      expect(channel.contexts.last, fixture('wipe_routine_optin'), reason: 'account 8 is signed in, not opted in');
       expect(s.optedIn, isFalse);
     });
 
