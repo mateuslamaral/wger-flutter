@@ -43,5 +43,6 @@ void main() {
     expect(FreyaFeatures.widget, FreyaFeatures.byName['widget']);
     expect(FreyaFeatures.passkeys, FreyaFeatures.byName['passkeys']);
     expect(FreyaFeatures.appLock, FreyaFeatures.byName['app_lock']);
+    expect(FreyaFeatures.gymUi, FreyaFeatures.byName['gym_ui']);
   });
 }

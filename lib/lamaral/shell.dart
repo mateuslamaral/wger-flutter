@@ -20,6 +20,7 @@
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/lamaral.dart';
 
 /// Hook H7: wraps MaterialApp's child (the navigator). Running modules may put an overlay above the app
@@ -43,7 +44,7 @@ class FreyaAppShell extends ConsumerWidget {
       for (final m in runningFreyaModules) ?m.appOverlay(context, ref),
     ];
     // One tree shape whatever the state, so locking never rebuilds the navigator from scratch.
-    return Stack(
+    final shell = Stack(
       fit: StackFit.expand,
       children: [
         ExcludeFocus(
@@ -59,5 +60,7 @@ class FreyaAppShell extends ConsumerWidget {
         ...overlays,
       ],
     );
+    // gym_ui: Freya's visual language (health runbooks/freya-direction-A-PLAN.md) over every route and overlay.
+    return FreyaFeatures.gymUi ? FreyaTheme(child: shell) : shell;
   }
 }

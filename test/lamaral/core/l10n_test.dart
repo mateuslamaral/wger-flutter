@@ -30,6 +30,8 @@ void main() {
   test('pt_BR gym strings are the Freya fixes', () {
     expect(ptBr.pause, 'Descanso');
     expect(ptBr.workoutNotificationSetOf(2, 4), 'Série 2 de 4');
+    expect(ptBr.setNr('2'), 'Série 2');
+    expect(ptBr.gymModeStickySetValuesHelp, isNot(contains('conjunto')));
     expect(ptBr.workoutNotificationLogSet, 'Registrar série planejada');
     expect(ptBr.workoutNotificationSkipRest, 'Pular');
     expect(ptBr.workoutNotificationNotLoggedTitle, 'Série não registrada');

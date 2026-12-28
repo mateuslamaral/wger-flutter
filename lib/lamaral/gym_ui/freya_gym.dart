@@ -1,0 +1,118 @@
+/*
+ * This file is part of wger Workout Manager <https://github.com/wger-project>.
+ * Copyright (c) 2026 wger Team
+ *
+ * wger Workout Manager is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+// Freya gym UI (feature freya_gym_ui), health runbooks/freya-visual-redesign-PLAN.md §3.1/§3.2.
+// The one hook in upstream gym_mode.dart (_getContent) asks freyaGymPage() first; null = upstream page.
+
+import 'dart:async';
+
+import 'package:clock/clock.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:wger/features/routines/providers/gym_state.dart';
+import 'package:wger/features/routines/providers/gym_state_notifier.dart';
+import 'package:wger/features/routines/widgets/gym_mode/elapsed_time.dart';
+import 'package:wger/features/routines/widgets/gym_mode/workout_menu.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
+
+import 'freya_log_page.dart';
+import 'freya_rest_page.dart';
+
+/// Freya's page for [slotPage], or null to keep upstream's (exercise overview, ...).
+Widget? freyaGymPage(PageController controller, SlotPageEntry slotPage) => switch (slotPage.type) {
+  SlotPageType.log => FreyaLogPage(controller, slotPage.key),
+  SlotPageType.timer => FreyaRestPage(controller, slotPage.key),
+  _ => null,
+};
+
+/// "62,5" / "10": a number the PT-BR way, without trailing zeros.
+String freyaNum(BuildContext context, num value) =>
+    NumberFormat('#,##0.##', Localizations.localeOf(context).toString()).format(value);
+
+/// "10 × 60 kg" from reps/weight; null when there are no reps.
+String? freyaSetText(BuildContext context, num? reps, num? weight, String? unit) {
+  if (reps == null) {
+    return null;
+  }
+  final r = freyaNum(context, reps);
+  if (weight == null || weight == 0) {
+    return '$r\u00A0rep.';
+  }
+  // Non-breaking spaces: "10 × 60 kg" never wraps inside.
+  return '$r\u00A0×\u00A0${freyaNum(context, weight)}\u00A0${unit ?? 'kg'}';
+}
+
+/// Gym-mode top bar (direction A): the workout clock as an elapsed chip at the left, square menu and close
+/// buttons at the right. [title] is read by VoiceOver only (the page's name, e.g. "Descanso").
+class FreyaGymTopBar extends ConsumerStatefulWidget {
+  const FreyaGymTopBar({super.key, this.title});
+
+  final String? title;
+
+  @override
+  ConsumerState<FreyaGymTopBar> createState() => _FreyaGymTopBarState();
+}
+
+class _FreyaGymTopBarState extends ConsumerState<FreyaGymTopBar> {
+  late final Timer _tick;
+
+  @override
+  void initState() {
+    super.initState();
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) {
+        setState(() {});
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final gymState = ref.watch(gymStateProvider);
+    final elapsed = clock.now().difference(gymState.workoutStart);
+    final shown = elapsed.isNegative ? Duration.zero : elapsed;
+    final bar = FreyaTopBar(
+      elapsed: gymState.showWorkoutDuration ? ElapsedWorkoutTimer.format(shown) : null,
+      elapsedLabel: 'Treino, ${shown.inMinutes} minutos',
+      actions: [
+        FreyaSquareButton(
+          icon: Icons.more_horiz_rounded,
+          tooltip: MaterialLocalizations.of(context).showMenuTooltip,
+          onPressed: () => showDialog<void>(
+            context: context,
+            builder: (ctx) => const WorkoutMenuDialog(),
+          ),
+        ),
+        FreyaSquareButton(
+          icon: Icons.close_rounded,
+          tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+      ],
+    );
+    final title = widget.title;
+    return title == null ? bar : Semantics(header: true, label: title, child: bar);
+  }
+}

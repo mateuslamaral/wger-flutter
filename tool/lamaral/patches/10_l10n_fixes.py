@@ -44,6 +44,10 @@ arb_set('en', 'calculationEntryInfo', 'This value is calculated by Freya and can
 # app_pt.arb (generic pt, `pause: "Pausar"`) is out of scope (plan open question Q3).
 arb_set('pt_BR', 'pause', 'Descanso', expect='Pausar')
 arb_set('pt_BR', 'workoutNotificationSetOf', 'Série {current} de {total}', expect='Defina {current} de {total}')
+arb_set('pt_BR', 'setNr', 'Série {nr}', expect='Definir {nr}')  # "Set 2" (routine editor), gym build 2026-12-29
+arb_set('pt_BR', 'gymModeStickySetValuesHelp',
+        'Preenche a próxima série de um exercício com os valores que você registrou por último',
+        expect='Preencha previamente o próximo conjunto de um exercício com os valores que você registrou por último')
 arb_set('pt_BR', 'workoutNotificationLogSet', 'Registrar série planejada', expect='Conjunto de registros planejados')
 arb_set('pt_BR', 'workoutNotificationSkipRest', 'Pular', expect='Adiar')
 arb_set('pt_BR', 'workoutNotificationNotLoggedTitle', 'Série não registrada', expect='Conjunto não registrado')
