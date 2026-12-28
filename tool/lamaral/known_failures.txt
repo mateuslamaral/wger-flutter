@@ -42,3 +42,14 @@ test/features/account/widgets/settings/health_sync_test.dart::points at the plat
 test/features/measurements/widgets/entries_test.dart::A calculated category is marked and its entries are read-only::expect=Found 0 widgets with widget matching predicate
 # calculationUnknown → "… newer version of Freya …"
 test/features/measurements/widgets/forms/category_test.dart::MeasurementCategoryForm calculations a calculation from a newer server is shown but not editable::expect=set up in a newer version of wger
+#
+# 90_gym_ui pages: Freya's log and rest pages replace upstream's LogPage/TimerWidget in gym mode, so upstream's gym-mode
+# widget tests no longer find upstream's widgets. The same gym-state paths are covered by test/lamaral/gym_ui.
+test/features/routines/screens/gym_mode_test.dart::Test the widgets on the gym mode screen::expect=Found 0 widgets with type "LogPage"
+test/features/routines/screens/gym_mode_test.dart::Gym mode directional navigation the menu can open a completed slot ahead::expect=Found 0 widgets with icon "IconData(U+0E3DC)"
+test/features/routines/screens/gym_mode_test.dart::Gym mode directional navigation backward swipes reach completed slots in routine order::expect=Found 0 widgets with key [<'log-form-log:3:3'>]
+test/features/routines/screens/gym_mode_test.dart::Gym mode directional navigation swipe back to a completed exercise to edit or add a set (addSet=false)::expect=Found 0 widgets with text "Edit"
+test/features/routines/screens/gym_mode_test.dart::Gym mode directional navigation swipe back to a completed exercise to edit or add a set (addSet=true)::expect=Found 0 widgets with text "Edit"
+test/features/routines/screens/gym_mode_test.dart::the PageView follows page changes made in the gym state::expect=Found 0 widgets with type "LogPage"
+test/features/routines/screens/gym_mode_test.dart::saving a set moves on to the pause exactly once::expect=Found 0 widgets with type "LogPage"
+test/features/routines/screens/gym_mode_test.dart::fresh session with exercise pages off: first swipe to a log page does not crash::expect=Found 0 widgets with type "LogPage"

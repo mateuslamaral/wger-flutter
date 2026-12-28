@@ -25,6 +25,8 @@ import 'package:clock/clock.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:wger/core/consts.dart';
+import 'package:wger/features/routines/models/repetition_unit.dart';
 import 'package:wger/features/routines/providers/gym_state.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/features/routines/widgets/gym_mode/elapsed_time.dart';
@@ -42,17 +44,28 @@ Widget? freyaGymPage(PageController controller, SlotPageEntry slotPage) => switc
 };
 
 /// "62,5" / "10": a number the PT-BR way, without trailing zeros.
+/// The repetition unit's name, or null for plain repetitions (shown as "rep." / "Repetições").
+String? freyaRepUnit(RepetitionUnit? unit) =>
+    unit == null || unit.id == REP_UNIT_REPETITIONS_ID ? null : unit.name;
+
 String freyaNum(BuildContext context, num value) =>
     NumberFormat('#,##0.##', Localizations.localeOf(context).toString()).format(value);
 
-/// "10 × 60 kg" from reps/weight; null when there are no reps.
-String? freyaSetText(BuildContext context, num? reps, num? weight, String? unit) {
+/// "10 × 60 kg" from reps/weight; null when there are no reps. [repUnit] is the repetition unit's name when it is
+/// not plain repetitions (e.g. "Seconds" for a plank); null = "rep.".
+String? freyaSetText(
+  BuildContext context,
+  num? reps,
+  num? weight,
+  String? unit, {
+  String? repUnit,
+}) {
   if (reps == null) {
     return null;
   }
-  final r = freyaNum(context, reps);
+  final r = repUnit == null ? freyaNum(context, reps) : '${freyaNum(context, reps)}\u00A0$repUnit';
   if (weight == null || weight == 0) {
-    return '$r\u00A0rep.';
+    return repUnit == null ? '$r\u00A0rep.' : r;
   }
   // Non-breaking spaces: "10 × 60 kg" never wraps inside.
   return '$r\u00A0×\u00A0${freyaNum(context, weight)}\u00A0${unit ?? 'kg'}';

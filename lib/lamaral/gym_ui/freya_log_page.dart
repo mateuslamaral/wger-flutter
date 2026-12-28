@@ -57,6 +57,9 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
   bool _historyOpen = false;
   bool _rirOpen = false;
 
+  /// A save is in flight: the button is off, so a double tap with gym hands cannot save the same set twice.
+  bool _saving = false;
+
   @override
   Widget build(BuildContext context) {
     final i18n = AppLocalizations.of(context);
@@ -86,7 +89,13 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
     final log = ref.watch(gymLogProvider);
     final isNewEntry = log?.id == null;
     final target =
-        freyaSetText(context, data.repetitions, data.weight, data.weightUnit?.name) ??
+        freyaSetText(
+          context,
+          data.repetitions,
+          data.weight,
+          data.weightUnit?.name,
+          repUnit: freyaRepUnit(data.repetitionsUnit),
+        ) ??
         data.textRepr;
 
     final header = Column(
@@ -138,12 +147,19 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
           ActionChip(
             avatar: Icon(Icons.info_outline_rounded, size: 18, color: c.secondaryLabel),
             label: const Text('Anilhas'),
-            onPressed: () => showModalBottomSheet<void>(
-              context: context,
-              builder: (ctx) => const SafeArea(
-                child: Padding(padding: EdgeInsets.all(24), child: LogsPlatesWidget()),
-              ),
-            ),
+            onPressed: () {
+              // The calculator follows the steppers only: show the plates for the weight on screen now.
+              final w = ref.read(gymLogProvider)?.weight;
+              if (w != null) {
+                ref.read(plateCalculatorProvider.notifier).setWeight(w);
+              }
+              showModalBottomSheet<void>(
+                context: context,
+                builder: (ctx) => const SafeArea(
+                  child: Padding(padding: EdgeInsets.all(24), child: LogsPlatesWidget()),
+                ),
+              );
+            },
           ),
         ],
       ],
@@ -186,8 +202,8 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   FreyaPrimaryButton(
-                    key: const ValueKey('freya-log-set-button'),
-                    onPressed: () => _save(log),
+                    key: const ValueKey('save-log-button'), // upstream's key: its gym_mode tests drive this button
+                    onPressed: _saving ? null : () => _save(log),
                     icon: Icons.check_rounded,
                     label: isNewEntry ? 'Registrar série' : 'Salvar alterações',
                   ),
@@ -218,7 +234,14 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
       return;
     }
     final focus = FocusManager.instance.primaryFocus;
-    await ref.read(gymStateProvider.notifier).logCurrentSet();
+    setState(() => _saving = true);
+    try {
+      await ref.read(gymStateProvider.notifier).logCurrentSet();
+    } finally {
+      if (mounted) {
+        setState(() => _saving = false);
+      }
+    }
     HapticFeedback.mediumImpact();
     if (!mounted) {
       return;
@@ -240,12 +263,13 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
       ref.read(plateCalculatorProvider.notifier).setWeight(v);
     }
 
+    final repUnit = freyaRepUnit(log.repetitionsUnitObj);
     final reps = _StepperTile(
-      label: i18n.repetitions,
+      label: repUnit ?? i18n.repetitions,
       value: log.repetitions,
       onChanged: (v) => logNotifier.setRepetitions(v),
       step: repStep,
-      unitForSpeech: 'repetições',
+      unitForSpeech: repUnit ?? 'repetições',
     );
     final unit = log.weightUnitObj?.name ?? 'kg';
     final weight = _StepperTile(
@@ -288,7 +312,8 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
     final half = rir != null && rir != rir.floor();
     // As upstream's RiR slider: the draft's rir is set directly (no notifier setter exists).
     void set(num? v) => setState(() => log.rir = v);
-    String chipText(int v) => v == 4 ? '4+' : '$v';
+    // "4" (not upstream's "4+" = 4.5): this chip saves 4; 4.5 is the +½ toggle.
+    String chipText(int v) => '$v';
     return FreyaChamferCard(
       padding: const EdgeInsets.fromLTRB(16, 8, 8, 16),
       child: Column(
@@ -369,7 +394,13 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
   Widget _history(BuildContext context, List<Log> logs) {
     final c = FreyaColors.of(context);
     final text = Theme.of(context).textTheme;
-    final last = logs.first;
+    // "Última vez" = the last earlier workout: today's sets are the ones being logged now.
+    final today = DateUtils.dateOnly(clock.now());
+    final earlier = logs.where((l) => DateUtils.dateOnly(l.date).isBefore(today)).toList();
+    if (earlier.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final last = earlier.first;
     final dateFormat = localizedDate(context);
     final days = DateUtils.dateOnly(clock.now()).difference(DateUtils.dateOnly(last.date)).inDays;
     final when = switch (days) {
@@ -439,7 +470,15 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
 
 /// "10 × 60 kg (1,5 RiR)": a past log the pt_BR way (upstream's repText prints "1.5").
 String _logText(BuildContext context, Log l) {
-  final set = freyaSetText(context, l.repetitions, l.weight, l.weightUnitObj?.name) ?? '';
+  final set =
+      freyaSetText(
+        context,
+        l.repetitions,
+        l.weight,
+        l.weightUnitObj?.name,
+        repUnit: freyaRepUnit(l.repetitionsUnitObj),
+      ) ??
+      '–';
   return l.rir == null ? set : '$set (${freyaNum(context, l.rir!)}\u00A0RiR)';
 }
 
@@ -490,29 +529,51 @@ class _StepperTile extends StatelessWidget {
   Future<void> _keypad(BuildContext context) async {
     final ctrl = TextEditingController(text: value == null ? '' : freyaNum(context, value!));
     final m = MaterialLocalizations.of(context);
-    final result = await showDialog<num>(
-      context: context,
-      builder: (ctx) {
-        void submit() => Navigator.of(ctx).pop(num.tryParse(ctrl.text.replaceAll(',', '.')));
-        return AlertDialog(
-          title: Text(label),
-          content: TextField(
-            controller: ctrl,
-            autofocus: true,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            textAlign: TextAlign.center,
-            style: freyaNumberStyle(34),
-            onSubmitted: (_) => submit(),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.of(ctx).pop(), child: Text(m.cancelButtonLabel)),
-            TextButton(onPressed: submit, child: Text(m.okButtonLabel)),
-          ],
-        );
-      },
-    );
-    if (result != null && result >= 0) {
-      onChanged(result);
+    try {
+      final result = await showDialog<num>(
+        context: context,
+        builder: (ctx) {
+          String? error;
+          return StatefulBuilder(
+            builder: (ctx, setDialog) {
+              void submit() {
+                final v = parseFreyaKeypad(ctrl.text);
+                if (v == null) {
+                  setDialog(() => error = 'Use um número de 0 a 9999,99 (até 2 casas decimais).');
+                  return;
+                }
+                Navigator.of(ctx).pop(v);
+              }
+
+              return AlertDialog(
+                title: Text(label),
+                content: TextField(
+                  key: const ValueKey('freya-keypad-field'),
+                  controller: ctrl,
+                  autofocus: true,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  textAlign: TextAlign.center,
+                  style: freyaNumberStyle(34),
+                  decoration: InputDecoration(errorText: error, errorMaxLines: 3),
+                  onSubmitted: (_) => submit(),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(ctx).pop(),
+                    child: Text(m.cancelButtonLabel),
+                  ),
+                  TextButton(onPressed: submit, child: Text(m.okButtonLabel)),
+                ],
+              );
+            },
+          );
+        },
+      );
+      if (result != null) {
+        onChanged(result);
+      }
+    } finally {
+      ctrl.dispose();
     }
   }
 
@@ -567,7 +628,7 @@ class _StepperTile extends StatelessWidget {
               _RoundButton(
                 icon: Icons.add_rounded,
                 label: 'Aumentar $label',
-                onTap: () => onChanged(_round((value ?? 0) + step)),
+                onTap: () => onChanged(_round(math.min(Log.MAX_VALUE, (value ?? 0) + step))),
               ),
             ],
           ),
@@ -615,4 +676,16 @@ class _RoundButton extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The keypad's value, with upstream's log limits (LocalizedDecimalInputFormatter + validateOptionalDecimal): one
+/// decimal separator ("," or "."), at most 2 decimals, 0 … [Log.MAX_VALUE]. Null = refuse (the server would reject it
+/// with a 400 and the upload would be dropped). No thousands separators.
+num? parseFreyaKeypad(String input) {
+  final t = input.trim();
+  if (!RegExp(r'^\d{1,4}([.,]\d{1,2})?$').hasMatch(t)) {
+    return null;
+  }
+  final v = num.parse(t.replaceAll(',', '.'));
+  return v > Log.MAX_VALUE ? null : v;
 }

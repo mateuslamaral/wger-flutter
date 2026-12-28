@@ -36,6 +36,7 @@ import 'package:wger/features/routines/models/repetition_unit.dart';
 import 'package:wger/features/routines/models/session.dart';
 import 'package:wger/features/routines/models/weight_unit.dart';
 import 'package:wger/features/routines/notifications/workout_notification_service.dart';
+import 'package:wger/features/routines/providers/gym_log_notifier.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/features/routines/providers/routines_notifier.dart';
 import 'package:wger/features/routines/providers/routines_repository.dart';
@@ -44,6 +45,7 @@ import 'package:wger/features/routines/providers/workout_session_repository.dart
 import 'package:wger/features/routines/screens/gym_mode.dart';
 import 'package:wger/features/routines/screens/routine_screen.dart';
 import 'package:wger/features/trophies/providers/trophy_repository.dart';
+import 'package:wger/lamaral/feature_roster.dart';
 import 'package:wger/lamaral/gym_ui/freya_log_page.dart';
 import 'package:wger/lamaral/gym_ui/freya_rest_page.dart';
 
@@ -160,57 +162,41 @@ void main() {
     return () => riverpod.ProviderScope.containerOf(tester.element(find.byType(GymModeScreen)));
   }
 
-  testWidgets('log page: "Série 1 de N" (never "Defina"), and Registrar série saves the set', (
-    tester,
-  ) async {
-    await withClock(Clock.fixed(DateTime(2021, 5, 4, 18)), () async {
-      await openGym(tester);
-      expect(find.textContaining(RegExp(r'Série 1 de \d')), findsOneWidget);
-      expect(find.textContaining('Defin'), findsNothing);
-      await tester.tap(find.text('Registrar série'));
-      await tester.pumpAndSettle();
-      final saved =
-          verify(logRepo.addLocalDrift(captureAny, dayId: anyNamed('dayId'))).captured.single
-              as Log;
-      expect(saved.repetitions, isNotNull);
-      await tester.pump(const Duration(seconds: 3)); // the snackbar leaves
-    });
+  test('keypad accepts only the upstream log range (else the server drops the upload)', () {
+    expect(parseFreyaKeypad('62,5'), 62.5);
+    expect(parseFreyaKeypad('62.25'), 62.25);
+    expect(parseFreyaKeypad(' 100 '), 100);
+    expect(parseFreyaKeypad('0'), 0);
+    expect(parseFreyaKeypad('9999,99'), 9999.99);
+    for (final bad in ['62,555', '12000', '1.000,5', '-5', '', 'abc', '5,']) {
+      expect(parseFreyaKeypad(bad), isNull, reason: bad);
+    }
   });
 
-  testWidgets('rest page: +30 s extends the planned rest, Pular descanso goes to the next set', (
-    tester,
-  ) async {
-    var now = DateTime(2021, 5, 4, 18);
-    await withClock(Clock(() => now), () async {
-      final container = await openGym(tester);
-      final gym = container().read(gymStateProvider.notifier);
-      gym.markSlotPageAsDone(
-        container().read(gymStateProvider).getSlotEntryPageByIndex()!.key,
-        isDone: true,
-      );
-      gym.nextPage();
-      await tester.pumpAndSettle();
-      expect(find.byType(FreyaRestPage), findsOneWidget);
-      final before = gym.state.restEndsAt;
-      expect(before, isNotNull);
-      await tester.tap(find.text('+30 s'));
-      await tester.pump();
-      expect(gym.state.restEndsAt, before!.add(const Duration(seconds: 30)));
-      now = now.add(const Duration(seconds: 20));
-      await tester.tap(find.text('Pular descanso'));
-      await tester.pumpAndSettle();
-      expect(find.byType(FreyaLogPage), findsOneWidget);
-      expect(find.textContaining(RegExp(r'Série 2 de \d')), findsOneWidget);
-    });
-  });
-
-  for (final scale in [2.0, 3.0]) {
-    testWidgets('no overflow at ${scale}x text on an iPhone screen (log and rest pages)', (
+  group('gym mode', () {
+    testWidgets('log page: "Série 1 de N" (never "Defina"), and Registrar série saves the set', (
       tester,
     ) async {
       await withClock(Clock.fixed(DateTime(2021, 5, 4, 18)), () async {
-        final container = await openGym(tester, textScale: scale);
-        expect(tester.takeException(), isNull, reason: 'log page');
+        await openGym(tester);
+        expect(find.textContaining(RegExp(r'Série 1 de \d')), findsOneWidget);
+        expect(find.textContaining('Defin'), findsNothing);
+        await tester.tap(find.text('Registrar série'));
+        await tester.pumpAndSettle();
+        final saved =
+            verify(logRepo.addLocalDrift(captureAny, dayId: anyNamed('dayId'))).captured.single
+                as Log;
+        expect(saved.repetitions, isNotNull);
+        await tester.pump(const Duration(seconds: 3)); // the snackbar leaves
+      });
+    });
+
+    testWidgets('rest page: +30 s extends the planned rest, Pular descanso goes to the next set', (
+      tester,
+    ) async {
+      var now = DateTime(2021, 5, 4, 18);
+      await withClock(Clock(() => now), () async {
+        final container = await openGym(tester);
         final gym = container().read(gymStateProvider.notifier);
         gym.markSlotPageAsDone(
           container().read(gymStateProvider).getSlotEntryPageByIndex()!.key,
@@ -219,8 +205,67 @@ void main() {
         gym.nextPage();
         await tester.pumpAndSettle();
         expect(find.byType(FreyaRestPage), findsOneWidget);
-        expect(tester.takeException(), isNull, reason: 'rest page');
+        final before = gym.state.restEndsAt;
+        expect(before, isNotNull);
+        await tester.tap(find.text('+30 s'));
+        await tester.pump();
+        expect(gym.state.restEndsAt, before!.add(const Duration(seconds: 30)));
+        now = now.add(const Duration(seconds: 20));
+        await tester.tap(find.text('Pular descanso'));
+        await tester.pumpAndSettle();
+        expect(find.byType(FreyaLogPage), findsOneWidget);
+        expect(find.textContaining(RegExp(r'Série 2 de \d')), findsOneWidget);
       });
     });
-  }
+
+    for (final scale in [2.0, 3.0]) {
+      testWidgets('no overflow at ${scale}x text on an iPhone screen (log and rest pages)', (
+        tester,
+      ) async {
+        await withClock(Clock.fixed(DateTime(2021, 5, 4, 18)), () async {
+          final container = await openGym(tester, textScale: scale);
+          expect(tester.takeException(), isNull, reason: 'log page');
+          final gym = container().read(gymStateProvider.notifier);
+          gym.markSlotPageAsDone(
+            container().read(gymStateProvider).getSlotEntryPageByIndex()!.key,
+            isDone: true,
+          );
+          gym.nextPage();
+          await tester.pumpAndSettle();
+          expect(find.byType(FreyaRestPage), findsOneWidget);
+          expect(tester.takeException(), isNull, reason: 'rest page');
+        });
+      });
+    }
+
+    testWidgets('a double tap on Registrar série saves the set once', (tester) async {
+      await withClock(Clock.fixed(DateTime(2021, 5, 4, 18)), () async {
+        await openGym(tester);
+        await tester.tap(find.text('Registrar série'));
+        await tester.tap(find.text('Registrar série'), warnIfMissed: false);
+        await tester.pumpAndSettle();
+        verify(logRepo.addLocalDrift(any, dayId: anyNamed('dayId'))).called(1);
+        await tester.pump(const Duration(seconds: 3));
+      });
+    });
+
+    testWidgets('+ steppers and the RiR chip reach the saved log', (tester) async {
+      await withClock(Clock.fixed(DateTime(2021, 5, 4, 18)), () async {
+        final container = await openGym(tester);
+        final reps = container().read(gymLogProvider)!.repetitions ?? 0;
+        await tester.tap(find.bySemanticsLabel('Aumentar Repetições'));
+        await tester.pump();
+        await tester.tap(find.text('2').last);
+        await tester.pump();
+        await tester.tap(find.text('Registrar série'));
+        await tester.pumpAndSettle();
+        final saved =
+            verify(logRepo.addLocalDrift(captureAny, dayId: anyNamed('dayId'))).captured.single
+                as Log;
+        expect(saved.repetitions, reps + 1);
+        expect(saved.rir, 2.5); // the test data starts at 1½, so the +½ toggle stays on
+        await tester.pump(const Duration(seconds: 3));
+      });
+    });
+  }, skip: !FreyaFeatures.gymUi);
 }
