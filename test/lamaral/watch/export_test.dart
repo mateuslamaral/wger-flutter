@@ -383,18 +383,21 @@ void main() {
       expect(channel.contexts.last, fixture('wipe_routine_optin'));
     });
 
-    test('turning the opt-in off sends the "not opted in" wipe, even right after a plain one', () async {
-      final s = await boot();
-      await s.setOptIn(true);
-      await settle();
-      await s.setOptIn(false);
-      await settle();
-      expect(channel.contexts.last, fixture('wipe_routine_optin'));
-      // A forced logout afterwards still sends the plain routine wipe (the watch must say "sign in").
-      auth.set(loggedOut);
-      await settle();
-      expect(channel.contexts.last, fixture('wipe_routine'));
-    });
+    test(
+      'turning the opt-in off sends the "not opted in" wipe, even right after a plain one',
+      () async {
+        final s = await boot();
+        await s.setOptIn(true);
+        await settle();
+        await s.setOptIn(false);
+        await settle();
+        expect(channel.contexts.last, fixture('wipe_routine_optin'));
+        // A forced logout afterwards still sends the plain routine wipe (the watch must say "sign in").
+        auth.set(loggedOut);
+        await settle();
+        expect(channel.contexts.last, fixture('wipe_routine'));
+      },
+    );
 
     test('opt-in on → the copy goes, with its refs recorded first', () async {
       final s = await boot();
@@ -421,7 +424,11 @@ void main() {
       await settle();
       final owner8 = watchOwnerTag('https://a.example', '8');
       expect(channel.contexts.where((m) => m['owner'] == owner8), isEmpty);
-      expect(channel.contexts.last, fixture('wipe_routine_optin'), reason: 'account 8 is signed in, not opted in');
+      expect(
+        channel.contexts.last,
+        fixture('wipe_routine_optin'),
+        reason: 'account 8 is signed in, not opted in',
+      );
       expect(s.optedIn, isFalse);
     });
 

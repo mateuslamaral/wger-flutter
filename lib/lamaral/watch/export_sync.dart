@@ -471,7 +471,9 @@ class WatchSync {
     }
     final notOptedIn = _wipeDueNotOptedIn && scope == WatchWipeScope.routine;
     final ok = await _channel.updateContext(encodeWatchWipe(scope, notOptedIn: notOptedIn));
-    _logger.fine('watch wipe ${scope.name}${notOptedIn ? ' (not opted in)' : ''}: ${ok ? 'sent' : 'not sent (kept due)'}');
+    _logger.fine(
+      'watch wipe ${scope.name}${notOptedIn ? ' (not opted in)' : ''}: ${ok ? 'sent' : 'not sent (kept due)'}',
+    );
     if (!ok) {
       return false;
     }
