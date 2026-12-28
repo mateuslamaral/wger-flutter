@@ -117,6 +117,10 @@ git fetch -q origin lamaral || die "git fetch origin lamaral failed"
 git merge-base --is-ancestor origin/lamaral HEAD || die "origin/lamaral is not an ancestor of HEAD (diverged)"
 python3 tool/lamaral/release_guard.py no-asc-key tool/lamaral/*.sh tool/lamaral/signing.py tool/lamaral/watch/*.sh \
   tool/lamaral/watch/*.plist || die "literal App Store Connect key material in the release tooling (W-F10)"
+# ITMS-90626 (build 2026122801 was refused after upload): App Intent texts must not name Apple's brands. Our sources
+# first, before anything is built; the compiled metadata again after the archive (step 4).
+python3 tool/lamaral/release_guard.py intent-text $(git ls-files 'tool/lamaral/*.swift' 'tool/lamaral/*.xcstrings') \
+  || die "an App Intent text names an Apple brand (ITMS-90626); reword it (e.g. 'relógio', not 'Apple Watch')"
 python3 tool/lamaral/release_guard.py no-signing-files || die "a signing secret is tracked by git (remove it, then rotate it)"
 # The push publishes every commit since origin/lamaral to the public fork, not just HEAD's tree.
 python3 tool/lamaral/release_guard.py no-signing-history origin/lamaral..HEAD \
@@ -257,10 +261,14 @@ if grep -qx 'watch=on' tool/lamaral/features.conf; then
   check "$WEXT" CFBundleIdentifier org.lamaral.wger.watchkitapp.widgets
   check "$WEXT" CFBundleVersion "$B"
   watch_entitlements "$WAPP" "$WEXT" || die "watch entitlements differ from the allow-list (above)"
+  # Required-reason API declarations (ITMS-91053): the watch app reads UserDefaults (CA92.1).
+  [ -f "$WAPP/PrivacyInfo.xcprivacy" ] || die "watch app has no PrivacyInfo.xcprivacy"
   echo "watch app injected: $SHORT ($B)"
 else
   [ ! -e "$APP/Watch" ] || die "watch=off but the archive contains Runner.app/Watch"
 fi
+python3 tool/lamaral/release_guard.py intent-metadata build/ios/archive/Runner.xcarchive \
+  || die "the archive's App Intent metadata names an Apple brand (ITMS-90626, above)"
 echo "archive checks OK"
 
 # --- 4b. Key mode: offline export, then check what will be uploaded ---------------------------------------------------

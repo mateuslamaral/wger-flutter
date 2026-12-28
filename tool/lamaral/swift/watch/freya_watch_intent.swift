@@ -7,7 +7,7 @@ import AppIntents
 @available(iOS 26.0, *)
 struct IniciarTreinoNoRelogioIntent: AppIntent {
   static let title: LocalizedStringResource = "Iniciar treino de hoje no relógio"
-  static let description = IntentDescription("Abre a Freya no Apple Watch e começa o treino de hoje.")
+  static let description = IntentDescription("Abre a Freya no relógio e começa o treino de hoje.")
   static let supportedModes: IntentModes = [.background, .foreground(.dynamic)]
 
   @MainActor
