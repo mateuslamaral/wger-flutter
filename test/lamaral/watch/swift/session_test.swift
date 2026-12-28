@@ -57,10 +57,33 @@ struct SessionTests {
       check(RestAlertPlan.alertAfterResume(r, now: at(200)) == nil, "rest ran out during the pause: no tap on resume")
       SessionEngine.skipRest(&r)
       check(RestAlertPlan.afterLog(r) == .logged && RestAlertPlan.alertAt(r) == nil, "no rest: the log tap only")
-      check(RestAlertPlan.backup(appActive: true) == .hidden, "on screen: backup hidden")
-      check(RestAlertPlan.backup(appActive: false) == .silentBanner, "wrist down: backup shown, silent")
+      // One tap at rest end, whichever fires first (review finding 1).
+      check(RestAlertPlan.backup(appActive: true, alreadyTapped: false) == .hidden, "on screen: backup hidden")
+      check(RestAlertPlan.backup(appActive: true, alreadyTapped: true) == .hidden, "on screen, tapped: hidden")
+      check(RestAlertPlan.backup(appActive: false, alreadyTapped: true) == .silentBanner,
+            "wrist down, in-app tap played: banner without a second tap")
+      check(RestAlertPlan.backup(appActive: false, alreadyTapped: false) == .banner,
+            "wrist down, no tap yet: the system taps (fallback)")
       check(RestAlertPlan.removeBackupAfterTap(appActive: true), "on screen: remove after the tap")
       check(!RestAlertPlan.removeBackupAfterTap(appActive: false), "wrist down: keep it for when the wrist comes up")
+    }
+
+    run("rest alert plan: +30 s after the end, relaunch after the end, log while paused") {
+      var r = try! SessionEngine.start(copy: c, dayId: 11, now: t0, ids: ids.next).0
+      _ = SessionEngine.log(&r, values: SessionEngine.draft(r, at: 0), now: at(30), ids: ids.next)
+      let end = r.rest!.endsAt
+      check(RestAlertPlan.alertAfterResume(r, now: end.addingTimeInterval(5)) == nil,
+            "relaunch after the rest ran out: no late tap")
+      SessionEngine.addRest(&r, now: end.addingTimeInterval(5))
+      let moved = RestAlertPlan.alertAt(r)
+      check(moved != nil && moved! > end.addingTimeInterval(5), "+30 s after the end: a new tap in the future")
+      SessionEngine.skipRest(&r)
+      SessionEngine.pause(&r, now: at(200))
+      _ = SessionEngine.log(&r, values: SessionEngine.draft(r, at: r.index), now: at(210), ids: ids.next)
+      check(RestAlertPlan.afterLog(r) == .logged && RestAlertPlan.alertAt(r) == nil, "log while paused: no rest taps")
+      SessionEngine.unpause(&r, now: at(220))
+      check(r.rest == nil || RestAlertPlan.alertAfterResume(r, now: at(220)) == r.rest?.endsAt,
+            "resume: the rest started by that log alerts again if still running")
     }
 
     run("W-D14: warmup does not feed the working set; plan shown first") {

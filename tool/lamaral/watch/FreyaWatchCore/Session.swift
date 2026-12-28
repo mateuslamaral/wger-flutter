@@ -378,13 +378,11 @@ public enum WatchHaptic: Equatable {
 }
 
 /// How the backup local notification `Descanso acabou` is presented when it reaches `willPresent`.
-public enum RestBackupPresentation: Equatable {
-  /// Wrist up, app on screen: the in-app tap and the green screen already said it.
-  case hidden
-  /// Wrist down (app inactive or in the background during the workout): shown in the list and as a banner, without
-  /// its sound, so the in-app tap stays the only one.
-  case silentBanner
-}
+/// How the rest-end backup notification shows when it reaches `willPresent`.
+/// `hidden`: app on screen (the in-app tap and the green screen say it). `silentBanner`: wrist down and the in-app tap
+/// already played. `banner`: wrist down and no tap yet: the system plays its own sound and tap, and claims the rest
+/// end so the in-app tap skips it (exactly one tap, whichever fires first).
+public enum RestBackupPresentation: Equatable { case hidden, silentBanner, banner }
 
 public enum RestAlertPlan {
   /// The tap after a log: a rest starting gets the rest-start tap, otherwise the log tap.
@@ -404,7 +402,9 @@ public enum RestAlertPlan {
     return end
   }
 
-  public static func backup(appActive: Bool) -> RestBackupPresentation { appActive ? .hidden : .silentBanner }
+  public static func backup(appActive: Bool, alreadyTapped: Bool) -> RestBackupPresentation {
+    appActive ? .hidden : (alreadyTapped ? .silentBanner : .banner)
+  }
 
   /// After the in-app tap: on screen, the backup is removed (nothing more to say); off screen it stays, so the alert
   /// is still there when the wrist comes up.

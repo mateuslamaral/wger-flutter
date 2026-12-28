@@ -338,13 +338,13 @@
         }
       }
     },
-    "A seguir · %@": {
+    "A seguir: %@": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Up next · %@"
+            "value": "Up next: %@"
           }
         }
       }
@@ -488,6 +488,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Start set"
+          }
+        }
+      }
+    },
+    "Começar série %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start set %lld"
           }
         }
       }
@@ -1185,6 +1196,17 @@
         }
       }
     },
+    "TERMINADO": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DONE"
+          }
+        }
+      }
+    },
     "Tempo": {
       "extractionState": "manual",
       "localizations": {
@@ -1306,6 +1328,17 @@
         }
       }
     },
+    "aquecimento": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "warm-up"
+          }
+        }
+      }
+    },
     "de %@": {
       "extractionState": "manual",
       "localizations": {
@@ -1357,6 +1390,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "routine from %@"
+          }
+        }
+      }
+    },
+    "série %lld de %lld": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "set %lld of %lld"
           }
         }
       }

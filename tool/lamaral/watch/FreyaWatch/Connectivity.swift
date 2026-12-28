@@ -77,6 +77,7 @@ final class Connectivity: NSObject, WCSessionDelegate {
 /// scheduled at rest start with the fixed text `Descanso acabou` (no exercise, no weight); cancelled on Pular/next.
 enum RestAlert {
   static let id = "freya.rest"
+  static let endsAtKey = "endsAt"
 
   static func requestAuthorization() {
     UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
@@ -89,6 +90,7 @@ enum RestAlert {
     let content = UNMutableNotificationContent()
     content.title = title
     content.sound = .default
+    content.userInfo = [endsAtKey: endsAt.timeIntervalSince1970]
     let req = UNNotificationRequest(identifier: id, content: content,
                                     trigger: UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false))
     UNUserNotificationCenter.current().add(req) { e in if e != nil { Log.error("rest.notification.failed") } }

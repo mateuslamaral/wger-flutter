@@ -278,96 +278,191 @@ struct RestView: View {
   @Environment(\.isLuminanceReduced) private var systemDim
   private var dim: Bool { systemDim || m.debugDim }
   let rest: RestState
-  private static let ring = (WKInterfaceDevice.current().screenBounds.height * 0.5).rounded()
 
-  // Sketches 04 (rest), 05 (rest over) and 06 (Always On), health design/freya/watch-sketches: one place nobody can
-  // mistake for a set page. A ring across the screen with DESCANSO and the big countdown inside; at 0:00 the ring
-  // turns green with "Descanso terminado". Always On: grey ring, DESCANSO, the countdown, "Próxima: série n de N" only
-  // (no names, no weights, W-D rule).
+  // health runbooks/freya-phone-watch-interaction-REVIEW.md §4.4.1 (sketches v2 04, 05, 06). Ultra 49 mm: a 120 pt
+  // ring (≈ 58 % of the width on every size), DESCANSO / countdown / série n de N inside it; the next exercise below
+  // (2 lines, then "…"); one 36 pt button row. Always On: thin grey ring, the same three lines, nothing below (W-D
+  // rule). Rest over: green ring, check, "Descanso terminado", `▶ Começar série n`; wrist down: label TERMINADO.
+  // Inside the ring a line is dropped rather than shrunk when the text size leaves no room.
+  private static let screen = WKInterfaceDevice.current().screenBounds.size
+  private static let ring = (screen.width * 0.585).rounded()
+  /// Small watches (40/41 mm): the next exercise gets one line, so the buttons stay on screen.
+  private static let nameLines = screen.height < 220 ? 1 : 2
+  @ScaledMetric(relativeTo: .footnote) private var labelSize: CGFloat = 13
+  @ScaledMetric(relativeTo: .title) private var countdownSize: CGFloat = 40
+  @ScaledMetric(relativeTo: .footnote) private var setSize: CGFloat = 14
+  @ScaledMetric(relativeTo: .footnote) private var nameSize: CGFloat = 13
+  @ScaledMetric(relativeTo: .headline) private var titleSize: CGFloat = 16
+
   var body: some View {
     if let s = m.session {
       let next = s.pages[rest.nextIndex]
       let pos = SessionEngine.position(s, rest.nextIndex)
-      let setLine = pos.map { m.L.t("Série %lld de %lld", $0.n, $0.of) } ?? m.L.t("Aquecimento")
-      let shortPos = pos.map { "\($0.n)/\($0.of)" } ?? m.L.t("Aquecimento")
+      let setLine = pos.map { m.L.t("série %lld de %lld", $0.n, $0.of) } ?? m.L.t("aquecimento")
       TimelineView(.periodic(from: m.now, by: 1)) { ctx in
         let now = m.demo ? m.now : ctx.date
         let remaining = max(0, rest.endsAt.timeIntervalSince(now))
         let over = remaining <= 0
-        let ringColor: Color = dim ? Theme.outline : (over ? Theme.done : Theme.crimson)
         ScrollView {
-          VStack(spacing: 6) {
-            ZStack {
-              Circle().stroke(Theme.fill, lineWidth: 9)
-              Circle()
-                .trim(from: 0, to: dim || over ? 1 : CGFloat(remaining / Double(max(1, rest.total))))
-                .stroke(ringColor, style: StrokeStyle(lineWidth: 9, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .shadow(color: dim ? .clear : ringColor.opacity(0.6), radius: 6)
-              if over && !dim {
-                VStack(spacing: 2) {
-                  Image(systemName: "checkmark")
-                    .font(.system(size: 34, weight: .bold))
-                    .foregroundStyle(Theme.done)
-                  Text(m.L.t("Descanso terminado"))
-                    .font(.system(size: 17, weight: .bold))
-                    .multilineTextAlignment(.center)
-                    .minimumScaleFactor(0.7)
-                }
-                .padding(.horizontal, 14)
-              } else {
-                VStack(spacing: 0) {
-                  Text(m.L.t("DESCANSO"))
-                    .font(.system(size: 13, weight: .bold))
-                    .tracking(1.5)
-                    .foregroundStyle(dim ? Theme.secondary.opacity(Theme.dimOpacity) : Theme.crimsonText)
-                  Group {
-                    if over || m.demo {
-                      Text(SessionHeader.clock(remaining.rounded(.up)))
-                    } else {
-                      Text(timerInterval: now...rest.endsAt, countsDown: true)
-                    }
-                  }
-                  .font(.system(size: 46, weight: .bold, design: .rounded))
-                  .monospacedDigit()
-                  .multilineTextAlignment(.center)
-                  .minimumScaleFactor(0.6)
-                  .lineLimit(1)
-                  .foregroundStyle(dim ? Theme.secondary : .white)
-                  Text(m.L.t("de %@", SessionHeader.clock(TimeInterval(rest.total))))
-                    .font(.footnote)
-                    .foregroundStyle(Theme.secondary.opacity(dim ? Theme.dimOpacity : 1))
-                }
-                .padding(.horizontal, 12)
-              }
-            }
-            // Sized so the next line and the buttons stay on screen without scrolling (sketches 04/05).
-            .frame(width: Self.ring, height: Self.ring)
-            .frame(maxWidth: .infinity)
-            .accessibilityElement(children: .combine)
-            if dim {
-              Text(m.L.t("Próxima: %@", setLine))
-                .font(.footnote)
-                .foregroundStyle(Theme.secondary.opacity(Theme.dimOpacity))
-            } else if over {
-              Text("\(next.exerciseName) · \(shortPos) · \(SetFormat.values(SessionEngine.draft(s, at: rest.nextIndex), next, s.units, m.L))")
-                .font(.footnote.bold()).lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.8)
-              Button { m.skipRest() } label: { Label(m.L.t("Começar série"), systemImage: "play.fill") }
-                .freyaButton(.go)
-            } else {
-              Text(m.L.t("A seguir · %@", "\(next.exerciseName) \(shortPos)"))
-                .font(.footnote.bold()).lineLimit(1).minimumScaleFactor(0.8)
-              HStack(spacing: Theme.stackSpacing) {
-                Button { m.addRest() } label: { Text(m.L.t("+30 s")) }.freyaButton(.secondary)
-                Button { m.skipRest() } label: { Text(m.L.t("Pular")) }.freyaButton()
-              }
+          VStack(spacing: 2) {
+            ring(over: over, remaining: remaining, now: now, setLine: setLine)
+              .frame(width: Self.ring, height: Self.ring)
+              .frame(maxWidth: .infinity)
+            if !dim {
+              Text(next.exerciseName)
+                .font(.system(size: nameSize, weight: .semibold))
+                .foregroundStyle(Theme.label)
+                .multilineTextAlignment(.center)
+                .lineLimit(Self.nameLines)
+                .truncationMode(.tail)
+                .frame(maxWidth: 159)
+                .accessibilityLabel(m.L.t("A seguir: %@", next.exerciseName))
+              buttons(over: over, pos: pos)
+                .padding(.horizontal, 10)
             }
           }
           .frame(maxWidth: .infinity)
+          // Up into the empty part of the band (the clock is at the right), so the buttons need no scrolling.
+          .padding(.top, -10)
         }
-        .navigationTitle(m.L.t("Descanso"))
+        // §4.4.1: the elapsed time sits at the top left in the system band, so the ring and buttons keep their room.
+        .toolbar {
+          ToolbarItem(placement: .topBarLeading) {
+            SessionHeader.elapsedText(m, s)
+              .font(.system(size: 14, weight: .semibold))
+              .monospacedDigit()
+              .foregroundStyle(Theme.secondaryText)
+          }
+        }
       }
     }
+  }
+
+  @ViewBuilder
+  private func ring(over: Bool, remaining: TimeInterval, now: Date, setLine: String) -> some View {
+    let stroke: CGFloat = dim ? 3 : 8
+    let color: Color = over ? Theme.done : (dim ? Theme.aodRing : Theme.crimsonText)
+    ZStack {
+      Circle().inset(by: stroke / 2).stroke(dim ? Theme.aodTrack : Theme.fill, lineWidth: stroke)
+      Circle()
+        .inset(by: stroke / 2)
+        .trim(from: 0, to: over ? 1 : CGFloat(remaining / Double(max(1, rest.total))))
+        .stroke(color, style: StrokeStyle(lineWidth: stroke, lineCap: .round))
+        .rotationEffect(.degrees(-90))
+        .shadow(color: dim ? .clear : color.opacity(0.55), radius: 5)
+      if over && !dim {
+        VStack(spacing: 4) {
+          Image(systemName: "checkmark")
+            .font(.system(size: 24, weight: .heavy))
+            .foregroundStyle(Theme.done)
+            .accessibilityHidden(true)
+          // One word per line, never broken inside a word; with no room the check alone says it.
+          ViewThatFits(in: .horizontal) {
+            overTitle
+            EmptyView()
+          }
+        }
+        .frame(maxWidth: Self.ring - 24)
+        .accessibilityElement(children: .combine)
+      } else {
+        // Drop a line rather than shrink it (§4.4.1): all three, then label + countdown, then the countdown alone.
+        ViewThatFits {
+          inner(over: over, remaining: remaining, now: now, label: true, set: setLine)
+          inner(over: over, remaining: remaining, now: now, label: true, set: nil)
+          inner(over: over, remaining: remaining, now: now, label: false, set: nil)
+        }
+        // The room inside the ring's band (inner radius = ring/2 - 8), not its bounding square.
+        .frame(width: Self.ring * 0.74, height: Self.ring * 0.7)
+        .accessibilityElement(children: .combine)
+      }
+    }
+  }
+
+  /// "Descanso" / "terminado": the first word on its own line (sketch 05), each line whole.
+  private var overTitle: some View {
+    let title = m.L.t("Descanso terminado")
+    let parts = title.split(separator: " ", maxSplits: 1).map(String.init)
+    return VStack(spacing: 0) {
+      ForEach(parts, id: \.self) { Text($0).lineLimit(1).fixedSize() }
+    }
+    .font(.system(size: min(titleSize, Self.ring * 0.14), weight: .bold))
+    .foregroundStyle(Theme.label)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(title)
+  }
+
+  private func inner(over: Bool, remaining: TimeInterval, now: Date, label: Bool, set: String?) -> some View {
+    VStack(spacing: 0) {
+      if label {
+        Text(over ? m.L.t("TERMINADO") : m.L.t("DESCANSO"))
+          .font(.system(size: labelSize, weight: .heavy))
+          .tracking(1)
+          .foregroundStyle(dim ? Theme.aodText : (over ? Theme.done : Theme.crimsonText))
+          .lineLimit(1)
+      }
+      Group {
+        if over || m.demo {
+          Text(SessionHeader.clock(remaining.rounded(.up)))
+        } else {
+          Text(timerInterval: now...rest.endsAt, countsDown: true)
+        }
+      }
+      // Larger text grows it up to what the ring holds (a third of its width), never over the ring.
+      .font(.system(size: min(countdownSize, Self.ring * 0.33), weight: dim ? .semibold : .heavy, design: .rounded))
+      .monospacedDigit()
+      .foregroundStyle(dim ? Theme.aodText : Theme.label)
+      .lineLimit(1)
+      .fixedSize()
+      if let set {
+        Text(set)
+          .font(.system(size: setSize, weight: .semibold))
+          .foregroundStyle(dim ? Theme.aodText : Theme.secondaryText)
+          .lineLimit(1)
+      }
+    }
+    .fixedSize()
+  }
+
+  @ViewBuilder
+  private func buttons(over: Bool, pos: (n: Int, of: Int)?) -> some View {
+    if over {
+      Button { m.skipRest() } label: {
+        Label(pos.map { m.L.t("Começar série %lld", $0.n) } ?? m.L.t("Começar série"), systemImage: "play.fill")
+      }
+      .buttonStyle(RestButtonStyle(kind: .go))
+    } else {
+      HStack(spacing: 6) {
+        Button { m.addRest() } label: { Text(m.L.t("+30 s")) }
+          .buttonStyle(RestButtonStyle(kind: .secondary))
+          .frame(width: 53)
+        Button { m.skipRest() } label: { Label(m.L.t("Pular"), systemImage: "forward.end.fill") }
+          .buttonStyle(RestButtonStyle(kind: .primary))
+      }
+    }
+  }
+}
+
+/// The rest screens' 36 pt buttons (§4.4.1): radius 11, 16 pt bold; `go` = green with dark text (sketch 05).
+struct RestButtonStyle: ButtonStyle {
+  var kind: FreyaButtonKind
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .font(.system(size: 16, weight: .bold))
+      .lineLimit(1)
+      .minimumScaleFactor(0.8)
+      .labelStyle(.titleAndIcon)
+      .foregroundStyle(kind == .go ? Theme.goText : .white)
+      .frame(maxWidth: .infinity, minHeight: 36)
+      .background {
+        RoundedRectangle(cornerRadius: 11)
+          .fill(kind == .go ? Theme.done : (kind == .primary ? Theme.crimson : Theme.fill))
+      }
+      .overlay {
+        if kind == .secondary { RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.outline, lineWidth: 1) }
+      }
+      .opacity(configuration.isPressed ? 0.7 : 1)
+      .contentShape(RoundedRectangle(cornerRadius: 11))
   }
 }
 

@@ -104,7 +104,7 @@ final class AppModel: ObservableObject {
     case .resume:
       guard let s = session else { return }
       commit(Recovery.rebuilt(s))
-      scheduleRest()
+      rescheduleRestIfRunning()
     case .keepForSummary:
       workout.end(at: session?.session.end ?? now)
       Log.code("hk.recovered.summary")
@@ -115,7 +115,7 @@ final class AppModel: ObservableObject {
       guard let s = session else { return }
       workout.start(at: start)
       commit(Recovery.rebuilt(s))
-      scheduleRest()
+      rescheduleRestIfRunning()
       Log.code("hk.restarted")
     case .waitGrace, .nothing:
       break
@@ -207,7 +207,7 @@ final class AppModel: ObservableObject {
       mutate { SessionEngine.unpause(&$0, now: now) }
       if !demo { workout.resume() }
       // A rest still running gets its end tap back; one that ran out during the pause stays silent.
-      if let s = session, RestAlertPlan.alertAfterResume(s, now: now) != nil { scheduleRest() } else { cancelRest() }
+      rescheduleRestIfRunning()
     } else {
       mutate { SessionEngine.pause(&$0, now: now) }
       if !demo { workout.pause() }
@@ -262,6 +262,20 @@ final class AppModel: ObservableObject {
     }
   }
 
+  /// `willPresent` for the backup: decides how it shows and, when the system is to tap, claims the rest end so the
+  /// in-app tap skips it.
+  func presentRestBackup(endsAt: Date?) -> RestBackupPresentation {
+    let active = WKApplication.shared().applicationState == .active
+    let shown = RestAlertPlan.backup(appActive: active, alreadyTapped: endsAt != nil && restAlerted == endsAt)
+    if shown == .banner, let endsAt { restAlerted = endsAt }
+    return shown
+  }
+
+  /// After a pause or a relaunch: alert only for a rest still running (a rest that ran out meanwhile stays silent).
+  private func rescheduleRestIfRunning() {
+    if let s = session, RestAlertPlan.alertAfterResume(s, now: now) != nil { scheduleRest() } else { cancelRest() }
+  }
+
   private func scheduleRest() {
     restTask?.cancel()
     guard let s = session, let end = RestAlertPlan.alertAt(s) else { cancelRest(); return }
@@ -273,7 +287,7 @@ final class AppModel: ObservableObject {
       self.restAlerted = end
       self.play(.restEnd)
       // With the audio background mode this tap also plays wrist down; the backup then stays for when the wrist
-      // comes up (shown silently by willPresent). On screen it is removed.
+      // comes up (shown silently by willPresent, which sees restAlerted). On screen it is removed.
       if !self.demo, RestAlertPlan.removeBackupAfterTap(appActive: WKApplication.shared().applicationState == .active) {
         RestAlert.cancel()
       }

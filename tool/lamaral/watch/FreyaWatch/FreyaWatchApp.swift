@@ -45,19 +45,23 @@ final class AppDelegate: NSObject, WKApplicationDelegate, UNUserNotificationCent
     Task { @MainActor in AppModel.shared.startToday() }
   }
 
-  /// The rest-end backup (`Descanso acabou`). During a workout the app counts as frontmost, so it lands here instead of
-  /// being shown. Wrist up: hidden (the in-app tap and the green screen already said it). Wrist down: shown in the
-  /// list and as a banner but silent, so the in-app tap stays the only one. A suspended app never gets here: the
-  /// system shows it with its own sound and tap, and no in-app tap runs.
+  /// The rest-end backup (`Descanso acabou`). While the workout runs the app counts as frontmost, so it lands here.
+  /// Wrist up: hidden (the in-app tap and the green screen already said it). Wrist down: one tap in all, whichever
+  /// fires first: if the in-app tap already played, a silent banner; if not, the system's sound and tap, and the
+  /// in-app tap then skips this rest end (`RestAlertPlan.backup`). When another app is in front this is not called and
+  /// the system plays it, so that rare case can tap twice (accepted, see the PR).
   func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
     -> UNNotificationPresentationOptions {
     guard notification.request.identifier == RestAlert.id else { return [] }
-    let active = await MainActor.run { WKApplication.shared().applicationState == .active }
-    switch RestAlertPlan.backup(appActive: active) {
+    let endsAt = (notification.request.content.userInfo[RestAlert.endsAtKey] as? Double).map(Date.init(timeIntervalSince1970:))
+    let shown = await MainActor.run { AppModel.shared.presentRestBackup(endsAt: endsAt) }
+    switch shown {
     case .hidden: return []
     case .silentBanner: return [.banner, .list]
+    case .banner: return [.banner, .list, .sound]
     }
   }
+
 }
 
 struct RootView: View {
