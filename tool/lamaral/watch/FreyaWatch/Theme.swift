@@ -14,6 +14,13 @@ enum Theme {
   /// Secondary text (#C2BDBE).
   static let secondary = Color(red: 194 / 255, green: 189 / 255, blue: 190 / 255)
   static let done = Color(red: 48 / 255, green: 209 / 255, blue: 88 / 255)
+  // Rest screens v2 (interaction review §4.4.1)
+  static let label = Color(red: 247 / 255, green: 243 / 255, blue: 243 / 255)  // #F7F3F3
+  static let secondaryText = Color(red: 188 / 255, green: 179 / 255, blue: 181 / 255)  // #BCB3B5
+  static let goText = Color(red: 4 / 255, green: 20 / 255, blue: 10 / 255)  // #04140A on #30D158
+  static let aodRing = Color(red: 120 / 255, green: 110 / 255, blue: 112 / 255)  // #786E70
+  static let aodTrack = Color(red: 26 / 255, green: 20 / 255, blue: 22 / 255)  // #1A1416
+  static let aodText = Color(red: 176 / 255, green: 166 / 255, blue: 168 / 255)  // #B0A6A8
   static let buttonFont = Font.system(size: 19, weight: .bold)
   static let buttonHeight: CGFloat = 46
   static let stackSpacing: CGFloat = 8
@@ -21,7 +28,8 @@ enum Theme {
   static let dimOpacity = 0.62
 }
 
-enum FreyaButtonKind { case primary, secondary, destructive }
+/// `go`: the green "Começar série" after a rest (sketch 05).
+enum FreyaButtonKind { case primary, secondary, destructive, go }
 
 struct FreyaButtonStyle: ButtonStyle {
   var kind: FreyaButtonKind = .primary
@@ -32,13 +40,13 @@ struct FreyaButtonStyle: ButtonStyle {
       .font(Theme.buttonFont)
       .lineLimit(1)
       .minimumScaleFactor(0.8)
-      .foregroundStyle(kind == .destructive ? Theme.crimsonText : .white)
+      .foregroundStyle(kind == .destructive ? Theme.crimsonText : (kind == .go && !dim ? .black : .white))
       .frame(maxWidth: .infinity, minHeight: Theme.buttonHeight)
       .background {
-        Capsule().fill(kind == .primary && !dim ? Theme.crimson : (dim ? .black : Theme.fill))
+        Capsule().fill(dim ? .black : (kind == .primary ? Theme.crimson : (kind == .go ? Theme.done : Theme.fill)))
       }
       .overlay {
-        if kind != .primary || dim { Capsule().strokeBorder(Theme.outline, lineWidth: 1.5) }
+        if (kind != .primary && kind != .go) || dim { Capsule().strokeBorder(Theme.outline, lineWidth: 1.5) }
       }
       .opacity(configuration.isPressed ? 0.7 : (dim ? Theme.dimOpacity : 1))
       .contentShape(Capsule())

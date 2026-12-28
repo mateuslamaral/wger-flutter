@@ -10,10 +10,16 @@ enum DebugScreen: String, CaseIterable {
 }
 
 extension AppModel {
+  /// `-FreyaLongNames 1`: the routine's longest real exercise name in place of "Supino reto" (layout checks).
+  static func longNames(_ json: String) -> String {
+    guard UserDefaults.standard.bool(forKey: "FreyaLongNames") else { return json }
+    return json.replacingOccurrences(of: "\"Supino reto\"", with: "\"24 - Crucifixo Inverso Máquina Pegada Pronada\"")
+  }
+
   static func fixtureCopy(_ name: String = "copy_basic") -> WatchCopy? {
     guard let url = Bundle.main.url(forResource: name, withExtension: "json"),
           let s = try? String(contentsOf: url, encoding: .utf8),
-          case .copy(var c)? = try? Inbound.parse(s) else { return nil }
+          case .copy(var c)? = try? Inbound.parse(Self.longNames(s)) else { return nil }
     // Sample days7 starts on the fixture's date: shift it so days7[0] is today (Hoje picks today by local date).
     var cal = Calendar(identifier: .gregorian)
     cal.timeZone = TimeZone(identifier: c.zone) ?? .current

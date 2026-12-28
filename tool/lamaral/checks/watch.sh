@@ -89,7 +89,11 @@ p() { $PB -c "Print :$1" "$APP/Info.plist" 2>/dev/null; }
 [ "$(p WKCompanionAppBundleIdentifier)" = org.lamaral.wger ] || fail "WKCompanionAppBundleIdentifier"
 [ "$(p WKApplication)" = true ] || fail "WKApplication"
 p WKBackgroundModes | grep -qx '[[:space:]]*workout-processing' || fail "WKBackgroundModes lacks workout-processing"
-[ "$(p WKBackgroundModes | grep -c '^[[:space:]]*[a-z]')" = 1 ] || fail "WKBackgroundModes has more than workout-processing"
+# audio: Apple requires it for haptics during a workout session (HealthKit, "Running workout sessions": "If your app
+# … provides haptic feedback during the workout session, you must also add the Audio background mode"). The app
+# plays no audio; it is the rest-end tap with the wrist down.
+p WKBackgroundModes | grep -qx '[[:space:]]*audio' || fail "WKBackgroundModes lacks audio (rest-end haptic)"
+[ "$(p WKBackgroundModes | grep -c '^[[:space:]]*[a-z]')" = 2 ] || fail "WKBackgroundModes has more than workout-processing and audio"
 [ -n "$(p NSHealthShareUsageDescription)" ] && [ -n "$(p NSHealthUpdateUsageDescription)" ] || fail "HealthKit purpose strings"
 [ "$(p CFBundleDevelopmentRegion)" = pt-BR ] || fail "development region is not pt-BR"
 p WKSupportsLiveActivityLaunchAttributeTypes >/dev/null || fail "WKSupportsLiveActivityLaunchAttributeTypes missing (§3.4)"

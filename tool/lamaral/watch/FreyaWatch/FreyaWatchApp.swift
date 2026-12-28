@@ -45,9 +45,23 @@ final class AppDelegate: NSObject, WKApplicationDelegate, UNUserNotificationCent
     Task { @MainActor in AppModel.shared.startToday() }
   }
 
-  /// In the foreground the app plays its own haptic; the backup notification is for wrist-down only.
+  /// The rest-end backup (`Descanso acabou`). While the workout runs the app counts as frontmost, so it lands here.
+  /// Wrist up: hidden (the in-app tap and the green screen already said it). Wrist down: one tap in all, whichever
+  /// fires first: if the in-app tap already played, a silent banner; if not, the system's sound and tap, and the
+  /// in-app tap then skips this rest end (`RestAlertPlan.backup`). When another app is in front this is not called and
+  /// the system plays it, so that rare case can tap twice (accepted, see the PR).
   func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
-    -> UNNotificationPresentationOptions { [] }
+    -> UNNotificationPresentationOptions {
+    guard notification.request.identifier == RestAlert.id else { return [] }
+    let endsAt = (notification.request.content.userInfo[RestAlert.endsAtKey] as? Double).map(Date.init(timeIntervalSinceReferenceDate:))
+    let shown = await MainActor.run { AppModel.shared.presentRestBackup(endsAt: endsAt) }
+    switch shown {
+    case .hidden: return []
+    case .silentBanner: return [.banner, .list]
+    case .banner: return [.banner, .list, .sound]
+    }
+  }
+
 }
 
 struct RootView: View {

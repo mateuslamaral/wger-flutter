@@ -365,3 +365,47 @@ public enum Recovery {
     return r
   }
 }
+
+// MARK: - Haptics and the rest-end alert (watch rest fixes, gym build 2026-12-29)
+
+public enum WatchHaptic: Equatable {
+  /// `.success`: a set logged with no rest after it.
+  case logged
+  /// `.start`: a rest starts (the same tap confirms the log).
+  case restStart
+  /// `.notification`: the rest is over (stronger than the start tap).
+  case restEnd
+}
+
+/// How the rest-end backup notification shows when it reaches `willPresent`.
+/// `hidden`: app on screen (the in-app tap and the green screen say it). `silentBanner`: wrist down and the in-app tap
+/// already played. `banner`: wrist down and no tap yet: the system plays its own sound and tap, and claims the rest
+/// end so the in-app tap skips it (exactly one tap, whichever fires first).
+public enum RestBackupPresentation: Equatable { case hidden, silentBanner, banner }
+
+public enum RestAlertPlan {
+  /// The tap after a log: a rest starting gets the rest-start tap, otherwise the log tap.
+  public static func afterLog(_ s: SessionState) -> WatchHaptic {
+    s.rest != nil && !s.isPaused ? .restStart : .logged
+  }
+
+  /// When the rest-end tap fires: nil with no rest or while the workout is paused (no taps while paused).
+  public static func alertAt(_ s: SessionState) -> Date? {
+    guard let r = s.rest, !s.isPaused else { return nil }
+    return r.endsAt
+  }
+
+  /// After Retomar: only a rest still running gets its tap; one that ran out during the pause stays silent.
+  public static func alertAfterResume(_ s: SessionState, now: Date) -> Date? {
+    guard let end = alertAt(s), end > now else { return nil }
+    return end
+  }
+
+  public static func backup(appActive: Bool, alreadyTapped: Bool) -> RestBackupPresentation {
+    appActive ? .hidden : (alreadyTapped ? .silentBanner : .banner)
+  }
+
+  /// After the in-app tap: on screen, the backup is removed (nothing more to say); off screen it stays, so the alert
+  /// is still there when the wrist comes up.
+  public static func removeBackupAfterTap(appActive: Bool) -> Bool { appActive }
+}
