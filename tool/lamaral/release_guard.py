@@ -24,6 +24,12 @@
   release_guard.py no-signing-history <rev-range>
       The same check over every commit in <rev-range> (e.g. origin/lamaral..HEAD): a secret added in one commit and
       deleted in a later one would still be published by the push.
+  release_guard.py intent-text <file>...
+      App Store processing rejects App Intent texts that name Apple's brands (ITMS-90626 "Invalid Siri Support",
+      build 2026122801: "App Intent description '...' cannot contain 'apple'"). In every given .swift file that
+      imports AppIntents, each string literal (titles, descriptions, parameters, display representations, dialogs,
+      shortcut phrases) must not contain Apple, Siri or an Apple product/OS name as a word; for every given
+      .xcstrings catalog, the localizations of those literals' keys are checked too. Exit 1 with one line per hit.
 """
 from __future__ import annotations
 
@@ -147,6 +153,71 @@ def _git_lines(*args: str) -> list[str]:
     return [x for x in r.stdout.decode(errors="replace").split("\0") if x]
 
 
+# ITMS-90626 (build 2026122801). Apple publishes no list; this is a conservative one: the company, Siri and the
+# product/OS names (Apple trademark guidelines). Whole words, any case. "relógio" is how our texts say watch.
+INTENT_TERMS = re.compile(r"\b(apple|siri|iphone|ipad|ipod|watchos|ios|ipados|macos|mac|airpods|homepod|"
+                          r"apple\s*watch|healthkit|facetime|imessage|carplay)\b", re.IGNORECASE)
+_SWIFT_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"', re.DOTALL)
+
+
+def swift_literals(text: str) -> list[str]:
+    """String literals of a Swift source, comments skipped (single-line literals only, as our intent files use)."""
+    return [m.group(0)[1:-1] for m in _SWIFT_TOKEN.finditer(text) if m.group(0).startswith('"')]
+
+
+def intent_text_hits(paths: list[Path]) -> list[str]:
+    import json
+    hits: list[str] = []
+    keys: set[str] = set()
+    for p in paths:
+        if p.suffix != ".swift":
+            continue
+        text = p.read_text(errors="replace")
+        if not re.search(r"^\s*import AppIntents\b", text, re.MULTILINE):
+            continue
+        for lit in swift_literals(text):
+            keys.add(lit)
+            m = INTENT_TERMS.search(lit)
+            if m:
+                hits.append(f"{p}: '{lit}' contains '{m.group(0)}'")
+    for p in paths:
+        if p.suffix != ".xcstrings":
+            continue
+        strings = json.loads(p.read_text()).get("strings", {})
+        for key, entry in strings.items():
+            if key not in keys:
+                continue
+            for lang, loc in (entry.get("localizations") or {}).items():
+                value = (loc.get("stringUnit") or {}).get("value", "")
+                m = INTENT_TERMS.search(value)
+                if m:
+                    hits.append(f"{p} [{lang}] '{key}' → '{value}' contains '{m.group(0)}'")
+    return hits
+
+
+def _metadata_texts(o, parent: str = ""):
+    if isinstance(o, dict):
+        for k, v in o.items():
+            yield from _metadata_texts(v, k)
+    elif isinstance(o, list):
+        for v in o:
+            yield from _metadata_texts(v, parent)
+    elif isinstance(o, str) and (parent == "key" or "phrase" in parent.lower()):
+        yield o
+
+
+def intent_metadata_hits(archive: Path) -> tuple[list[str], int]:
+    import json
+    hits: list[str] = []
+    files = sorted(archive.rglob("Metadata.appintents/extract.actionsdata"))
+    for f in files:
+        for text in _metadata_texts(json.loads(f.read_text(errors="replace"))):
+            m = INTENT_TERMS.search(text)
+            if m:
+                hits.append(f"{f.relative_to(archive)}: '{text}' contains '{m.group(0)}'")
+    return hits, len(files)
+
+
 def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[1] == "no-signing-files":
         hits = signing_file_hits(_git_lines("ls-files", "-z"),
@@ -166,6 +237,21 @@ def main(argv: list[str]) -> int:
         hits = asc_key_hits([Path(a) for a in argv[2:]])
         for h in hits:
             print(f"release guard: App Store Connect key reference (W-F10): {h}", file=sys.stderr)
+        return 1 if hits else 0
+    if len(argv) == 3 and argv[1] == "intent-metadata":
+        hits, n = intent_metadata_hits(Path(argv[2]))
+        for h in hits:
+            print(f"release guard: App Intent text names an Apple brand (ITMS-90626): {h}", file=sys.stderr)
+        if n == 0:
+            print("release guard: no Metadata.appintents in the archive (expected app, widget and watch)", file=sys.stderr)
+            return 1
+        if not hits:
+            print(f"intent texts OK ({n} metadata files)")
+        return 1 if hits else 0
+    if len(argv) >= 3 and argv[1] == "intent-text":
+        hits = intent_text_hits([Path(a) for a in argv[2:]])
+        for h in hits:
+            print(f"release guard: App Intent text names an Apple brand (ITMS-90626): {h}", file=sys.stderr)
         return 1 if hits else 0
     if len(argv) == 5 and argv[1] == "ipa-fresh":
         reason = ipa_fresh(Path(argv[2]).read_text(errors="replace"), Path(argv[3]), float(argv[4]))

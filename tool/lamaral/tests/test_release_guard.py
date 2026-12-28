@@ -340,5 +340,100 @@ class KeyModeWiring(unittest.TestCase):
         self.assertNotRegex(self.sign, r"op read [^\n]*(AuthKey\.p8|distribution\.p12)[^\n]*\|")
 
 
+class IntentText(unittest.TestCase):
+    """ITMS-90626 (build 2026122801): App Intent texts must not name Apple's brands."""
+
+    REFUSED = 'Abre a Freya no Apple Watch e começa o treino de hoje.'
+
+    def write(self, d: Path, name: str, text: str) -> Path:
+        f = d / name
+        f.write_text(text)
+        return f
+
+    def test_the_refused_text_fails_and_the_reworded_one_passes(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            bad = self.write(d, "a.swift", f'import AppIntents\nlet d = IntentDescription("{self.REFUSED}")\n')
+            good = self.write(d, "b.swift",
+                              'import AppIntents\nlet d = IntentDescription("Abre a Freya no relógio e começa o treino de hoje.")\n')
+            hits = release_guard.intent_text_hits([bad])
+            self.assertEqual(len(hits), 1)
+            self.assertIn("'Apple'", hits[0])
+            self.assertEqual(release_guard.intent_text_hits([good]), [])
+
+    def test_every_brand_word_any_case(self):
+        for word in ("apple", "SIRI", "iPhone", "iPad", "watchOS", "iOS", "AirPods", "HomePod", "HealthKit", "Mac"):
+            self.assertIsNotNone(release_guard.INTENT_TERMS.search(f"Abrir no {word} agora"), word)
+        for ok in ("relógio", "Freya", "Treino de hoje", "pineapple", "Macarrão", "Siriema"):
+            self.assertIsNone(release_guard.INTENT_TERMS.search(ok), ok)
+
+    def test_comments_and_files_without_app_intents_are_ignored(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            ui = self.write(d, "ui.swift", 'import SwiftUI\nText("Abra a Freya no iPhone")\n')
+            cmt = self.write(d, "c.swift", 'import AppIntents\n// the Apple Watch starts it\n/* "Siri" */\n'
+                                           'let t: LocalizedStringResource = "Iniciar treino"\n')
+            self.assertEqual(release_guard.intent_text_hits([ui, cmt]), [])
+
+    def test_catalog_localizations_of_intent_keys_are_checked(self):
+        import json
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            src = self.write(d, "i.swift", 'import AppIntents\nlet t = LocalizedStringResource("Iniciar treino")\n')
+            cat = {"strings": {
+                "Iniciar treino": {"localizations": {"en": {"stringUnit": {"value": "Start on Apple Watch"}}}},
+                "Abra a Freya no iPhone": {"localizations": {"en": {"stringUnit": {"value": "Open Freya on iPhone"}}}},
+            }}
+            xc = self.write(d, "L.xcstrings", json.dumps(cat))
+            hits = release_guard.intent_text_hits([src, xc])
+            self.assertEqual(len(hits), 1, hits)          # the UI-only key is not an intent text
+            self.assertIn("[en] 'Iniciar treino'", hits[0])
+
+    def test_archive_metadata_is_checked(self):
+        import json
+        with tempfile.TemporaryDirectory() as t:
+            arc = Path(t) / "R.xcarchive"
+            md = arc / "Products/Applications/Runner.app/Metadata.appintents"
+            md.mkdir(parents=True)
+            data = {"actions": {"X": {"title": {"key": "Iniciar treino de hoje no relógio"},
+                                      "descriptionMetadata": {"descriptionText": {"key": self.REFUSED}},
+                                      "fullyQualifiedTypeName": "Runner.AppleThing"}},
+                    "autoShortcuts": [{"phrases": [{"key": "Treinar com ${applicationName}"}]}]}
+            (md / "extract.actionsdata").write_text(json.dumps(data))
+            hits, n = release_guard.intent_metadata_hits(arc)
+            self.assertEqual(n, 1)
+            self.assertEqual(len(hits), 1, hits)         # type names are not texts; only the description fails
+            data["actions"]["X"]["descriptionMetadata"]["descriptionText"]["key"] = "Abre a Freya no relógio."
+            data["autoShortcuts"][0]["phrases"].append({"key": "Abrir com a Siri"})
+            (md / "extract.actionsdata").write_text(json.dumps(data))
+            hits, _ = release_guard.intent_metadata_hits(arc)
+            self.assertEqual(len(hits), 1, hits)
+            self.assertIn("Siri", hits[0])
+
+    def test_cli_refuses_an_archive_without_metadata(self):
+        with tempfile.TemporaryDirectory() as t:
+            r = subprocess.run([sys.executable, str(LAMARAL / "release_guard.py"), "intent-metadata", t],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1)
+
+    def test_our_intent_sources_are_clean(self):
+        files = sorted(LAMARAL.rglob("*.swift")) + sorted(LAMARAL.rglob("*.xcstrings"))
+        self.assertEqual(release_guard.intent_text_hits(files), [])
+
+    def test_release_runs_both_checks_in_order(self):
+        src = (LAMARAL / "release.sh").read_text()
+        pre = src.find("release_guard.py intent-text ")
+        build = src.find('"$FLUTTER" build ipa')
+        post = src.find("release_guard.py intent-metadata build/ios/archive/Runner.xcarchive")
+        tag = src.find('git tag -a "$TAG"')
+        upload = src.find("# --- 6. Upload")
+        for name, i in (("intent-text", pre), ("build", build), ("intent-metadata", post), ("tag", tag)):
+            self.assertGreaterEqual(i, 0, name)
+        self.assertLess(pre, build)
+        self.assertLess(build, post)
+        self.assertLess(post, tag)
+        self.assertLess(post, upload)
+
+
 if __name__ == "__main__":
     unittest.main()
