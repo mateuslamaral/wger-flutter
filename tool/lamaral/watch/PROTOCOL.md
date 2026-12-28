@@ -66,7 +66,9 @@ Size guard: the encoded string ≤ 64 KiB, else `days` keeps only today's day (a
 - `routine`: delete the routine copy and the complication snapshot; **keep the event queue**. Sent on owner mismatch,
   when the current account has not opted in (`Usar o Apple Watch`, W-F5), and on a cold start in `loggedOut`.
 - `all`: also delete the event queue and end a running session without saving to Health. Sent **only** after the
-  confirmed logout warning (W-D11) or by `Desligar relógio` (after the phone showed 0 pending).
+  confirmed logout warning (W-D11) or by `Desligar relógio` (after the phone showed 0 pending). Until the next copy,
+  any later wipe is sent as `all` too (with its own `optIn`), so it never replaces a full wipe still in flight; the
+  watch has no copy and an empty queue by then, so nothing more is lost.
 
 ## 3. Phone → watch: ack only (`kind: "ack"`)
 `{ "v": 1, "kind": "ack", "acked": [ { "id", "rev" } ], "lastAckAt": "<iso>" | null, "review": 0 }` (null when no row

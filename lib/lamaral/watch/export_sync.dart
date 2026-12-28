@@ -258,8 +258,8 @@ class WatchSync {
   /// A wipe not yet delivered (mirrors the persisted flag).
   WatchWipeScope? _wipeDue;
 
-  /// The due routine wipe is the "not opted in" one (memory only: after a restart the plain wipe goes, then the
-  /// next export sends this variant again).
+  /// The due wipe (either scope) is the "not opted in" one (memory only: after a restart the plain wipe goes, then
+  /// the next export sends this variant again).
   bool _wipeDueNotOptedIn = false;
   WatchImporter? _importer;
 

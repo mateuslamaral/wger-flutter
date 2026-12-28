@@ -51,7 +51,7 @@ struct ProtocolTests {
       check(try Inbound.parse(fixture("wipe_routine_optin")) == .wipe(WipeCommand(scope: .routine, notOptedIn: true)),
             "routine, not opted in (device check 2026122802)")
       check((try? Inbound.parse(#"{"v":1,"kind":"wipe","scope":"routine","optIn":true}"#)) == nil, "optIn:true is not a wipe")
-      check(try Inbound.parse(#"{"v":1,"kind":"wipe","scope":"all","optIn":false}"#)
+      check(try Inbound.parse(fixture("wipe_all_optin"))
             == .wipe(WipeCommand(scope: .all, notOptedIn: true)), "all, not opted in (Desligar relógio)")
       check((try? Inbound.parse(#"{"v":1,"kind":"wipe","scope":"routine","optIn":null}"#)) == nil, "optIn null refused")
       check((try? Inbound.parse(#"{"v":1,"kind":"wipe","scope":"routine","optIn":0}"#)) == nil, "optIn 0 refused")

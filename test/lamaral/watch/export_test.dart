@@ -611,9 +611,13 @@ void main() {
       expect(await SharedPreferencesAsync().getString(WatchOptInStore.wipeDueKey), 'all');
       c.dispose();
       channel = FakeWatchChannel();
-      await boot();
+      final s2 = await boot();
       expect(channel.contexts.first, fixture('wipe_all'));
       expect(await SharedPreferencesAsync().getString(WatchOptInStore.wipeDueKey), isNull);
+      // The reason is memory-only: signed in and not opted in, the next export restores it (re-check finding 3).
+      await s2.exportNow();
+      await settle();
+      expect(channel.contexts.last, fixture('wipe_all_optin'));
     });
 
     test('Iniciar no relógio calls startWatchApp', () async {
