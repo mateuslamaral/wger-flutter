@@ -88,12 +88,18 @@ plutil -lint "$APP/Info.plist" >/dev/null || fail "Info.plist invalid"
 p() { $PB -c "Print :$1" "$APP/Info.plist" 2>/dev/null; }
 [ "$(p WKCompanionAppBundleIdentifier)" = org.lamaral.wger ] || fail "WKCompanionAppBundleIdentifier"
 [ "$(p WKApplication)" = true ] || fail "WKApplication"
-p WKBackgroundModes | grep -qx '[[:space:]]*workout-processing' || fail "WKBackgroundModes lacks workout-processing"
-# audio: Apple requires it for haptics during a workout session (HealthKit, "Running workout sessions": "If your app
-# … provides haptic feedback during the workout session, you must also add the Audio background mode"). The app
-# plays no audio; it is the rest-end tap with the wrist down.
-p WKBackgroundModes | grep -qx '[[:space:]]*audio' || fail "WKBackgroundModes lacks audio (rest-end haptic)"
-[ "$(p WKBackgroundModes | grep -c '^[[:space:]]*[a-z]')" = 2 ] || fail "WKBackgroundModes has more than workout-processing and audio"
+# Exactly these two lists, nothing more (Mateus allowed these two modes, 2026-12-28): PlistBuddy's whole output
+# must match, so another type, an extra or a duplicate entry fails.
+# WKBackgroundModes: the workout session.
+[ "$(p WKBackgroundModes)" = "$(printf 'Array {\n    workout-processing\n}')" ] \
+  || fail "WKBackgroundModes must be exactly [workout-processing]"
+# UIBackgroundModes audio: Apple requires the Audio background mode for haptics during a workout session (HealthKit,
+# "Running workout sessions": "If your app … provides haptic feedback during the workout session, you must also add
+# the Audio background mode"). The app plays no audio; it is the rest-end tap with the wrist down. On watchOS it goes
+# in UIBackgroundModes: App Store Connect refuses `audio` inside WKBackgroundModes (build 2026122803, "Invalid
+# Info.plist value"); an archive with this layout passed `xcodebuild -exportArchive` method validation.
+[ "$(p UIBackgroundModes)" = "$(printf 'Array {\n    audio\n}')" ] \
+  || fail "UIBackgroundModes must be exactly [audio]"
 [ -n "$(p NSHealthShareUsageDescription)" ] && [ -n "$(p NSHealthUpdateUsageDescription)" ] || fail "HealthKit purpose strings"
 [ "$(p CFBundleDevelopmentRegion)" = pt-BR ] || fail "development region is not pt-BR"
 p WKSupportsLiveActivityLaunchAttributeTypes >/dev/null || fail "WKSupportsLiveActivityLaunchAttributeTypes missing (§3.4)"
