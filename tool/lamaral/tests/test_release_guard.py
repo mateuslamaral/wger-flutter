@@ -410,6 +410,35 @@ class IntentText(unittest.TestCase):
             self.assertEqual(len(hits), 1, hits)
             self.assertIn("Siri", hits[0])
 
+    def test_metadata_texts_under_any_field_identifiers_skipped(self):
+        import json
+        with tempfile.TemporaryDirectory() as t:
+            arc = Path(t) / "R.xcarchive"
+            md = arc / "Products/Applications/Runner.app/Watch/W.app/Metadata.appintents"
+            md.mkdir(parents=True)
+            data = {"actions": {"X": {"searchKeywords": ["Apple Watch"], "subtitle": "no iPhone",
+                                      "identifier": "com.apple.link.x", "systemProtocols": ["com.apple.Workout"],
+                                      "protocolDefaults": {"x": "com.apple.link.systemProtocol.StartWorkout"},
+                                      "fullyQualifiedTypeName": "AppleThing"}}}
+            (md / "extract.actionsdata").write_text(json.dumps(data))
+            hits, _ = release_guard.intent_metadata_hits(arc)
+            self.assertEqual(len(hits), 2, hits)
+
+    def test_snippets_without_import_urls_and_multiline(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            snip = self.write(d, "s.swift", 'struct X: AppIntent {\n  static let title: LocalizedStringResource = "Abrir no iPhone"\n}\n')
+            url = self.write(d, "u.swift", 'import AppIntents\nlet u = "https://apps.apple.com/app/x"\nlet b = "com.apple.health"\n')
+            ml = self.write(d, "m.swift", 'import AppIntents\nlet s = """\nApple\n"""\n')
+            self.assertEqual(len(release_guard.intent_text_hits([snip])), 1)
+            self.assertEqual(release_guard.intent_text_hits([url]), [])
+            self.assertIn("multi-line", release_guard.intent_text_hits([ml])[0])
+
+    def test_cli_refuses_an_empty_file_list(self):
+        r = subprocess.run([sys.executable, str(LAMARAL / "release_guard.py"), "intent-text", ""],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+
     def test_cli_refuses_an_archive_without_metadata(self):
         with tempfile.TemporaryDirectory() as t:
             r = subprocess.run([sys.executable, str(LAMARAL / "release_guard.py"), "intent-metadata", t],

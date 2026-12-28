@@ -160,6 +160,13 @@ INTENT_TERMS = re.compile(r"\b(apple|siri|iphone|ipad|ipod|watchos|ios|ipados|ma
 _SWIFT_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"', re.DOTALL)
 
 
+# A file holds intent texts if it imports AppIntents or uses intent types (snippets appended by patches carry no
+# imports). Literals with no space that look like a URL or a reverse-DNS id are identifiers, not texts.
+_INTENT_FILE = re.compile(r"^\s*import AppIntents\b|\b(AppIntent|AppEnum|AppEntity|AppShortcut|IntentDescription|"
+                          r"StartWorkoutIntent|WidgetConfigurationIntent|LocalizedStringResource)\b", re.MULTILINE)
+_NOT_TEXT = re.compile(r"^(?:[a-z][a-z0-9+.-]*://\S*|[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+)$")
+
+
 def swift_literals(text: str) -> list[str]:
     """String literals of a Swift source, comments skipped (single-line literals only, as our intent files use)."""
     return [m.group(0)[1:-1] for m in _SWIFT_TOKEN.finditer(text) if m.group(0).startswith('"')]
@@ -173,9 +180,13 @@ def intent_text_hits(paths: list[Path]) -> list[str]:
         if p.suffix != ".swift":
             continue
         text = p.read_text(errors="replace")
-        if not re.search(r"^\s*import AppIntents\b", text, re.MULTILINE):
+        if not _INTENT_FILE.search(text):
             continue
+        if '"""' in text:
+            hits.append(f"{p}: multi-line string literal in an App Intent file (not checkable; use single-line texts)")
         for lit in swift_literals(text):
+            if _NOT_TEXT.match(lit):
+                continue
             keys.add(lit)
             m = INTENT_TERMS.search(lit)
             if m:
@@ -195,14 +206,23 @@ def intent_text_hits(paths: list[Path]) -> list[str]:
     return hits
 
 
+# Identifier fields of extract.actionsdata (type names, protocol ids, versions): never shown to people.
+_METADATA_IDS = {"identifier", "fullyQualifiedTypeName", "mangledTypeName", "mangledTypeNameByBundleIdentifier",
+                 "systemProtocols", "systemProtocolDefaults", "typeSpecificMetadata", "name", "introducedVersion",
+                 "generator", "version", "toolsVersion", "bundleIdentifier", "valueType", "typeName"}
+
+
 def _metadata_texts(o, parent: str = ""):
+    """Every string that can be shown to people: all strings except those under identifier fields."""
+    if parent in _METADATA_IDS:
+        return
     if isinstance(o, dict):
         for k, v in o.items():
             yield from _metadata_texts(v, k)
     elif isinstance(o, list):
         for v in o:
             yield from _metadata_texts(v, parent)
-    elif isinstance(o, str) and (parent == "key" or "phrase" in parent.lower()):
+    elif isinstance(o, str) and not _NOT_TEXT.match(o):
         yield o
 
 
@@ -249,7 +269,11 @@ def main(argv: list[str]) -> int:
             print(f"intent texts OK ({n} metadata files)")
         return 1 if hits else 0
     if len(argv) >= 3 and argv[1] == "intent-text":
-        hits = intent_text_hits([Path(a) for a in argv[2:]])
+        files = [Path(a) for a in argv[2:] if a]
+        if not any(f.suffix == ".swift" for f in files):
+            print("release guard: intent-text got no Swift files", file=sys.stderr)
+            return 1
+        hits = intent_text_hits(files)
         for h in hits:
             print(f"release guard: App Intent text names an Apple brand (ITMS-90626): {h}", file=sys.stderr)
         return 1 if hits else 0
