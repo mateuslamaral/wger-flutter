@@ -399,6 +399,37 @@ void main() {
       },
     );
 
+    test('opt-in off by default, then on: the copy follows the "not opted in" wipe', () async {
+      final s = await boot();
+      await s.exportNow();
+      await settle();
+      expect(channel.contexts.last, fixture('wipe_routine_optin'));
+      await s.setOptIn(true);
+      await settle();
+      expect(channel.contexts.last['kind'], 'copy');
+    });
+
+    test('after a full wipe, later wipes stay full and carry the new reason', () async {
+      // A routine wipe must not replace a full one the watch may not have received; the reason must still change.
+      final s = await boot();
+      await s.setOptIn(true);
+      await settle();
+      expect((await s.turnOff()).done, isTrue);
+      expect(channel.contexts.last, fixture('wipe_all_optin'));
+      final mark = channel.contexts.length;
+      await s.exportNow(); // still not opted in: nothing new to say
+      await settle();
+      expect(channel.contexts.skip(mark), isEmpty);
+      auth.set(loggedOut); // a forced logout: now the watch must say "sign in"
+      await settle();
+      expect(channel.contexts.last, fixture('wipe_all'));
+      auth.set(loggedIn(user: '7')); // signed in again, opt-in cleared by Desligar relógio
+      await settle();
+      await s.exportNow();
+      await settle();
+      expect(channel.contexts.last, fixture('wipe_all_optin'));
+    });
+
     test('opt-in on → the copy goes, with its refs recorded first', () async {
       final s = await boot();
       await s.setOptIn(true);
@@ -496,7 +527,8 @@ void main() {
       expect(channel.contexts.skip(mark).where((m) => m['kind'] == 'wipe'), isEmpty);
       env.paths.inbox.deleteSync(recursive: true);
       expect((await s.turnOff()).done, isTrue);
-      expect(channel.contexts.last, fixture('wipe_all'));
+      // Still signed in: the full wipe says "not opted in", not "sign in" (review of the device fix).
+      expect(channel.contexts.last, fixture('wipe_all_optin'));
       expect(s.optedIn, isFalse);
     });
 
@@ -566,7 +598,8 @@ void main() {
           for (final (m, a) in channel.calls.skip(mark))
             if (m == 'updateContext') jsonDecode(a!),
         ];
-        expect(sent.first, fixture('wipe_all'), reason: 'the wipe goes before any copy');
+        // Desligar relógio while signed in: the full wipe carries optIn:false.
+        expect(sent.first, fixture('wipe_all_optin'), reason: 'the wipe goes before any copy');
         expect(await SharedPreferencesAsync().getString(WatchOptInStore.wipeDueKey), isNull);
       },
     );

@@ -57,10 +57,12 @@ Size guard: the encoded string ≤ 64 KiB, else `days` keeps only today's day (a
 
 ## 2. Phone → watch: wipe (`kind: "wipe"`) — security review W-F4
 `{ "v": 1, "kind": "wipe", "scope": "routine" | "all", "optIn": false? }` — replaces the stored context (which held the weights).
-- `"optIn": false` (optional, `routine` only; any other value or scope is a parse error): the phone is signed in but
+- `"optIn": false` (optional, either scope; any other value is a parse error): the phone is signed in but
   this account has not turned on `Usar o Apple Watch` (W-F5). Hoje shows `Ative o relógio na Freya do iPhone` /
   `Configurações › Usar o Apple Watch` instead of `Entre na Freya no iPhone` (device check, build 2026122802). Sent
-  for the opt-in being off or turned off; a logout, owner change or cold start logged out sends the plain wipe.
+  for the opt-in being off or turned off, and by `Desligar relógio` while signed in (scope `all`). After a full wipe
+  the phone sends later wipes as `all` with the new reason (a routine wipe must not replace a full one that may not
+  have arrived). A logout, owner change or cold start logged out sends the plain wipe.
 - `routine`: delete the routine copy and the complication snapshot; **keep the event queue**. Sent on owner mismatch,
   when the current account has not opted in (`Usar o Apple Watch`, W-F5), and on a cold start in `loggedOut`.
 - `all`: also delete the event queue and end a running session without saving to Health. Sent **only** after the

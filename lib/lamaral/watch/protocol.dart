@@ -411,7 +411,7 @@ String encodeWatchWipe(WatchWipeScope scope, {bool notOptedIn = false}) => jsonE
   'v': watchProtocolVersion,
   'kind': 'wipe',
   'scope': scope.name,
-  if (notOptedIn && scope == WatchWipeScope.routine) 'optIn': false,
+  if (notOptedIn) 'optIn': false,
 });
 
 @immutable

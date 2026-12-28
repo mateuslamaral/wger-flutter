@@ -155,6 +155,12 @@ struct QueueTests {
       _ = d.receive(.wipe(WipeCommand(scope: .routine, notOptedIn: true)), queue: &q, sessionRunning: false)
       _ = d.receive(.copy(basicCopy()), queue: &q, sessionRunning: false)
       check(!d.meta.wiped && !d.meta.notOptedIn, "a copy clears both")
+      _ = d.receive(.wipe(WipeCommand(scope: .all, notOptedIn: true)), queue: &q, sessionRunning: false)
+      check(d.meta.wiped && d.meta.notOptedIn && q.isEmpty, "all, not opted in")
+      let m = try JSONDecoder().decode(WatchMeta.self, from: try JSONEncoder().encode(d.meta))
+      check(m.notOptedIn && m.wiped, "meta round trip keeps it")
+      let old = try JSONDecoder().decode(WatchMeta.self, from: Data(#"{"wiped":true}"#.utf8))
+      check(old.wiped && !old.notOptedIn, "an old meta file without the key")
     }
 
     run("re-transfer after activation: entries WatchConnectivity does not hold") {

@@ -200,7 +200,11 @@ String watchOwnerNameOf(AuthState a) {
   return watchCap(n.isEmpty ? '#${a.credential?.userId ?? '?'}' : n, watchOwnerNameMax);
 }
 
-enum _Sent { none, copy, wipeRoutine, wipeNotOptedIn, wipeAll }
+enum _Sent { none, copy, wipeRoutine, wipeNotOptedIn, wipeAll, wipeAllNotOptedIn }
+
+_Sent _sentFor(WatchWipeScope scope, bool notOptedIn) => scope == WatchWipeScope.all
+    ? (notOptedIn ? _Sent.wipeAllNotOptedIn : _Sent.wipeAll)
+    : (notOptedIn ? _Sent.wipeNotOptedIn : _Sent.wipeRoutine);
 
 /// Export (plan §3.2), import scans (§3.3: start, resume, `inboxChanged`), server confirmation on every sync
 /// status change, acks, the opt-in (W-F5) and the wipes (W-F4). Every operation runs on one serial queue.
@@ -445,17 +449,20 @@ class WatchSync {
 
   Future<void> _sendWipe(WatchWipeScope scope, {bool notOptedIn = false}) async {
     // The application context is latest-state: a routine wipe must never replace a full wipe the watch may not
-    // have received yet (wipe all ⊇ routine), nor repeat itself.
+    // have received yet (wipe all ⊇ routine). After (or over) a full wipe it is sent as a full wipe carrying the
+    // new reason, so a signed-in account without the opt-in never reads "sign in" (review of the device fix).
+    // Nothing repeats itself.
     final due = _wipeDue;
-    final same = notOptedIn ? _Sent.wipeNotOptedIn : _Sent.wipeRoutine;
-    if (due == null &&
-        (_lastSent == _Sent.wipeAll || (scope == WatchWipeScope.routine && _lastSent == same))) {
+    final allSent = _lastSent == _Sent.wipeAll || _lastSent == _Sent.wipeAllNotOptedIn;
+    final merged = due == WatchWipeScope.all || (due == null && allSent)
+        ? WatchWipeScope.all
+        : scope;
+    if (due == null && _lastSent == _sentFor(merged, notOptedIn)) {
       return;
     }
     // Persist first (all ⊇ routine): a failed send is retried on resume, on the next channel success and before
     // any new export, and cleared only once a send succeeds.
-    final merged = due == WatchWipeScope.all ? WatchWipeScope.all : scope;
-    _wipeDueNotOptedIn = merged == WatchWipeScope.routine && notOptedIn;
+    _wipeDueNotOptedIn = notOptedIn;
     if (merged != due) {
       _wipeDue = merged;
       await _ref.read(freyaWatchOptInStoreProvider).writeWipeDue(merged);
@@ -469,7 +476,7 @@ class WatchSync {
     if (scope == null) {
       return true;
     }
-    final notOptedIn = _wipeDueNotOptedIn && scope == WatchWipeScope.routine;
+    final notOptedIn = _wipeDueNotOptedIn;
     final ok = await _channel.updateContext(encodeWatchWipe(scope, notOptedIn: notOptedIn));
     _logger.fine(
       'watch wipe ${scope.name}${notOptedIn ? ' (not opted in)' : ''}: ${ok ? 'sent' : 'not sent (kept due)'}',
@@ -477,9 +484,7 @@ class WatchSync {
     if (!ok) {
       return false;
     }
-    _lastSent = scope == WatchWipeScope.all
-        ? _Sent.wipeAll
-        : (notOptedIn ? _Sent.wipeNotOptedIn : _Sent.wipeRoutine);
+    _lastSent = _sentFor(scope, notOptedIn);
     _lastKey = null;
     if (_wipeDue == scope) {
       _wipeDue = null;
@@ -725,7 +730,7 @@ class WatchSync {
     await _ref.read(freyaWatchOptInStoreProvider).write(_optInOwner);
     _lastKey = null;
     if (on) {
-      if (_lastSent == _Sent.wipeAll) {
+      if (_lastSent == _Sent.wipeAll || _lastSent == _Sent.wipeAllNotOptedIn) {
         _lastSent = _Sent.none; // a new opt-in after `Desligar relógio` may export again
       }
       await (await importer()).requeueNotOptedIn(owner);
@@ -799,7 +804,8 @@ class WatchSync {
       if (!result.done) {
         return;
       }
-      await _sendWipe(WatchWipeScope.all);
+      // Still signed in: the watch says how to turn it back on, not "sign in".
+      await _sendWipe(WatchWipeScope.all, notOptedIn: owner != null);
       if (owner != null) {
         await _clearOptIn(owner);
       }

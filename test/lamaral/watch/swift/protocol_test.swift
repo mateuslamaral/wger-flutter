@@ -51,7 +51,10 @@ struct ProtocolTests {
       check(try Inbound.parse(fixture("wipe_routine_optin")) == .wipe(WipeCommand(scope: .routine, notOptedIn: true)),
             "routine, not opted in (device check 2026122802)")
       check((try? Inbound.parse(#"{"v":1,"kind":"wipe","scope":"routine","optIn":true}"#)) == nil, "optIn:true is not a wipe")
-      check((try? Inbound.parse(#"{"v":1,"kind":"wipe","scope":"all","optIn":false}"#)) == nil, "optIn only with routine")
+      check(try Inbound.parse(#"{"v":1,"kind":"wipe","scope":"all","optIn":false}"#)
+            == .wipe(WipeCommand(scope: .all, notOptedIn: true)), "all, not opted in (Desligar relógio)")
+      check((try? Inbound.parse(#"{"v":1,"kind":"wipe","scope":"routine","optIn":null}"#)) == nil, "optIn null refused")
+      check((try? Inbound.parse(#"{"v":1,"kind":"wipe","scope":"routine","optIn":0}"#)) == nil, "optIn 0 refused")
       let w = WipeCommand(scope: .routine, notOptedIn: true)
       check(try Inbound.parse(String(decoding: try JSONEncoder().encode(w), as: UTF8.self)) == .wipe(w), "round trip")
       check((try? Inbound.parse(#"{"v":1,"kind":"wipe","scope":"everything"}"#)) == nil, "unknown scope rejected")

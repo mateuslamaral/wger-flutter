@@ -358,7 +358,7 @@ public enum WipeScope: String, Codable, Equatable { case routine, all }
 
 public struct WipeCommand: Codable, Equatable {
   public var scope: WipeScope
-  /// `"optIn": false` (routine only): the phone is signed in, but this account has not turned on `Usar o Apple
+  /// `"optIn": false`: the phone is signed in, but this account has not turned on `Usar o Apple
   /// Watch`; Hoje says how to turn it on (device check, build 2026122802).
   public var notOptedIn: Bool
   public init(scope: WipeScope, notOptedIn: Bool = false) { self.scope = scope; self.notOptedIn = notOptedIn }
@@ -369,7 +369,7 @@ public struct WipeCommand: Codable, Equatable {
     scope = s
     let c = o.c
     if c.contains(AnyKey("optIn")) {
-      guard s == .routine, try c.decode(Bool.self, forKey: AnyKey("optIn")) == false else {
+      guard try c.decode(Bool.self, forKey: AnyKey("optIn")) == false else {
         throw FreyaParseError.badValue("optIn")
       }
       notOptedIn = true
