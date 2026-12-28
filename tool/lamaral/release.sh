@@ -261,6 +261,8 @@ if grep -qx 'watch=on' tool/lamaral/features.conf; then
   check "$WEXT" CFBundleIdentifier org.lamaral.wger.watchkitapp.widgets
   check "$WEXT" CFBundleVersion "$B"
   watch_entitlements "$WAPP" "$WEXT" || die "watch entitlements differ from the allow-list (above)"
+  # Required-reason API declarations (ITMS-91053): the watch app reads UserDefaults (CA92.1).
+  [ -f "$WAPP/PrivacyInfo.xcprivacy" ] || die "watch app has no PrivacyInfo.xcprivacy"
   echo "watch app injected: $SHORT ($B)"
 else
   [ ! -e "$APP/Watch" ] || die "watch=off but the archive contains Runner.app/Watch"

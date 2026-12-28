@@ -43,6 +43,7 @@
 		BDA9BE8325DE146ECDE46EEA /* Protocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 333984837604071E78D25D9A /* Protocol.swift */; };
 		BFD698A0CB2BB73330C9553A /* Complication.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8EE0BD23B88331F2B8B4464 /* Complication.swift */; };
 		CAFC447C39D5D964E5EE87AA /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FDB995943B9B46D0B1091D03 /* SwiftUI.framework */; };
+		EDB6006CB5FA347407493319 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 3337638E341DE4179F115F8F /* PrivacyInfo.xcprivacy */; };
 		EF6F0CCFB5FE9BD2D982C108 /* Debug.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8789768742C7D2B56852E635 /* Debug.swift */; };
 		F20728F02A4AF85340A4FF7B /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 81EF612CE0827E75E0C65EA9 /* Localizable.xcstrings */; };
 /* End PBXBuildFile section */
@@ -78,6 +79,7 @@
 		283DD26B79182976EFB5F0F9 /* SessionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionView.swift; sourceTree = "<group>"; };
 		2E7603F3170AF71955281EBD /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
 		2EE9CC12BEC2C0E1E11DB21B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		3337638E341DE4179F115F8F /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		333984837604071E78D25D9A /* Protocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Protocol.swift; sourceTree = "<group>"; };
 		3CF7CFEFD5B09EFB4893D6C7 /* Queue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Queue.swift; sourceTree = "<group>"; };
 		488A324944A7771BB5E8B58F /* StartWorkoutIntent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartWorkoutIntent.swift; sourceTree = "<group>"; };
@@ -153,6 +155,7 @@
 				2E7603F3170AF71955281EBD /* HomeView.swift */,
 				6EB12CAEA03AC5C5FC900061 /* Info.plist */,
 				81EF612CE0827E75E0C65EA9 /* Localizable.xcstrings */,
+				3337638E341DE4179F115F8F /* PrivacyInfo.xcprivacy */,
 				283DD26B79182976EFB5F0F9 /* SessionView.swift */,
 				488A324944A7771BB5E8B58F /* StartWorkoutIntent.swift */,
 				D063BA4010E37C64C6E9A0DC /* Theme.swift */,
@@ -313,6 +316,7 @@
 			files = (
 				603A4D8E2AD1B40765ECBF3A /* Assets.xcassets in Resources */,
 				7C11F1D9400C6674FA14E38D /* Localizable.xcstrings in Resources */,
+				EDB6006CB5FA347407493319 /* PrivacyInfo.xcprivacy in Resources */,
 				9EB245C50F4DB5B3DA228C79 /* copy_basic.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

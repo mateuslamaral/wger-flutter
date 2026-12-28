@@ -449,6 +449,14 @@ class IntentText(unittest.TestCase):
         files = sorted(LAMARAL.rglob("*.swift")) + sorted(LAMARAL.rglob("*.xcstrings"))
         self.assertEqual(release_guard.intent_text_hits(files), [])
 
+    def test_watch_privacy_manifest_declares_user_defaults(self):
+        import plistlib
+        m = plistlib.loads((LAMARAL / "watch/FreyaWatch/PrivacyInfo.xcprivacy").read_bytes())
+        apis = {a["NSPrivacyAccessedAPIType"]: a["NSPrivacyAccessedAPITypeReasons"] for a in m["NSPrivacyAccessedAPITypes"]}
+        self.assertEqual(apis.get("NSPrivacyAccessedAPICategoryUserDefaults"), ["CA92.1"])
+        self.assertFalse(m["NSPrivacyTracking"])
+        self.assertIn('[ -f "$WAPP/PrivacyInfo.xcprivacy" ] || die', (LAMARAL / "release.sh").read_text())
+
     def test_release_runs_both_checks_in_order(self):
         src = (LAMARAL / "release.sh").read_text()
         pre = src.find("release_guard.py intent-text ")
