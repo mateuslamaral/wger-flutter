@@ -202,7 +202,9 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   FreyaPrimaryButton(
-                    key: const ValueKey('save-log-button'), // upstream's key: its gym_mode tests drive this button
+                    key: const ValueKey(
+                      'save-log-button',
+                    ), // upstream's key: its gym_mode tests drive this button
                     onPressed: _saving ? null : () => _save(log),
                     icon: Icons.check_rounded,
                     label: isNewEntry ? 'Registrar série' : 'Salvar alterações',
