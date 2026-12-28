@@ -90,7 +90,8 @@ enum RestAlert {
     let content = UNMutableNotificationContent()
     content.title = title
     content.sound = .default
-    content.userInfo = [endsAtKey: endsAt.timeIntervalSince1970]
+    // Reference-date seconds round-trip exactly (1970 seconds lose the last bit, and the claim compares with ==).
+    content.userInfo = [endsAtKey: endsAt.timeIntervalSinceReferenceDate]
     let req = UNNotificationRequest(identifier: id, content: content,
                                     trigger: UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false))
     UNUserNotificationCenter.current().add(req) { e in if e != nil { Log.error("rest.notification.failed") } }

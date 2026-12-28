@@ -377,7 +377,6 @@ public enum WatchHaptic: Equatable {
   case restEnd
 }
 
-/// How the backup local notification `Descanso acabou` is presented when it reaches `willPresent`.
 /// How the rest-end backup notification shows when it reaches `willPresent`.
 /// `hidden`: app on screen (the in-app tap and the green screen say it). `silentBanner`: wrist down and the in-app tap
 /// already played. `banner`: wrist down and no tap yet: the system plays its own sound and tap, and claims the rest

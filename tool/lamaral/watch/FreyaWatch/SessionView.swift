@@ -363,7 +363,9 @@ struct RestView: View {
           }
         }
         .frame(maxWidth: Self.ring - 24)
-        .accessibilityElement(children: .combine)
+        // Read even when the title didn't fit and only the (hidden) check shows.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(m.L.t("Descanso terminado"))
       } else {
         // Drop a line rather than shrink it (§4.4.1): all three, then label + countdown, then the countdown alone.
         ViewThatFits {

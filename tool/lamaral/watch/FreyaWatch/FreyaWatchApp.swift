@@ -53,7 +53,7 @@ final class AppDelegate: NSObject, WKApplicationDelegate, UNUserNotificationCent
   func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
     -> UNNotificationPresentationOptions {
     guard notification.request.identifier == RestAlert.id else { return [] }
-    let endsAt = (notification.request.content.userInfo[RestAlert.endsAtKey] as? Double).map(Date.init(timeIntervalSince1970:))
+    let endsAt = (notification.request.content.userInfo[RestAlert.endsAtKey] as? Double).map(Date.init(timeIntervalSinceReferenceDate:))
     let shown = await MainActor.run { AppModel.shared.presentRestBackup(endsAt: endsAt) }
     switch shown {
     case .hidden: return []
