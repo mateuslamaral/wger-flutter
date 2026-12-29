@@ -33,6 +33,7 @@ import 'package:wger/features/routines/widgets/gym_mode/elapsed_time.dart';
 import 'package:wger/features/routines/widgets/gym_mode/workout_menu.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 
+import 'freya_end_page.dart';
 import 'freya_log_page.dart';
 import 'freya_rest_page.dart';
 
@@ -42,6 +43,15 @@ Widget? freyaGymPage(PageController controller, SlotPageEntry slotPage) => switc
   SlotPageType.timer => FreyaRestPage(controller, slotPage.key),
   _ => null,
 };
+
+/// Freya's one page for the end of the workout (upstream has two), or null to keep upstream's.
+Widget? freyaGymEndPage() => const FreyaEndPage();
+
+/// Where "end workout" goes: the end page. Upstream jumps to its summary, which clears the workout on arrival.
+int freyaGymEndPageIndex(GymModeState gym) => gym.pageIndexOf('session') ?? gym.totalPages - 1;
+
+/// Text so large (past 1.35x) that things side by side go one below the other.
+bool freyaBigText(BuildContext context) => MediaQuery.textScalerOf(context).scale(17) > 17 * 1.35;
 
 /// "62,5" / "10": a number the PT-BR way, without trailing zeros.
 /// The repetition unit's name, or null for plain repetitions (shown as "rep." / "Repetições").
