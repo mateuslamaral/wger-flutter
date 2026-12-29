@@ -266,6 +266,42 @@ void main() {
       });
     });
 
+    testWidgets('swiping back to a logged set edits that set, not a new one', (tester) async {
+      await withClock(Clock.fixed(DateTime(2021, 5, 4, 18)), () async {
+        final container = await openGym(tester);
+        when(logRepo.addLocalDrift(any, dayId: anyNamed('dayId'))).thenAnswer((inv) async {
+          (inv.positionalArguments.first as Log).id = 'saved-1';
+        });
+        Future<void> swipeBack() async {
+          await tester.dragFrom(const Offset(60, 150), const Offset(300, 0));
+          await tester.pumpAndSettle();
+        }
+
+        final logPage = container().read(gymStateProvider).currentPage;
+        final reps = container().read(gymLogProvider)!.repetitions!;
+        await tester.tap(find.text('Registrar série'));
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 5)); // the snackbar leaves
+        await tester.pumpAndSettle();
+        expect(find.byType(FreyaRestPage), findsOneWidget);
+
+        await swipeBack();
+        expect(container().read(gymStateProvider).currentPage, logPage);
+        expect(find.byType(FreyaLogPage), findsOneWidget);
+        expect(find.text('Registrar série'), findsNothing);
+        await tester.tap(find.bySemanticsLabel('Aumentar Repetições'));
+        await tester.pump();
+        await tester.tap(find.text('Salvar alterações'));
+        await tester.pumpAndSettle();
+
+        final updated = verify(logRepo.updateLocalDrift(captureAny)).captured.single as Log;
+        expect(updated.id, 'saved-1');
+        expect(updated.repetitions, reps + 1);
+        verify(logRepo.addLocalDrift(any, dayId: anyNamed('dayId'))).called(1);
+        await tester.pump(const Duration(seconds: 5));
+      });
+    });
+
     testWidgets('+ steppers and the RiR chip reach the saved log', (tester) async {
       await withClock(Clock.fixed(DateTime(2021, 5, 4, 18)), () async {
         final container = await openGym(tester);

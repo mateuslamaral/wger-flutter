@@ -15,7 +15,9 @@ DART=${DART:-$(dirname "$FLUTTER")/dart}
 # end page review: + 12 = 3227;
 # stale sync error (H10): + 9 = 3236;
 # Dashboard order (H12): + 15, - 8 upstream tests on the old default order now known failures = 3243;
-# start page: + 19 tests, - 1 upstream settings test now a known failure = 3261),
+# start page: + 19 tests, - 1 upstream settings test now a known failure = 3261;
+# swapped exercise kept on reopening (H13): + 5, + 2 gym_ui tests = 3268;
+# Watch link step 2 (#11): + 102 = 3370),
 # and a skip
 # ceiling (upstream's 7 skipped tests). A run below the floor or above the ceiling fails even when the failing set
 # equals known_failures.txt (a test file that silently stops loading, or new skips, would otherwise pass).
@@ -23,7 +25,7 @@ DART=${DART:-$(dirname "$FLUTTER")/dart}
 # "passed N  failed F  skipped S" line, check that every difference is explained (tests added/removed upstream or
 # by us; never a file that stopped loading), then set MIN_PASSED=N / MAX_SKIPPED=S here in the same commit as the
 # test change, with the reason in the commit message (rebase runbook §6.1).
-MIN_PASSED=3363
+MIN_PASSED=3374
 MAX_SKIPPED=7
 FEATURES=(reminders live_activity widget passkeys app_lock watch gym_ui)
 

@@ -56,7 +56,7 @@ watch's `Sincronizado …` line). `review` = count of rejected/quarantined items
 Size guard: the encoded string ≤ 64 KiB, else `days` keeps only today's day (and `today`).
 
 ## 2. Phone → watch: wipe (`kind: "wipe"`) — security review W-F4
-`{ "v": 1, "kind": "wipe", "scope": "routine" | "all", "optIn": false? }` — replaces the stored context (which held the weights).
+`{ "v": 1, "kind": "wipe", "scope": "routine" | "all", "optIn": false?, "unsent": int? }` — replaces the stored context (which held the weights).
 - `"optIn": false` (optional, either scope; any other value is a parse error): the phone is signed in but
   this account has not turned on `Usar o Apple Watch` (W-F5). Hoje shows `Ative o relógio na Freya do iPhone` /
   `Configurações › Usar o Apple Watch` instead of `Entre na Freya no iPhone` (device check, build 2026122802). Sent
@@ -69,6 +69,12 @@ Size guard: the encoded string ≤ 64 KiB, else `days` keeps only today's day (a
   confirmed logout warning (W-D11) or by `Desligar relógio` (after the phone showed 0 pending). Until the next copy,
   any later wipe is sent as `all` too (with its own `optIn`), so it never replaces a full wipe still in flight; the
   watch has no copy and an empty queue by then, so nothing more is lost.
+- `"unsent"` (optional, 0–100000; any other value is a parse error): sent only by `Desligar relógio`, and only to a
+  watch that has reported its queue (§4, `freya_queue`): an older watch rejects the key and would drop the whole
+  wipe. It is the count of events the phone showed (0: turn-off waits for nothing pending). A watch whose queue holds
+  more keeps it and its transfers (they were never shown, so never agreed to be lost) and drops only the copy, as a
+  routine wipe would. A routine wipe merged into a full one keeps the full one's `unsent`; the phone persists it with
+  the due wipe. The confirmed logout wipe never carries it.
 
 ## 3. Phone → watch: ack only (`kind: "ack"`)
 `{ "v": 1, "kind": "ack", "acked": [ { "id", "rev" } ], "lastAckAt": "<iso>" | null, "review": 0 }` (null when no row
@@ -91,6 +97,12 @@ Log: `{ "id", "sessionId", "pageKey": "123:2", "slotEntryId": int, "exerciseId":
 "weightTarget": num|null, "weightUnitId": int, "rir": num|null, "rirTarget": num|null, "date": "<iso>", "rev": int }`.
 - Re-logging an edited set: same log `id`, `rev + 1`. Discarded (`Não salvar`) only affects Health; logs stay (W-D12).
 - The watch re-sends every un-acked event after 24 h (and on each app launch that finds it older than 24 h).
+- **Queue report:** the watch's application context holds `freya_queue` = `{ "v": 1, "kind": "queue", "count": n }`
+  (n 0–100000: events waiting for the server's confirmation, including those not yet delivered), updated when the
+  count changes and after activation. WatchConnectivity keeps the latest across launches; an older phone ignores it.
+  The phone's `Desligar relógio` counts the larger of its own unconfirmed items and `count`, so it waits for sets
+  still on the watch. A stale report (the watch out of reach since) only makes the phone wait longer; the watch
+  checks its real queue against the wipe's `unsent` (§2).
 
 ## 5. Phone checks (import, §3.3)
 Strict parse at **every** level (W-F2): exact keys in nested objects too, finite numbers only, strings bounded
@@ -112,6 +124,8 @@ activated by hook H8 before the engine starts). Dart = `lib/lamaral/watch/channe
     "dropped": int }` (dropped = W-F2 cap/shape rejections since launch)
   - `updateContext` (arg: String json, a copy or a wipe) → null; error `WC_ERROR` with the message.
   - `transferAck` (arg: String json, kind ack) → null.
+  - `watchQueue` → the watch's `freya_queue` string or null (none, or WC not activated within 1 s); Dart parses it
+    strictly (`parseWatchQueueReport`).
   - `startWatchApp` → `"started" | "unavailable" | "notInstalled"` (waits ≤ 2.5 s for WC activation, then ≤ 6 s for
     HealthKit → `unavailable`; HealthKit error 550 → `notInstalled`).
 - Native → Dart: `inboxChanged` (no args) after each written file, only if an engine/channel exists (else Dart finds

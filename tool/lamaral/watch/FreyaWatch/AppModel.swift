@@ -10,7 +10,9 @@ final class AppModel: ObservableObject {
   static let shared = AppModel()
 
   @Published private(set) var data = WatchData()
-  @Published private(set) var queue = EventQueue()
+  @Published private(set) var queue = EventQueue() {
+    didSet { if !demo, queue.entries.count != oldValue.entries.count { wc.reportQueue(queue.entries.count) } }
+  }
   @Published private(set) var session: SessionState?
   /// Set page whose Ajustar screen is pushed (W-D13).
   @Published var adjustingIndex: Int?
@@ -342,6 +344,7 @@ final class AppModel: ObservableObject {
   /// before activation were only queued), then the 24 h resends.
   private func activated() {
     guard !demo else { return }
+    wc.reportQueue(queue.entries.count)
     let outstanding = wc.outstandingEventJSON()
     let missing = queue.notOutstanding(outstanding)
     missing.forEach { wc.send($0.json) }

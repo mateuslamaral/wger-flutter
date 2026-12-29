@@ -41,6 +41,21 @@ final class Connectivity: NSObject, WCSessionDelegate {
     Log.count("wc.transfers.cancelled", pending.count)
   }
 
+  private var reported: Int?
+
+  /// The queue's size for the phone's `Desligar relógio` (`QueueReport`), as the application context; only when it
+  /// changed. Before activation nothing is sent: AppModel.activated reports again.
+  func reportQueue(_ count: Int) {
+    guard activated, count != reported,
+          let data = try? JSONEncoder().encode(QueueReport(count: count)) else { return }
+    do {
+      try WCSession.default.updateApplicationContext([QueueReport.key: String(decoding: data, as: UTF8.self)])
+      reported = count
+    } catch {
+      Log.code("wc.queue.report.failed")
+    }
+  }
+
   /// At Encerrar: wakes Freya on the iPhone so queued userInfo is drained now (R2-23). Failure is ignored.
   func nudge() {
     guard activated, WCSession.default.isReachable else { return }

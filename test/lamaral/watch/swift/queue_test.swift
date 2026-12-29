@@ -115,6 +115,25 @@ struct QueueTests {
             && WipePlan(.all).endSessionDiscarding, "all plan")
     }
 
+    run("Desligar relógio: a full wipe keeps a queue larger than the count the phone showed") {
+      func wiped(_ w: WipeCommand) throws -> (InboundEffect, Int) {
+        var d = WatchData()
+        var q = EventQueue()
+        _ = try q.enqueue(ev.open, ownerName: "Ana", now: t0)
+        _ = try q.enqueue(ev.log1, ownerName: "Ana", now: t0)
+        let effect = d.receive(.wipe(w), queue: &q, sessionRunning: false)
+        check(d.copy == nil && d.meta.wiped, "the copy goes either way")
+        return (effect, q.entries.count)
+      }
+      var keep = WipePlan(.all); keep.deleteQueue = false
+      check(try wiped(WipeCommand(scope: .all, notOptedIn: true, unsent: 0)) == (.wiped(keep), 2),
+            "2 waiting, the phone showed 0: kept, transfers not cancelled")
+      check(try wiped(WipeCommand(scope: .all, notOptedIn: true, unsent: 2)) == (.wiped(WipePlan(.all)), 0),
+            "the phone showed them all: deleted")
+      check(try wiped(WipeCommand(scope: .all)) == (.wiped(WipePlan(.all)), 0), "no count (logout, older phone): deleted")
+      check(try wiped(WipeCommand(scope: .routine, unsent: 0)) == (.wiped(WipePlan(.routine)), 2), "routine keeps anyway")
+    }
+
     run("inbound: copy applies acks, defers mid-session, ignores stale copies") {
       var d = WatchData()
       var q = EventQueue()

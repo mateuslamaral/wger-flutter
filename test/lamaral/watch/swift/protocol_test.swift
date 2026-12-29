@@ -58,6 +58,20 @@ struct ProtocolTests {
       let w = WipeCommand(scope: .routine, notOptedIn: true)
       check(try Inbound.parse(String(decoding: try JSONEncoder().encode(w), as: UTF8.self)) == .wipe(w), "round trip")
       check((try? Inbound.parse(#"{"v":1,"kind":"wipe","scope":"everything"}"#)) == nil, "unknown scope rejected")
+      check(try Inbound.parse(fixture("wipe_all_optin_unsent"))
+            == .wipe(WipeCommand(scope: .all, notOptedIn: true, unsent: 0)), "Desligar relógio to a reporting watch")
+      check((try? Inbound.parse(#"{"v":1,"kind":"wipe","scope":"all","unsent":-1}"#)) == nil, "negative unsent refused")
+      check((try? Inbound.parse(#"{"v":1,"kind":"wipe","scope":"all","unsent":null}"#)) == nil, "null unsent refused")
+      check((try? Inbound.parse(#"{"v":1,"kind":"wipe","scope":"all","unsent":"0"}"#)) == nil, "string unsent refused")
+      let u = WipeCommand(scope: .all, notOptedIn: true, unsent: 0)
+      check(try jsonObject(String(decoding: JSONEncoder().encode(u), as: UTF8.self)) == jsonObject(fixture("wipe_all_optin_unsent")),
+            "encodes as the fixture")
+      let report = try JSONEncoder().encode(QueueReport(count: 2))
+      check(jsonObject(String(decoding: report, as: UTF8.self)) == jsonObject(fixture("queue_report")), "queue report encodes")
+      check(try JSONDecoder().decode(QueueReport.self, from: Data(fixture("queue_report").utf8)) == QueueReport(count: 2),
+            "queue report parses")
+      check((try? JSONDecoder().decode(QueueReport.self, from: Data(#"{"v":1,"kind":"queue","count":-1}"#.utf8))) == nil,
+            "negative count refused")
     }
 
     run("ack parses") {

@@ -303,7 +303,31 @@ void main() {
       ]);
     });
 
+    test("the watch's queue report: only its exact shape is read", () {
+      final report = jsonEncode(fixture('queue_report'));
+      expect(parseWatchQueueReport(report), 2);
+      expect(parseWatchQueueReport(null), isNull);
+      for (final bad in [
+        '{"v":1,"kind":"queue","count":2.0}',
+        '{"v":1,"kind":"queue","count":-1}',
+        '{"v":1,"kind":"queue","count":100001}',
+        '{"v":1,"kind":"queue","count":"2"}',
+        '{"v":1,"kind":"queue"}',
+        '{"v":1,"kind":"queue","count":2,"x":1}',
+        '{"v":2,"kind":"queue","count":2}',
+        '{"v":1,"kind":"copy","count":2}',
+        '[2]',
+        'not json',
+      ]) {
+        expect(parseWatchQueueReport(bad), isNull, reason: bad);
+      }
+    });
+
     test('wipe and ack encodings match their fixtures', () {
+      expect(
+        jsonDecode(encodeWatchWipe(WatchWipeScope.all, notOptedIn: true, unsent: 0)),
+        fixture('wipe_all_optin_unsent'),
+      );
       expect(jsonDecode(encodeWatchWipe(WatchWipeScope.all)), fixture('wipe_all'));
       expect(jsonDecode(encodeWatchWipe(WatchWipeScope.routine)), fixture('wipe_routine'));
       expect(
@@ -530,6 +554,56 @@ void main() {
       // Still signed in: the full wipe says "not opted in", not "sign in" (review of the device fix).
       expect(channel.contexts.last, fixture('wipe_all_optin'));
       expect(s.optedIn, isFalse);
+    });
+
+    test(
+      'Desligar relógio counts the sets still on the watch; at 0 the wipe says so, so the watch keeps newer ones',
+      () async {
+        final s = await boot();
+        await s.setOptIn(true);
+        await settle();
+        // Nothing reached the phone, but the watch reports 2 events waiting (logged away from the phone).
+        channel.watchQueueReport = jsonEncode(fixture('queue_report'));
+        final mark = channel.contexts.length;
+        expect((await s.turnOff()).unconfirmed, 2);
+        expect(channel.contexts.skip(mark).where((m) => m['kind'] == 'wipe'), isEmpty);
+        await s.refresh(export: false);
+        await settle();
+        expect(c.read(freyaWatchStatusProvider).unconfirmed, 2, reason: 'the settings count too');
+        channel.watchQueueReport = '{"v":1,"kind":"queue","count":0}';
+        expect((await s.turnOff()).done, isTrue);
+        expect(channel.contexts.last, fixture('wipe_all_optin_unsent'));
+        // Signing out later (no full wipe confirmed): the routine wipe merges into the full one and keeps `unsent`.
+        auth.set(loggedOut);
+        await settle();
+        expect(channel.contexts.last['unsent'], 0);
+      },
+    );
+
+    test('a turn-off wipe kept for a later send keeps its unsent across a restart', () async {
+      final s = await boot();
+      await s.setOptIn(true);
+      await settle();
+      channel.watchQueueReport = '{"v":1,"kind":"queue","count":0}';
+      channel.fail = true;
+      expect((await s.turnOff()).done, isTrue);
+      expect(await SharedPreferencesAsync().getInt(WatchOptInStore.wipeDueUnsentKey), 0);
+      c.dispose();
+      channel = FakeWatchChannel();
+      await boot();
+      expect(channel.contexts.first, {...fixture('wipe_all'), 'unsent': 0});
+      expect(await SharedPreferencesAsync().getInt(WatchOptInStore.wipeDueUnsentKey), isNull);
+    });
+
+    test('a confirmed logout still wipes everything, whatever the watch reported', () async {
+      final s = await boot();
+      await s.setOptIn(true);
+      await settle();
+      channel.watchQueueReport = jsonEncode(fixture('queue_report'));
+      await s.onLogoutConfirmed(wipeAll: true);
+      auth.set(loggedOut);
+      await settle();
+      expect(channel.contexts.last, fixture('wipe_all'));
     });
 
     /// A watch workout running for owner 7: imported session, no end, started now.
