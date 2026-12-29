@@ -241,6 +241,8 @@ class ProgressionBlock {
   /// - neither: the plan was edited later. The history stands. Reps that no change of the history knows were edited
   ///   outside Freya and are the new start; an edit back to one of its numbers can't be told apart.
   ///
+  /// The start reps are never above the plan's.
+  ///
   /// Changes of another routine (a copied one) are left out, the start reps stay. Not for an entry with a change still
   /// waiting to be sent: pass [settled] false.
   ({List<ProgressionChange> changes, num? startReps}) historyFor(
@@ -252,17 +254,35 @@ class ProgressionBlock {
         if (c.routine == plan.routineId) c,
     ];
     final newest = own.lastOrNull;
-    bool matches(({num? weight, num? reps}) n) =>
-        freyaSameNumber(n.weight, plan.weight) && freyaSameNumber(n.reps, plan.reps);
-    if (!settled || newest == null || matches(newest.now)) {
+    if (!settled) {
       return (changes: own, startReps: startReps);
     }
-    if (matches(newest.replaced)) {
-      return (changes: own.sublist(0, own.length - 1), startReps: startReps);
+    bool matches(({num? weight, num? reps}) n) =>
+        freyaSameNumber(n.weight, plan.weight) && freyaSameNumber(n.reps, plan.reps);
+    final arrived = newest == null || !matches(newest.replaced);
+    return (
+      changes: arrived ? own : own.sublist(0, own.length - 1),
+      startReps: _startFor(plan, settled: true),
+    );
+  }
+
+  /// The start reps to keep for [plan]. A copied routine's stay as they are until its first own change.
+  num? startToStore(PlanEntry plan, {required bool settled}) {
+    final copied = changes.isNotEmpty && changes.every((c) => c.routine != plan.routineId);
+    return copied ? startReps : _startFor(plan, settled: settled);
+  }
+
+  num? _startFor(PlanEntry plan, {required bool settled}) {
+    final reps = plan.shownReps;
+    if (reps == null) {
+      return startReps;
     }
     // Any number of its history can be Freya's own: a change half sent, undone or of a second phone
-    final repsEdited = plan.reps != null && !knowsReps(plan.reps, plan.routineId);
-    return (changes: own, startReps: repsEdited ? plan.shownReps : startReps);
+    if (changes.any((c) => c.routine == plan.routineId) && !knowsReps(plan.reps, plan.routineId)) {
+      return reps;
+    }
+    // Above the plan's reps it would make an offer he never did
+    return settled && startReps != null && startReps! > reps ? reps : startReps;
   }
 }
 

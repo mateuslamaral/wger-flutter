@@ -927,6 +927,80 @@ void main() {
       expect(server.freya(1)!['start_reps'], 6);
     });
 
+    test('higher reps written over with lower ones: the start is not above the plan', () async {
+      final server = withStart();
+      final h = await start(server);
+      await earlier(() => h.take([set(14, 40)]));
+      h.online(false);
+      final id = await h.take([set(10, 42.5, session: 's2')], session: 's2');
+      server.setValue(1, 'repetitions_configs', 13);
+      h.online(true);
+      await h.settle();
+      expect(await h.progression.overwriteConflict(id), isTrue);
+      await h.settle();
+      expect(server.repsOf(1), 10);
+      expect(server.freya(1)!['start_reps'], 10);
+      expect(paths(server).where((p) => p == 'slot-entry/1'), hasLength(2), reason: 'stored once');
+    });
+
+    test('reps edited up on the web, then back down: the start follows down', () async {
+      final server = FakeWger([
+        entryJson(
+          reps: 8,
+          config: {
+            'freya': {'v': 1, 'exercise': 4, 'start_reps': 8, 'changes': <Object?>[]},
+          },
+        ),
+      ]);
+      final h = await start(server);
+      await earlier(() => h.take([set(10, 40)]));
+      server.setValue(1, 'repetitions_configs', 12);
+      await h.load();
+      expect(server.freya(1)!['start_reps'], 12);
+      server.setValue(1, 'repetitions_configs', 8);
+      await h.load();
+      expect(server.freya(1)!['start_reps'], 8);
+      final writes = server.writes.length;
+      await h.load();
+      expect(server.writes, hasLength(writes), reason: 'once');
+      expect((await h.offer([set(10, 42.5, session: 's2')]))!.reps, 10);
+    });
+
+    test(
+      'a copied routine: its lower start is used at once and stored with the next tap',
+      () async {
+        final server = FakeWger([
+          entryJson(
+            reps: 8,
+            config: {
+              'freya': {
+                'v': 1,
+                'exercise': 4,
+                'start_reps': 12,
+                'changes': [
+                  {
+                    'id': 'z',
+                    'at': '2026-04-01T18:00:00.000-03:00',
+                    'routine': 3,
+                    'before': {'weight': 40, 'reps': 12},
+                    'after': {'weight': 40, 'reps': 14},
+                  },
+                ],
+              },
+            },
+          ),
+        ]);
+        final h = await start(server);
+        final sets = [set(10, 42.5)];
+        final offer = (await h.offer(sets))!;
+        expect((offer.startReps, offer.reps), (8, 10));
+        await h.load();
+        expect(server.writes, isEmpty);
+        await h.take(sets);
+        expect(server.freya(1)!['start_reps'], 8);
+      },
+    );
+
     test('a load written over anyway leaves the start reps alone', () async {
       final server = withStart();
       final h = await start(server);

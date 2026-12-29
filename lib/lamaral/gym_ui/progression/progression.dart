@@ -19,6 +19,7 @@
 // Freya (lamaral fork) — health runbooks/freya-progression-PLAN.md
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
 import 'package:collection/collection.dart';
@@ -523,10 +524,11 @@ class FreyaProgression {
         data = data.withBlock(
           job.entryId,
           job.routineId,
-          // Found reps that no change knows were edited outside Freya: the new start, before they become this one's
+          // Found reps that no change knows were edited outside Freya: the new start, before they become this one's,
+          // but never above the plan's
           (block.knowsReps(found['reps'] ?? change.now.reps, job.routineId)
                   ? block
-                  : block.withValue('start_reps', found['reps']))
+                  : block.withValue('start_reps', math.min(found['reps']!, change.now.reps!)))
               .replace(change.withBefore(found)),
         );
       }
@@ -639,7 +641,10 @@ class FreyaProgression {
           data = data.withBlock(e.id, routineId, joined);
         }
         // Reps edited outside Freya are only stored after a fresh look: this load can be older than what was just sent
-        final repsEdited = !freyaSameNumber(joined.historyFor(e).startReps, joined.startReps);
+        final repsEdited = !freyaSameNumber(
+          joined.startToStore(e, settled: true),
+          joined.startReps,
+        );
         if (joined.sameAs(server) && !repsEdited) {
           _repaired.remove(e.id);
         } else if (_writable(e.config) && _repaired.add(e.id)) {
@@ -822,7 +827,7 @@ class FreyaProgression {
     final server = ProgressionBlock.read(entry.config, entry.exerciseId);
     if (phone != null && _writable(entry.config)) {
       var block = server == null ? phone : ProgressionBlock.merge(server, phone);
-      final start = block.historyFor(entry).startReps;
+      final start = block.startToStore(entry, settled: _settled(job.entryId));
       if (!freyaSameNumber(start, block.startReps)) {
         block = block.withValue('start_reps', start);
       }

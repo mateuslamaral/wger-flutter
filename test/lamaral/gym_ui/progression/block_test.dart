@@ -412,6 +412,24 @@ void main() {
       expect(undone.historyFor(plan(reps: 13, weight: 50)).startReps, 13);
     });
 
+    test("the start reps are never above the plan's, once no number is waiting", () {
+      final high = block([change('a', 1, fromReps: 8, reps: 10)], start: 12);
+      // The newest change matches the plan, the one it replaced does, and an edit back to its number
+      expect(high.historyFor(plan(reps: 10, weight: 42.5)).startReps, 10);
+      expect(high.historyFor(plan(reps: 8)).startReps, 8);
+      expect(high.historyFor(plan(reps: 8, weight: 42.5)).startReps, 8);
+      expect(high.historyFor(plan(reps: 8), settled: false).startReps, 12);
+      expect(high.startToStore(plan(reps: 8), settled: true), 8);
+      expect(high.startToStore(plan(reps: 8), settled: false), 12);
+      expect(block([], start: 12).historyFor(plan(reps: 8)).startReps, 8);
+    });
+
+    test('a copied routine: the lower start counts for the offer, and is not stored', () {
+      final copy = block([change('a', 1, routine: 3)], start: 12);
+      expect(copy.historyFor(plan(reps: 8)).startReps, 8);
+      expect(copy.startToStore(plan(reps: 8), settled: true), 12);
+    });
+
     test('a plan without reps is no edit', () {
       final none = PlanEntry.of(SlotEntry.fromJson(entryJson()..['repetitions_configs'] = []), 7);
       expect(b.historyFor(none).startReps, 8);
