@@ -48,27 +48,32 @@ List<DashboardItem> freyaOrderDashboardItems(List<DashboardItem> items) => [
 /// A fresh install already gets it as the default. An arrangement the user saved earlier (any reorder or hidden
 /// card) is moved once: workout first, trophies last, the rest and every hidden card as they were. It is written
 /// back so the settings list shows the same order. After that the flag is set and any order the user makes by hand
-/// is kept.
+/// is kept. [stored] is the settings' single read of the prefs, flag included (hook H12).
 Future<List<DashboardItem>> freyaApplyDashboardOrderOnce(
   SharedPreferencesAsync prefs,
   Map<String, Object?> stored,
   List<DashboardItem> items,
 ) async {
+  if (stored[freyaDashboardOrderAppliedKey] == true) {
+    return items;
+  }
+  var out = items;
   try {
-    if (await prefs.getBool(freyaDashboardOrderAppliedKey) ?? false) {
-      return items;
-    }
-    var out = items;
     if (stored[PREFS_DASHBOARD_CONFIG] != null) {
-      out = freyaOrderDashboardItems(items);
-      await prefs.setString(PREFS_DASHBOARD_CONFIG, jsonEncode([for (final i in out) i.toJson()]));
+      final moved = freyaOrderDashboardItems(items);
+      await prefs.setString(
+        PREFS_DASHBOARD_CONFIG,
+        jsonEncode([for (final i in moved) i.toJson()]),
+      );
+      // Written: from here the screen shows what is stored, even if the flag below fails.
+      out = moved;
       _logger.info('Dashboard order moved once: ${out.map((i) => i.widget.value).join(', ')}');
     }
     await prefs.setBool(freyaDashboardOrderAppliedKey, true);
-    return out;
   } catch (e, s) {
-    // The Dashboard must open whatever happens to this one-off step; it tries again on the next start.
+    // The Dashboard must open whatever happens to this one-off step; without the flag it runs again on the next
+    // start (the workout first and trophies last once more, nothing else moves).
     _logger.warning('Could not apply the Dashboard order', e, s);
-    return items;
   }
+  return out;
 }

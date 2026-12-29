@@ -29,6 +29,7 @@ import 'package:shared_preferences_platform_interface/in_memory_shared_preferenc
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:wger/core/app_settings_notifier.dart';
 import 'package:wger/features/account/widgets/settings/dashboard_visibility.dart';
+import 'package:wger/lamaral/dashboard_order.dart';
 
 import '../../helpers/pump_app.dart';
 
@@ -186,4 +187,53 @@ void main() {
     expect(order().indexOf(DashboardWidget.routines), greaterThan(0));
     expect((await storedConfig()).first['widget'], isNot('routines'));
   });
+
+  test('a stored arrangement that is not JSON is replaced by the new order once', () async {
+    await prefs.setString(PREFS_DASHBOARD_CONFIG, 'not json');
+    final (_, items) = await start();
+    expect(items.allWidgets, _freya);
+    expect((await storedConfig()).map((e) => e['widget']), _freya.map((w) => w.value));
+    expect(await prefs.getBool(freyaDashboardOrderAppliedKey), isTrue);
+  });
+
+  test(
+    'after the move, a corrupt arrangement falls back to the new default, not trophies first',
+    () async {
+      await prefs.setBool(freyaDashboardOrderAppliedKey, true);
+      await prefs.setString(PREFS_DASHBOARD_CONFIG, 'not json');
+      final (_, items) = await start();
+      expect(items.allWidgets, _freya);
+    },
+  );
+
+  test(
+    'an edit made while the settings still load lands on the moved order and is stored',
+    () async {
+      // The old default reversed: calendar, measurements, weight, nutrition, routines, trophies.
+      await prefs.setString(
+        PREFS_DASHBOARD_CONFIG,
+        jsonEncode([
+          for (final w in DashboardWidget.values.reversed) {'widget': w.value, 'visible': true},
+        ]),
+      );
+      final container = ProviderContainer(
+        overrides: [appSettingsPrefsProvider.overrideWithValue(prefs)],
+      );
+      addTearDown(container.dispose);
+
+      // Deliberately not awaiting the load first (the settings screen can show before it arrives).
+      await container.read(appSettingsProvider.notifier).setDashboardOrder(0, 1);
+
+      final expected = [
+        DashboardWidget.calendar,
+        DashboardWidget.routines,
+        DashboardWidget.measurements,
+        DashboardWidget.weight,
+        DashboardWidget.nutrition,
+        DashboardWidget.trophies,
+      ];
+      expect(container.read(appSettingsProvider).requireValue.dashboardItems.allWidgets, expected);
+      expect((await storedConfig()).map((e) => e['widget']), expected.map((w) => w.value));
+    },
+  );
 }

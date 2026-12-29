@@ -55,8 +55,9 @@ test/features/routines/screens/gym_mode_test.dart::saving a set moves on to the 
 test/features/routines/screens/gym_mode_test.dart::fresh session with exercise pages off: first swipe to a log page does not crash::expect=Found 0 widgets with type "LogPage"
 #
 # 20_hooks H12 (Dashboard order, Mateus 2026-12-29): the default is now today's workout first and trophies last, and an
-# order saved before is moved once. These upstream tests hard-code the old default (enum order); the behaviour each one
-# checks (restart, bad stored config, edit during the load) is covered with the new order in
+# order saved before is moved once. These upstream tests hard-code the old default (enum order); what each one checks
+# (a restart keeps visibility and order, a bad stored arrangement falls back to the default, an edit during the load
+# lands on the stored arrangement, the drag list reorders) is tested with the new order in
 # test/lamaral/core/dashboard_order_test.dart.
 test/core/app_settings_notifier_test.dart::dashboard config initial config is default (all visible, default order)::expect=DashboardWidget:<DashboardWidget.routines> instead of DashboardWidget:<DashboardWidget.trophies>
 test/core/app_settings_notifier_test.dart::dashboard config a visibility change survives a restart::expect=DashboardWidget:<DashboardWidget.routines> instead of DashboardWidget:<DashboardWidget.trophies>

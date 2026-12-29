@@ -207,5 +207,18 @@ replace(SETTINGS_NOTIFIER,
 replace(SETTINGS_NOTIFIER,
         "      dashboardItems: _readDashboardItems(stored),\n",
         "      // lamaral:hooks:h12-once an order saved before Freya's is moved once, then left to the user\n"
-        "      dashboardItems: await freyaApplyDashboardOrderOnce(_prefs, stored, _readDashboardItems(stored)),\n",
+        "      dashboardItems: await freyaApplyDashboardOrderOnce(\n"
+        "        _prefs,\n"
+        "        stored,\n"
+        "        _readDashboardItems(stored),\n"
+        "      ),\n",
         'lamaral:hooks:h12-once')
+# The flag comes with the settings' single read (no extra read on the Dashboard's path)
+insert_after(SETTINGS_NOTIFIER, "  PREFS_VERBOSE_LOGGING,\n",
+             "  freyaDashboardOrderAppliedKey, // lamaral:hooks:h12-key\n",
+             'lamaral:hooks:h12-key')
+# A corrupt stored arrangement falls back to the default (Freya's order), not the enum order
+replace(SETTINGS_NOTIFIER,
+        "      return DashboardWidget.values.map((w) => DashboardItem(w)).toList();\n",
+        "      return List.of(defaultDashboardItems); // lamaral:hooks:h12-fallback\n",
+        'lamaral:hooks:h12-fallback')
