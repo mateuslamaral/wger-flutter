@@ -60,3 +60,18 @@ test/features/routines/screens/gym_mode_test.dart::fresh session with exercise p
 test/features/routines/screens/gym_mode_test.dart::offline summary shows the local session stats::expect=Found 0 widgets with type "WorkoutSummary"
 test/features/routines/screens/gym_mode_test.dart::summary counts only the records of this session::expect=Found 0 widgets with text "2" descending from widgets with type "Card"
 test/features/routines/screens/gym_mode_test.dart::summary shows the stats when the trophies fail to load::expect=Found 0 widgets with type "WorkoutSummary"
+#
+# 20_hooks H12 (Dashboard order, Mateus 2026-12-29): the default is now today's workout first and trophies last, and an
+# order saved before is moved once. These upstream tests hard-code the old default (enum order); what each one checks
+# (a restart keeps visibility and order; a stored arrangement that is not JSON or lacks a field falls back to the
+# default; an older arrangement with missing or unknown cards is completed, missing cards visible; an edit during the load
+# lands on the stored arrangement; the drag list reorders) is tested with the new order in
+# test/lamaral/core/dashboard_order_test.dart.
+test/core/app_settings_notifier_test.dart::dashboard config initial config is default (all visible, default order)::expect=DashboardWidget:<DashboardWidget.routines> instead of DashboardWidget:<DashboardWidget.trophies>
+test/core/app_settings_notifier_test.dart::dashboard config a visibility change survives a restart::expect=DashboardWidget:<DashboardWidget.routines> instead of DashboardWidget:<DashboardWidget.trophies>
+test/core/app_settings_notifier_test.dart::dashboard config a new order survives a restart::expect=DashboardWidget:<DashboardWidget.nutrition> instead of DashboardWidget:<DashboardWidget.routines>
+test/core/app_settings_notifier_test.dart::dashboard config a stored config that is not JSON falls back to the default::expect=DashboardWidget:<DashboardWidget.routines> instead of DashboardWidget:<DashboardWidget.trophies>
+test/core/app_settings_notifier_test.dart::dashboard config a stored config that lacks a field falls back to the default::expect=DashboardWidget:<DashboardWidget.routines> instead of DashboardWidget:<DashboardWidget.trophies>
+test/core/app_settings_notifier_test.dart::dashboard config loads config from prefs when present::expect=Actual: DashboardWidget:<DashboardWidget.routines>
+test/core/app_settings_notifier_test.dart::dashboard config an edit during the load applies to the stored arrangement::expect=Actual: DashboardWidget:<DashboardWidget.calendar>
+test/features/account/widgets/settings/dashboard_visibility_test.dart::dragging reorders items::expect=Actual: DashboardWidget:<DashboardWidget.routines>
