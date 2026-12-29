@@ -277,3 +277,29 @@ insert_before(GYM_STATE,
               "      routine: state.routine.replaceExercise(originalExerciseId, newExercise),\n",
               "    _swaps.add((from: originalExerciseId, to: newExercise)); // lamaral:hooks:h13-swap\n",
               'lamaral:hooks:h13-swap')
+
+# H14 — "Daqui pra frente" (health runbooks/freya-progression-PLAN.md): the targets waiting to be sent are laid over every
+# routine the app loads, and a full load reports the server's own numbers first (lib/lamaral/gym_ui/progression/link.dart).
+# Does nothing while gym_ui is off: the link stays empty.
+ROUTINES = 'lib/features/routines/providers/routines_notifier.dart'
+insert_after(ROUTINES, "import 'package:wger/features/routines/providers/workout_session_notifier.dart';\n",
+             "import 'package:wger/lamaral/gym_ui/progression/link.dart'; // lamaral:hooks:h14-import\n",
+             'lamaral:hooks:h14-import')
+insert_after(ROUTINES, "    ref.listen(userProfileProvider, (_, _) => _rehydrate());\n",
+             "    ref.listen(freyaProgressionLinkProvider, (_, _) => _rehydrate()); // lamaral:hooks:h14-listen\n",
+             'lamaral:hooks:h14-listen')
+insert_before(ROUTINES, "    hydrateSetConfigs(routine.dayData);\n",
+              "    // lamaral:hooks:h14-overlay targets changed on the phone and not on the server yet\n"
+              "    ref.read(freyaProgressionLinkProvider.notifier).layOver(routine);\n",
+              'lamaral:hooks:h14-overlay')
+insert_after(ROUTINES, "    final routine = await repo.fetchAndSetRoutineFullServer(routineId);\n",
+             "    ref.read(freyaProgressionLinkProvider.notifier).routineLoaded(routine); // lamaral:hooks:h14-loaded\n",
+             'lamaral:hooks:h14-loaded')
+# The routine editor sent back the `config` it had loaded, which could wipe a newer one. It never edits it, so it leaves
+# it out.
+replace('lib/features/routines/providers/routines_repository.dart',
+        "    await _baseProvider.patch(\n"
+        "      entry.toJson(),\n",
+        "    await _baseProvider.patch(\n"
+        "      entry.toJson()..remove('config'), // lamaral:hooks:h14-config\n",
+        'lamaral:hooks:h14-config')

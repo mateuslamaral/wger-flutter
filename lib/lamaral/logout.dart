@@ -25,10 +25,11 @@ import 'package:wger/lamaral/modules.dart';
 
 final _logger = Logger('Freya.logout');
 
-/// Asks every running module before an explicit logout, in roster order; the first false cancels it. A module
+/// Asks every running module before an explicit logout, the last of the roster first; the first false cancels it. The
+/// watch must come last of those that ask: its yes already wipes, so a later no could not take it back. A module
 /// that throws counts as "yes" (a broken feature must never trap the user in an account).
 Future<bool> freyaConfirmLogout(BuildContext context, WidgetRef ref) async {
-  for (final m in runningFreyaModules) {
+  for (final m in runningFreyaModules.toList().reversed) {
     if (!context.mounted) {
       return false;
     }
@@ -37,7 +38,11 @@ Future<bool> freyaConfirmLogout(BuildContext context, WidgetRef ref) async {
         return false;
       }
     } catch (e, st) {
-      _logger.warning('confirmLogout of ${m.name} failed; logging out anyway', e, st);
+      _logger.warning(
+        'confirmLogout of ${m.name} failed; logging out anyway',
+        e,
+        st,
+      );
     }
   }
   return context.mounted;
