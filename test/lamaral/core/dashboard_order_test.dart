@@ -42,6 +42,25 @@ const _freya = [
   DashboardWidget.trophies,
 ];
 
+/// Which prefs writes fail, as a full disk or a platform error would.
+class _Failures {
+  bool setString = false;
+  bool setBool = false;
+}
+
+/// Prefs whose writes of one kind can be made to fail.
+class _FlakyPrefs extends SharedPreferencesAsync {
+  final fail = _Failures();
+
+  @override
+  Future<void> setString(String key, String value) =>
+      fail.setString ? Future.error(StateError('setString failed')) : super.setString(key, value);
+
+  @override
+  Future<void> setBool(String key, bool value) =>
+      fail.setBool ? Future.error(StateError('setBool failed')) : super.setBool(key, value);
+}
+
 void main() {
   late SharedPreferencesAsync prefs;
 
@@ -70,6 +89,7 @@ void main() {
       expect(defaultDashboardItems.map((i) => i.widget), _freya);
       final (_, items) = await start();
       expect(items.allWidgets, _freya);
+      expect(items.visibleWidgets, _freya);
     },
   );
 
@@ -188,23 +208,36 @@ void main() {
     expect((await storedConfig()).first['widget'], isNot('routines'));
   });
 
-  test('a stored arrangement that is not JSON is replaced by the new order once', () async {
-    await prefs.setString(PREFS_DASHBOARD_CONFIG, 'not json');
-    final (_, items) = await start();
-    expect(items.allWidgets, _freya);
-    expect((await storedConfig()).map((e) => e['widget']), _freya.map((w) => w.value));
-    expect(await prefs.getBool(freyaDashboardOrderAppliedKey), isTrue);
-  });
-
-  test(
-    'after the move, a corrupt arrangement falls back to the new default, not trophies first',
-    () async {
-      await prefs.setBool(freyaDashboardOrderAppliedKey, true);
-      await prefs.setString(PREFS_DASHBOARD_CONFIG, 'not json');
+  // The two broken stored arrangements upstream's own tests use.
+  for (final (description, stored) in [
+    ('is not JSON', 'not json'),
+    (
+      'lacks a field',
+      jsonEncode([
+        {'widget': 'routines'},
+      ]),
+    ),
+  ]) {
+    test('a stored arrangement that $description is replaced by the new order once', () async {
+      await prefs.setString(PREFS_DASHBOARD_CONFIG, stored);
       final (_, items) = await start();
       expect(items.allWidgets, _freya);
-    },
-  );
+      expect(items.visibleWidgets, _freya);
+      expect((await storedConfig()).map((e) => e['widget']), _freya.map((w) => w.value));
+      expect(await prefs.getBool(freyaDashboardOrderAppliedKey), isTrue);
+    });
+
+    test(
+      'after the move, a stored arrangement that $description falls back to the new default',
+      () async {
+        await prefs.setBool(freyaDashboardOrderAppliedKey, true);
+        await prefs.setString(PREFS_DASHBOARD_CONFIG, stored);
+        final (_, items) = await start();
+        expect(items.allWidgets, _freya);
+        expect(items.visibleWidgets, _freya);
+      },
+    );
+  }
 
   test(
     'an edit made while the settings still load lands on the moved order and is stored',
@@ -236,4 +269,101 @@ void main() {
       expect((await storedConfig()).map((e) => e['widget']), expected.map((w) => w.value));
     },
   );
+
+  // Replaces upstream's "loads config from prefs when present" (a known failure: it expects trophies first).
+  test(
+    'an older saved order with missing cards and a card that no longer exists is moved and completed',
+    () async {
+      await prefs.setString(
+        PREFS_DASHBOARD_CONFIG,
+        jsonEncode([
+          {'widget': 'nutrition', 'visible': true},
+          {'widget': 'routines', 'visible': false},
+          {'widget': 'gone', 'visible': true},
+        ]),
+      );
+
+      final (_, items) = await start();
+      expect(items.allWidgets, _freya);
+      expect(items.isWidgetVisible(DashboardWidget.routines), isFalse);
+      expect(items.visibleWidgets, [
+        DashboardWidget.nutrition,
+        DashboardWidget.weight,
+        DashboardWidget.measurements,
+        DashboardWidget.calendar,
+        DashboardWidget.trophies,
+      ]);
+      final stored = await storedConfig();
+      expect(stored.map((e) => e['widget']), _freya.map((w) => w.value));
+      expect(stored.firstWhere((e) => e['widget'] == 'routines')['visible'], isFalse);
+    },
+  );
+
+  test(
+    'if saving the moved order fails, the old order shows and the next start moves it',
+    () async {
+      final oldDefault = [
+        for (final w in DashboardWidget.values) {'widget': w.value, 'visible': true},
+      ];
+      await prefs.setString(PREFS_DASHBOARD_CONFIG, jsonEncode(oldDefault));
+      final flaky = _FlakyPrefs()..fail.setString = true;
+      prefs = flaky;
+
+      final (first, items) = await start();
+      expect(items.allWidgets, DashboardWidget.values);
+      expect(await prefs.getBool(freyaDashboardOrderAppliedKey), isNull);
+      expect(await storedConfig(), oldDefault);
+      first.dispose();
+
+      flaky.fail.setString = false;
+      final (_, again) = await start();
+      expect(again.allWidgets, _freya);
+      expect(await prefs.getBool(freyaDashboardOrderAppliedKey), isTrue);
+    },
+  );
+
+  test(
+    'if only the done flag fails, the moved order shows and moving it again changes nothing',
+    () async {
+      await prefs.setString(
+        PREFS_DASHBOARD_CONFIG,
+        jsonEncode([
+          for (final w in DashboardWidget.values) {'widget': w.value, 'visible': true},
+        ]),
+      );
+      final flaky = _FlakyPrefs()..fail.setBool = true;
+      prefs = flaky;
+
+      final (first, items) = await start();
+      expect(items.allWidgets, _freya);
+      expect((await storedConfig()).map((e) => e['widget']), _freya.map((w) => w.value));
+      expect(await prefs.getBool(freyaDashboardOrderAppliedKey), isNull);
+      first.dispose();
+
+      final (_, again) = await start();
+      expect(again.allWidgets, _freya);
+    },
+  );
+
+  test('a hand move after a failed done flag is not undone on the next start', () async {
+    await prefs.setString(
+      PREFS_DASHBOARD_CONFIG,
+      jsonEncode([
+        for (final w in DashboardWidget.values) {'widget': w.value, 'visible': true},
+      ]),
+    );
+    final flaky = _FlakyPrefs()..fail.setBool = true;
+    prefs = flaky;
+    final (first, items) = await start();
+    expect(items.allWidgets, _freya);
+
+    // Later in the same session the flag can be written again, and he drags trophies to the top.
+    flaky.fail.setBool = false;
+    await first.read(appSettingsProvider.notifier).setDashboardOrder(5, 0);
+    first.dispose();
+
+    final (_, again) = await start();
+    expect(again.allWidgets.first, DashboardWidget.trophies);
+    expect(again.allWidgets[1], DashboardWidget.routines);
+  });
 }

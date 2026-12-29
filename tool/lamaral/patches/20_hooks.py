@@ -222,3 +222,9 @@ replace(SETTINGS_NOTIFIER,
         "      return DashboardWidget.values.map((w) => DashboardItem(w)).toList();\n",
         "      return List.of(defaultDashboardItems); // lamaral:hooks:h12-fallback\n",
         'lamaral:hooks:h12-fallback')
+# Any arrangement he saves by hand also marks the move as done, so a failed flag write at start can't move his cards
+# back once on the next start.
+insert_after(SETTINGS_NOTIFIER,
+             "    await _prefs.setString(PREFS_DASHBOARD_CONFIG, jsonEncode(serializable));\n",
+             "    await _prefs.setBool(freyaDashboardOrderAppliedKey, true); // lamaral:hooks:h12-manual\n",
+             'lamaral:hooks:h12-manual')
