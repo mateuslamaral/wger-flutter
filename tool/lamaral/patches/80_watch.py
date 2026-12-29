@@ -7,7 +7,7 @@ separate xcodegen project (tool/lamaral/watch/) archived by release.sh and injec
 Runner already has the HealthKit entitlement (Apple Health sync), which HKHealthStore.startWatchApp needs.
 Post-asserts run in tool/lamaral/checks/watch.sh on the written tree.
 """
-from patchlib import append_file
+from patchlib import append_file, insert_after, insert_before, replace
 
 PLUGIN = 'ios/RestActivity/RestActivityPlugin.swift'
 
@@ -17,3 +17,129 @@ append_file(PLUGIN, 'swift/watch/freya_watch_inbox.swift', 'lamaral:watch:inbox'
 append_file(PLUGIN, 'swift/watch/freya_watch_plugin.swift', 'lamaral:watch:plugin', require_imports={'Flutter'})
 # WA3 — the Shortcuts action for the arrival automation (stage 2, §4; W-F7: no parameters, fixed results)
 append_file(PLUGIN, 'swift/watch/freya_watch_intent.swift', 'lamaral:watch:intent', require_imports={'Flutter'})
+
+# WS — gym mode's stored rest (health review §4.2, rank 9; lib/lamaral/watch/stored_rest.dart). One rest apart from the
+# page on screen: set when a set is logged (shared rest rule), moved by +30 s, cleared by Pular, saved with the workout.
+# The rest getters read it first, so the notification and the Live Activity follow it on any page; one rest-end
+# vibration for the whole of gym mode replaces the two page-level ones; no timer page inside a superset round.
+GS = 'lib/features/routines/providers/gym_state.dart'
+GN = 'lib/features/routines/providers/gym_state_notifier.dart'
+TIMER = 'lib/features/routines/widgets/gym_mode/timer.dart'
+GYMW = 'lib/features/routines/widgets/gym_mode/gym_mode.dart'
+REST_IMPORT = "import 'package:wger/lamaral/watch/stored_rest.dart'; // lamaral:watch:rest-import-{}\n"
+
+insert_after(GS, "import 'package:wger/features/routines/models/set_config_data.dart';\n",
+             REST_IMPORT.format('state'), 'lamaral:watch:rest-import-state')
+insert_after(GS, "  final List<AddedExercise> addedExercises;\n",
+             "\n  // lamaral:watch:rest-field the stored rest, apart from the page on screen (null: none)\n"
+             "  final FreyaStoredRest? freyaRest;\n",
+             'lamaral:watch:rest-field')
+insert_after(GS, "    this.addedExercises = const [],\n",
+             "    this.freyaRest, // lamaral:watch:rest-ctor\n",
+             'lamaral:watch:rest-ctor')
+replace(GS,
+        "    List<AddedExercise>? addedExercises,\n  }) {\n",
+        "    List<AddedExercise>? addedExercises,\n"
+        "    FreyaStoredRest? freyaRest, // lamaral:watch:rest-copy-param\n"
+        "    bool clearFreyaRest = false,\n"
+        "  }) {\n",
+        'lamaral:watch:rest-copy-param')
+insert_after(GS, "      addedExercises: addedExercises ?? this.addedExercises,\n",
+             "      freyaRest: clearFreyaRest ? null : (freyaRest ?? this.freyaRest), // lamaral:watch:rest-copy\n",
+             'lamaral:watch:rest-copy')
+replace(GS,
+        "  DateTime? get restStartedAt {\n",
+        "  DateTime? get restStartedAt {\n"
+        "    // lamaral:watch:rest-start the stored rest first, on any page\n"
+        "    if (freyaRest case final r?) {\n"
+        "      return r.startedAt;\n"
+        "    }\n",
+        'lamaral:watch:rest-start')
+replace(GS,
+        "  DateTime? get restEndsAt {\n",
+        "  DateTime? get restEndsAt {\n"
+        "    // lamaral:watch:rest-end the stored rest first, on any page\n"
+        "    if (freyaRest case final r?) {\n"
+        "      return r.endsAt;\n"
+        "    }\n",
+        'lamaral:watch:rest-end')
+
+insert_after(GN, "import 'package:wger/features/routines/validators.dart';\n",
+             REST_IMPORT.format('notifier'), 'lamaral:watch:rest-import-notifier')
+replace(GN,
+        "        if (state.showTimerPages) {\n",
+        "        // lamaral:watch:rest-round no timer page between members of one superset round\n"
+        "        if (state.showTimerPages && !freyaRoundContinues(slotData.setConfigs, config)) {\n",
+        'lamaral:watch:rest-round')
+insert_after(GN,
+             "    if (isNewEntry && timerPage?.type == SlotPageType.timer) {\n"
+             "      _updateProgress(timerPage!.key, (p) => p.copyWith(timerStartedAt: clock.now()));\n"
+             "    }\n",
+             "\n    // lamaral:watch:rest-on-log a new set (re)starts the stored rest under the shared rule; a correction keeps it\n"
+             "    if (isNewEntry && isDone) {\n"
+             "      state = freyaWithRest(state, freyaRestAfter(state, slotPage, clock.now()));\n"
+             "      _saveProgress();\n"
+             "    }\n",
+             'lamaral:watch:rest-on-log')
+replace(GN,
+        "  void extendRest(Duration extra) {\n",
+        "  void extendRest(Duration extra) {\n"
+        "    // lamaral:watch:rest-extend +30 s moves the stored rest on any page (its own timer page shows the new end)\n"
+        "    if (state.freyaRest case final r?) {\n"
+        "      final next = r.extendedBy(extra, clock.now());\n"
+        "      state = state.copyWith(freyaRest: next);\n"
+        "      final page = state.getSlotPageByKey('timer:${r.setKey}');\n"
+        "      final duration = page == null ? null : state.restDurationFor(page);\n"
+        "      if (page != null && duration != null) {\n"
+        "        _updateProgress(page.key, (p) => p.copyWith(timerStartedAt: next.endsAt.subtract(duration)));\n"
+        "      }\n"
+        "      _saveProgress();\n"
+        "      return;\n"
+        "    }\n",
+        'lamaral:watch:rest-extend')
+replace(GN,
+        "  void skipRest() {\n",
+        "  void skipRest() {\n"
+        "    // lamaral:watch:rest-skip Pular ends the stored rest, on any page\n"
+        "    if (state.freyaRest != null) {\n"
+        "      state = state.copyWith(clearFreyaRest: true);\n"
+        "      _saveProgress();\n"
+        "    }\n",
+        'lamaral:watch:rest-skip')
+replace(GN,
+        "    final progress = WorkoutProgress(\n      dayId: state.dayId,\n",
+        "    await freyaSaveRest(state); // lamaral:watch:rest-save\n\n"
+        "    final progress = WorkoutProgress(\n      dayId: state.dayId,\n",
+        'lamaral:watch:rest-save')
+replace(GN,
+        "      progress: progress,\n    );\n\n    _logger.fine('Restored workout progress",
+        "      progress: progress,\n    );\n"
+        "    // lamaral:watch:rest-restore the stored rest of this workout, if it was saved\n"
+        "    state = freyaWithRest(state, await freyaLoadRest(saved.workoutStart));\n\n"
+        "    _logger.fine('Restored workout progress",
+        'lamaral:watch:rest-restore')
+
+insert_after(TIMER, "import 'package:wger/l10n/generated/app_localizations.dart';\n",
+             REST_IMPORT.format('timer'), 'lamaral:watch:rest-import-timer')
+replace(TIMER,
+        "      if (gymState.alertOnCountdownEnd) {\n        // Strongest built-in haptic",
+        "      // lamaral:watch:rest-alert the stored rest's alarm (FreyaRestAlarm) vibrates instead, on any page\n"
+        "      if (gymState.alertOnCountdownEnd && !freyaRestAlertsElsewhere) {\n        // Strongest built-in haptic",
+        'lamaral:watch:rest-alert')
+
+# Before the relative imports: 90_gym_ui puts its own lamaral import right after l10n, so both stay sorted.
+insert_before(GYMW, "import 'exercise_overview.dart';\n",
+              REST_IMPORT.format('gym') + "\n", 'lamaral:watch:rest-import-gym')
+replace(GYMW,
+        "            child: PageView(\n"
+        "              controller: _controller,\n"
+        "              children: children,\n"
+        "            ),\n",
+        "            // lamaral:watch:rest-alarm one rest-end vibration for gym mode, on any page\n"
+        "            child: freyaRestAlarm(\n"
+        "              PageView(\n"
+        "                controller: _controller,\n"
+        "                children: children,\n"
+        "              ),\n"
+        "            ),\n",
+        'lamaral:watch:rest-alarm')

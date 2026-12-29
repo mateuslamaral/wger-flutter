@@ -13,9 +13,10 @@ MENU = 'lib/features/routines/widgets/gym_mode/workout_menu.dart'
 NAV = 'lib/features/routines/widgets/gym_mode/navigation.dart'
 
 # U1 — Freya's log and rest pages replace upstream's; every other page type stays upstream's
-insert_before(GYM, "import 'exercise_overview.dart';\n",
-              "import 'package:wger/lamaral/gym_ui/freya_gym.dart'; // lamaral:gym_ui:import\n\n",
-              'lamaral:gym_ui:import')
+# Right after l10n (sorted ahead of 80_watch's lamaral/watch import, which sits before the relative imports)
+insert_after(GYM, "import 'package:wger/l10n/generated/app_localizations.dart';\n",
+             "import 'package:wger/lamaral/gym_ui/freya_gym.dart'; // lamaral:gym_ui:import\n",
+             'lamaral:gym_ui:import')
 insert_before(GYM, "        if (slotPage.type == SlotPageType.exerciseOverview) {\n",
               "        // lamaral:gym_ui:pages Freya log/rest pages (lib/lamaral/gym_ui)\n"
               "        final freyaPage = freyaGymPage(_controller, slotPage);\n"
