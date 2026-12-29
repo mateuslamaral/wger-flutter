@@ -318,6 +318,24 @@ class WatchCommandHandler {
     DateTime Function()? now,
   }) async {
     await writeWatchLinkPlan(paths, session);
+    // Open before its kept and held commands are read, so the scan's sweep never moves one of them meanwhile.
+    _openLinkSessions.add(session.sessionId);
+    try {
+      return await _open(session, gym, repo, ledger, paths, now);
+    } catch (_) {
+      _openLinkSessions.remove(session.sessionId);
+      rethrow;
+    }
+  }
+
+  static Future<WatchCommandHandler> _open(
+    WatchLinkSession session,
+    WatchLinkGym gym,
+    WorkoutLogRepository repo,
+    WatchLedger ledger,
+    WatchPaths paths,
+    DateTime Function()? now,
+  ) async {
     final last = await ledger.linkSeq(session.sessionId) ?? 0;
     final sequencer = WatchCommandSequencer(
       session.sessionId,
@@ -338,11 +356,13 @@ class WatchCommandHandler {
       if (h.sessionId != session.sessionId) {
         continue;
       }
-      if (await readHeldWatchCommand(paths, h) case WatchHeldOk(:final command)) {
+      // Only a set taken back leaves Revisar. One the sequence already passed (a set the plan lacked, held while the
+      // seq moved on) or one that doesn't fit the store stays there for him to decide on.
+      if (await readHeldWatchCommand(paths, h) case WatchHeldOk(
+        :final command,
+      ) when sequencer.admit(command) == WatchSeqAdmit.stored) {
         // On disk before it leaves Revisar (even when it is next), so a stop in between loses nothing.
-        if (sequencer.admit(command) == WatchSeqAdmit.stored) {
-          await _writeAhead(paths, command);
-        }
+        await _writeAhead(paths, command);
         await dropHeldWatchCommand(ledger, paths, h);
       }
     }
@@ -357,7 +377,6 @@ class WatchCommandHandler {
       serial,
       now ?? DateTime.now,
     );
-    _openLinkSessions.add(session.sessionId);
     // A kept command that is already next (its gap filled before the app stopped) applies now.
     await serial.run(h._applyReady);
     return h;
@@ -515,7 +534,18 @@ Future<bool> _holdForReview(
   final plan = session?.sets[command.setKey];
   final name = 'cmd-${command.sessionId}-${command.seq}.json';
   final file = File(p.join(paths.commands.path, name));
-  final held = await ledger.holdCommand(
+  if (await ledger.isHeld(command.sessionId, command.seq) && file.existsSync()) {
+    return false;
+  }
+  // The values first, then the row: a stop in between leaves a file without a row, which the next copy completes
+  // (and the logout wipe deletes), never a row Revisar can't show. A row without its file (older data) is filled in
+  // here too.
+  await paths.commands.create(recursive: true);
+  await _writeAtomic(
+    file,
+    jsonEncode({'command': command.toJson(), 'plan': plan?.toJson()}),
+  );
+  await ledger.holdCommand(
     WatchHeldCommand(
       sessionId: command.sessionId,
       seq: command.seq,
@@ -523,16 +553,6 @@ Future<bool> _holdForReview(
       payload: name,
       firstSeen: now,
     ),
-  );
-  // A known row without its file: the app stopped between the two. This copy fills the values in, so the set isn't
-  // lost when Revisar drops a row it can't show.
-  if (!held && file.existsSync()) {
-    return false;
-  }
-  await paths.commands.create(recursive: true);
-  await _writeAtomic(
-    file,
-    jsonEncode({'command': command.toJson(), 'plan': plan?.toJson()}),
   );
   _logger.info('watch link: late command ${command.seq} held for review');
   return true;
@@ -722,6 +742,17 @@ Future<int> wipeWatchLinkFor(WatchLedger ledger, WatchPaths paths, String owner)
     await dropHeldWatchCommand(ledger, paths, h);
   }
   await ledger.dropLinkDoneFor(owner);
+  // Values of a set whose row was never written (the app stopped in between): no row says whose they are, so they
+  // go too.
+  if (paths.commands.existsSync()) {
+    for (final f in paths.commands.listSync().whereType<File>()) {
+      final name = p.basename(f.path);
+      final m = RegExp(r'^cmd-(.+)-(\d+)\.json$').firstMatch(name);
+      if (m != null && !await ledger.isHeld(m.group(1)!, int.parse(m.group(2)!))) {
+        await f.delete();
+      }
+    }
+  }
   for (final f in await watchEventFiles(paths.cmdInbox)) {
     await f.delete();
   }

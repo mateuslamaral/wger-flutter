@@ -379,6 +379,30 @@ void main() {
       },
     );
 
+    test('a set the plan lacks stays in Revisar when its workout opens again', () async {
+      final h = await open();
+      expect(await h.handle(_log(1, '999:1')), [(1, WatchCommandOutcome.unknownSet)]);
+      expect(h.lastSeq, 1, reason: 'the sequence moves past it');
+      // The app restarts and gym mode opens the same workout again.
+      await open();
+      final held = await ledger.heldCommands(_owner);
+      expect(held.map((x) => x.seq), [1], reason: 'neither taken back nor decided on');
+      expect(File('${paths.commands.path}/${held.single.payload}').existsSync(), isTrue);
+    });
+
+    test(
+      'values whose row was never written (a stop in between) go with the logout wipe',
+      () async {
+        final h = await open();
+        await h.handle(_log(1, '999:1'));
+        final held = (await ledger.heldCommands(_owner)).single;
+        // As if the app had stopped after the values file and before the row.
+        await ledger.dropHeldCommand(held.sessionId, held.seq);
+        await wipeWatchLinkFor(ledger, paths, _owner);
+        expect(paths.commands.listSync().where((e) => e.path.contains('cmd-')), isEmpty);
+      },
+    );
+
     test('a seq decided on in Revisar is passed, so the ones after it still apply', () async {
       await ledger.markLinkDone(_sid, [2], _owner, now);
       final h = await open();
