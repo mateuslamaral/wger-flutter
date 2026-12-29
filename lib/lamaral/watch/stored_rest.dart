@@ -18,9 +18,10 @@
 
 // Freya (lamaral fork) — health runbooks/freya-phone-watch-interaction-REVIEW.md §4.2 and rank 9: gym mode's stored
 // rest, apart from the page on screen. 80_watch patches upstream gym state to hold one (`freyaRest`), set when a set
-// is logged under the shared rest rule ([watchRestRule]), moved by +30 s, cleared by Pular, saved with the workout.
-// The rest getters (`restStartedAt`/`restEndsAt`) read it first, so the notification and the Live Activity follow it
-// on any page; [FreyaRestAlarm] is the one rest-end vibration, on any gym-mode page.
+// is logged under the shared rest rule ([watchRestRule]) or a countdown page is reached with no rest running, moved
+// by +30 s, cleared by Pular, saved with the workout. The rest getters (`restStartedAt`/`restEndsAt`) read it first;
+// [FreyaRestAlarm] is the one rest-end vibration, on any gym-mode page. The notification and the Live Activity still
+// follow the countdown page on screen (they move to the stored rest in step 3b).
 
 import 'dart:async';
 import 'dart:convert';
@@ -31,6 +32,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
 import 'package:wger/core/shared_preferences.dart';
+import 'package:wger/features/routines/models/day_data.dart';
 import 'package:wger/features/routines/models/set_config_data.dart';
 import 'package:wger/features/routines/models/slot_data.dart';
 import 'package:wger/features/routines/providers/gym_state.dart';
@@ -104,22 +106,44 @@ bool freyaRoundContinues(SlotData slot, SetConfigData config) {
   return nr(i, config.slotEntryId) == nr(i + 1, next.slotEntryId);
 }
 
+/// Each set of [day] in gym mode's order, with its slot and its key on the link (`<slotEntryId>:<n>`, numbered per
+/// entry across the day, as gym mode's pages are).
+List<(SlotData, SetConfigData, String)> _setsOf(DayData day) {
+  final seen = <int, int>{};
+  return [
+    for (final slot in day.slots)
+      for (final c in slot.setConfigs)
+        (
+          slot,
+          c,
+          '${c.slotEntryId}:${seen.update(c.slotEntryId, (n) => n + 1, ifAbsent: () => 1)}',
+        ),
+  ];
+}
+
 /// The rest that follows logging [logPage] (shared rule: planned > 0, 0 = none, nothing planned = the default
-/// countdown when on, never inside a superset round), or null.
+/// countdown when on, never inside a superset round), or null. The round is found by set key in the current routine,
+/// not by the page's config object: gym mode opened again keeps its pages but loads the routine anew. As on the watch,
+/// the round goes on only while the next member is not logged yet (a round logged out of order rests).
 FreyaStoredRest? freyaRestAfter(GymModeState s, SlotPageEntry logPage, DateTime now) {
   final config = logPage.setConfigData;
   final setKey = RegExp(r'^log:(\d{1,10}:\d{1,4})$').firstMatch(logPage.key)?.group(1);
   if (config == null || setKey == null) {
     return null;
   }
-  final slot = s.routine.dayDataGym
-      .expand((d) => d.slots)
-      .where((sl) => sl.setConfigs.any((c) => identical(c, config)))
+  final day = s.routine.dayDataGym
+      .where((d) => d.iteration == s.iteration && d.day?.id == s.dayId)
       .firstOrNull;
+  final sets = day == null ? const <(SlotData, SetConfigData, String)>[] : _setsOf(day);
+  final i = sets.indexWhere((e) => e.$3 == setKey);
+  final inRound =
+      i >= 0 &&
+      freyaRoundContinues(sets[i].$1, sets[i].$2) &&
+      !s.progressOf('log:${sets[i + 1].$3}').done;
   final seconds = watchRestRule(
     planned: config.restTime?.round(),
     defaultSeconds: s.useCountdownBetweenSets ? s.countdownDuration.inSeconds : null,
-    insideSupersetRound: slot != null && freyaRoundContinues(slot, config),
+    insideSupersetRound: inRound,
   );
   return seconds == null
       ? null
@@ -128,6 +152,27 @@ FreyaStoredRest? freyaRestAfter(GymModeState s, SlotPageEntry logPage, DateTime 
           startedAt: now,
           total: Duration(seconds: seconds),
         );
+}
+
+/// The rest of the countdown page [page] (its timer from [startedAt]), when no stored rest is running at [now] and
+/// this one is: a countdown reached by swiping, without a logged set, then alerts and takes +30 s like any rest.
+FreyaStoredRest? freyaRestOfPage(
+  GymModeState s,
+  SlotPageEntry page,
+  DateTime startedAt,
+  DateTime now,
+) {
+  final setKey = RegExp(r'^timer:(\d{1,10}:\d{1,4})$').firstMatch(page.key)?.group(1);
+  final running = s.freyaRest;
+  if (setKey == null || (running != null && running.endsAt.isAfter(now))) {
+    return null;
+  }
+  final duration = s.restDurationFor(page);
+  if (duration == null) {
+    return null;
+  }
+  final rest = FreyaStoredRest(setKey: setKey, startedAt: startedAt, total: duration);
+  return rest.endsAt.isAfter(now) ? rest : null;
 }
 
 /// [s] with [rest] stored (null clears it).

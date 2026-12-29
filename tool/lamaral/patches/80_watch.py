@@ -19,9 +19,10 @@ append_file(PLUGIN, 'swift/watch/freya_watch_plugin.swift', 'lamaral:watch:plugi
 append_file(PLUGIN, 'swift/watch/freya_watch_intent.swift', 'lamaral:watch:intent', require_imports={'Flutter'})
 
 # WS — gym mode's stored rest (health review §4.2, rank 9; lib/lamaral/watch/stored_rest.dart). One rest apart from the
-# page on screen: set when a set is logged (shared rest rule), moved by +30 s, cleared by Pular, saved with the workout.
-# The rest getters read it first, so the notification and the Live Activity follow it on any page; one rest-end
-# vibration for the whole of gym mode replaces the two page-level ones; no timer page inside a superset round.
+# page on screen: set when a set is logged (shared rest rule) or a countdown page is reached with no rest running,
+# moved by +30 s, cleared by Pular, saved with the workout. The rest getters read it first (the notification and the
+# Live Activity move to it in step 3b); one rest-end vibration for the whole of gym mode replaces the two page-level
+# ones; no timer page inside a superset round.
 GS = 'lib/features/routines/providers/gym_state.dart'
 GN = 'lib/features/routines/providers/gym_state_notifier.dart'
 TIMER = 'lib/features/routines/widgets/gym_mode/timer.dart'
@@ -106,6 +107,17 @@ replace(GN,
         "      _saveProgress();\n"
         "    }\n",
         'lamaral:watch:rest-skip')
+replace(GN,
+        "    if (state.progressOf(key).timerStartedAt != null) {\n      return;\n    }\n",
+        "    // lamaral:watch:rest-page a countdown reached with no rest running becomes the stored rest (alarm, +30 s)\n"
+        "    final freyaNow = clock.now();\n"
+        "    final freyaStart = state.progressOf(key).timerStartedAt ?? freyaNow;\n"
+        "    if (freyaRestOfPage(state, slotPage, freyaStart, freyaNow) case final rest?) {\n"
+        "      state = state.copyWith(freyaRest: rest);\n"
+        "      _saveProgress();\n"
+        "    }\n"
+        "    if (state.progressOf(key).timerStartedAt != null) {\n      return;\n    }\n",
+        'lamaral:watch:rest-page')
 # Both writes are issued before the first await, as upstream's single write was: a clear() right after (finishing
 # the workout) then removes them, instead of a late save writing the old progress back.
 replace(GN,
@@ -134,7 +146,8 @@ replace(GN,
         "      progress: progress,\n    );\n\n    _logger.fine('Restored workout progress",
         "      progress: progress,\n    );\n"
         "    // lamaral:watch:rest-restore the stored rest of this workout, if it was saved\n"
-        "    state = freyaWithRest(state, await freyaLoadRest(saved.workoutStart));\n\n"
+        "    final freyaRest = await freyaLoadRest(saved.workoutStart);\n"
+        "    state = freyaWithRest(state, freyaRest);\n\n"
         "    _logger.fine('Restored workout progress",
         'lamaral:watch:rest-restore')
 

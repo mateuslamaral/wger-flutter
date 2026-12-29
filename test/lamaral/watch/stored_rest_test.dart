@@ -18,6 +18,8 @@
 
 // Gym mode's stored rest (80_watch WS patches + lib/lamaral/watch/stored_rest.dart), on the patched tree.
 
+import 'dart:async';
+
 import 'package:clock/clock.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -25,6 +27,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+import 'package:shared_preferences_platform_interface/types.dart';
 import 'package:wger/core/shared_preferences.dart';
 import 'package:wger/features/exercises/models/exercise.dart';
 import 'package:wger/features/routines/models/day.dart';
@@ -69,6 +72,21 @@ Routine _routine(List<SetConfigData> configs, {bool? superset}) => getTestRoutin
       ],
     ),
   ];
+
+/// In-memory prefs whose read of the saved rest waits for [gate] while it is set.
+final class _GatedPrefs extends InMemorySharedPreferencesAsync {
+  _GatedPrefs() : super.empty();
+
+  Completer<void>? gate;
+
+  @override
+  Future<String?> getString(String key, SharedPreferencesOptions options) async {
+    if (key == freyaStoredRestKey && gate != null) {
+      await gate!.future;
+    }
+    return super.getString(key, options);
+  }
+}
 
 void main() {
   final exercises = getTestExercises();
@@ -127,6 +145,36 @@ void main() {
       expect(notifier.state.freyaRest, isNull, reason: 'the round goes on: B next');
       log('log:2:1', t0);
       expect(notifier.state.freyaRest?.setKey, '2:1', reason: 'after the round');
+    });
+
+    test('a round logged out of order rests, as on the watch', () {
+      start([
+        _config(1, exercises[0]),
+        _config(2, exercises[1]),
+        _config(1, exercises[0]),
+        _config(2, exercises[1]),
+      ]);
+      log('log:2:1', t0);
+      log('log:1:1', t0.add(const Duration(seconds: 30)));
+      expect(
+        notifier.state.freyaRest?.setKey,
+        '1:1',
+        reason: 'B already logged: the round is over',
+      );
+    });
+
+    test('gym mode opened again (pages kept, the routine loaded anew) still sees the round', () {
+      List<SetConfigData> round() => [
+        _config(1, exercises[0]),
+        _config(2, exercises[1]),
+        _config(1, exercises[0]),
+        _config(2, exercises[1]),
+      ];
+      start(round());
+      // open() resuming the workout: a fresh copy of the routine, the old pages (and their config objects) stay
+      notifier.state = notifier.state.copyWith(routine: _routine(round()));
+      log('log:1:1', t0);
+      expect(notifier.state.freyaRest, isNull, reason: 'B next, inside the round');
     });
 
     test('an uneven superset: the extra set of one exercise rests as usual', () {
@@ -235,6 +283,13 @@ void main() {
       );
     });
 
+    test('a running rest is kept when another countdown page is reached', () {
+      start([_config(1, exercises[0]), _config(1, exercises[0])]);
+      log('log:1:1', clock.now());
+      notifier.setCurrentPage(notifier.state.pageIndexOf('timer:1:2')!);
+      expect(notifier.state.freyaRest?.setKey, '1:1');
+    });
+
     test('+30 s on its own timer page moves that page too', () {
       start([_config(1, exercises[0]), _config(1, exercises[0])]);
       log('log:1:1', t0);
@@ -265,6 +320,31 @@ void main() {
         await PreferenceHelper.asyncPref.getString(freyaStoredRestKey),
         isNull,
         reason: 'Pular clears it',
+      );
+    });
+
+    test('loading the saved rest keeps what changed meanwhile', () async {
+      final prefs = _GatedPrefs();
+      SharedPreferencesAsyncPlatform.instance = prefs;
+      start([_config(1, exercises[0]), _config(1, exercises[0])]);
+      // A rest from the countdown page (no logged row, so no log to read back on restoring)
+      notifier.setCurrentPage(notifier.state.pageIndexOf('timer:1:1')!);
+      await pumpEventQueue();
+      final saved = notifier.state.freyaRest;
+      expect(saved, isNotNull);
+      // Gym mode opened again from scratch: it restores the saved workout, the rest last.
+      final reopened = ProviderContainer.test();
+      reopened.listen(gymStateProvider, (_, _) {}); // kept alive across the awaits
+      final n2 = reopened.read(gymStateProvider.notifier);
+      prefs.gate = Completer<void>();
+      final opening = n2.open(_routine([_config(1, exercises[0]), _config(1, exercises[0])]), 1, 1);
+      await pumpEventQueue();
+      n2.state = n2.state.copyWith(countdownDuration: 77);
+      prefs.gate!.complete();
+      await opening;
+      expect(
+        (n2.state.countdownDuration, n2.state.freyaRest),
+        (const Duration(seconds: 77), saved),
       );
     });
   });
@@ -359,12 +439,47 @@ void main() {
       await pumpAlarm(tester);
       notifier.setCurrentPage(notifier.state.pageIndexOf('timer:1:1')!);
       await tester.pump();
-      expect(notifier.state.freyaRest, isNull);
+      expect(notifier.state.freyaRest?.setKey, '1:1', reason: 'the countdown became the rest');
       await tester.pump(const Duration(seconds: 59));
       expect(haptics, isEmpty);
       await tester.pump(const Duration(seconds: 2));
       expect(haptics, hasLength(1));
     });
+
+    testWidgets(
+      'an old rest, over, does not hide a countdown reached by swiping; +30 s moves that one',
+      (
+        tester,
+      ) async {
+        start([
+          _config(1, exercises[0], rest: 30),
+          _config(1, exercises[0], rest: 60),
+          _config(1, exercises[0]),
+        ]);
+        await pumpAlarm(tester);
+        log('log:1:1', clock.now());
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 31));
+        expect(haptics, hasLength(1), reason: 'the logged rest ended');
+        // Past set 2 without logging it, to its countdown.
+        notifier.setCurrentPage(notifier.state.pageIndexOf('timer:1:2')!);
+        await tester.pump();
+        expect(notifier.state.freyaRest?.setKey, '1:2');
+        await tester.pump(const Duration(seconds: 10));
+        notifier.extendRest(const Duration(seconds: 30));
+        await tester.pump();
+        final page = notifier.state.progressOf('timer:1:2').timerStartedAt!;
+        expect(
+          page.add(const Duration(seconds: 60)).isAtSameMomentAs(notifier.state.restEndsAt!),
+          isTrue,
+          reason: '+30 s moved this countdown, and its page with it',
+        );
+        await tester.pump(const Duration(seconds: 79));
+        expect(haptics, hasLength(1));
+        await tester.pump(const Duration(seconds: 2));
+        expect(haptics, hasLength(2), reason: 'its end alerts');
+      },
+    );
 
     testWidgets('a rest already over when gym mode opens does not buzz late', (tester) async {
       start([_config(1, exercises[0])]);
