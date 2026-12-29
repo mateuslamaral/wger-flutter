@@ -26,7 +26,9 @@ import 'package:drift/drift.dart' show Variable;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wger/database/powersync/database.dart';
 import 'package:wger/features/routines/models/session.dart';
+import 'package:wger/lamaral/watch/commands.dart';
 import 'package:wger/lamaral/watch/ledger.dart';
+import 'package:wger/lamaral/watch/link.dart';
 import 'package:wger/lamaral/watch/protocol.dart';
 import 'package:wger/lamaral/watch/review.dart';
 
@@ -792,5 +794,117 @@ void main() {
       );
       expect(args, isNot(contains('payload')), reason: args);
     }
+  });
+
+  group('late Together commands (health review §4.2): counted, wiped at logout, plans pruned', () {
+    const sid = '0193f1a2-7b00-7c3d-8e4f-1a2b3c4d5e6f';
+    const plan = WatchSetPlan(
+      slotEntryId: 102,
+      exerciseId: 45,
+      routineId: 3,
+      iteration: 2,
+      repetitionsUnitId: 1,
+      weightUnitId: 1,
+    );
+
+    Future<void> hold(String owner, String session) async {
+      await writeWatchLinkPlan(
+        env.paths,
+        WatchLinkSession(sessionId: session, owner: owner, sets: const {'102:2': plan}),
+      );
+      await holdLateWatchCommand(
+        ledger: env.ledger,
+        paths: env.paths,
+        owner: owner,
+        command: WatchLinkCommand.log(
+          sessionId: session,
+          seq: 1,
+          setKey: '102:2',
+          values: const WatchLinkValues(reps: 10, weight: 60, rir: null),
+        ),
+        now: env.now,
+      );
+    }
+
+    test('a held set counts in Revisar and in the logout warning', () async {
+      await hold(fixtureOwner, sid);
+      final imp = env.importer();
+      expect(await imp.reviewCount(fixtureOwner), 1);
+      expect((await imp.logoutCount(fixtureOwner)).sets, 1);
+      expect(await imp.reviewCount('8@3f2a9c1e'), 0);
+    });
+
+    test(
+      'a scan sends commands kept ahead by a handler that is gone to Revisar; they count at logout',
+      () async {
+        await writeWatchLinkPlan(
+          env.paths,
+          const WatchLinkSession(sessionId: sid, owner: fixtureOwner, sets: {'102:2': plan}),
+        );
+        File('${env.paths.commands.path}/ahead-$sid-4.json').writeAsStringSync(
+          encodeWatchLink(
+            const WatchLinkCommand.log(
+              sessionId: sid,
+              seq: 4,
+              setKey: '102:2',
+              values: WatchLinkValues(reps: 10, weight: 60, rir: null),
+            ),
+          ),
+        );
+        expect((await env.importer().logoutCount(fixtureOwner)).sets, 1);
+        await env.scan();
+        expect((await env.ledger.heldCommands(fixtureOwner)).map((h) => h.seq), [4]);
+        expect(env.names(env.paths.commands).where((n) => n.startsWith('ahead-')), isEmpty);
+        expect(
+          (await env.importer().logoutCount(fixtureOwner)).sets,
+          1,
+          reason: 'now as a held set, not twice',
+        );
+      },
+    );
+
+    test('logs queued for gym mode and not handled yet count in the logout warning', () async {
+      File('${env.paths.cmdInbox.path}/100-a.json').writeAsStringSync(
+        encodeWatchLink(
+          const WatchLinkCommand.log(
+            sessionId: sid,
+            seq: 2,
+            setKey: '102:2',
+            values: WatchLinkValues(reps: 10, weight: 60, rir: null),
+          ),
+        ),
+      );
+      File('${env.paths.cmdInbox.path}/200-b.json').writeAsStringSync(
+        encodeWatchLink(const WatchLinkCommand.pause(sessionId: sid, seq: 3, paused: true)),
+      );
+      expect((await env.importer().logoutCount(fixtureOwner)).sets, 1);
+    });
+
+    test("the logout wipe removes that account's held sets and plans, not another's", () async {
+      const other = '0193f1a2-7b00-7c3d-8e4f-000000000008';
+      await hold(fixtureOwner, sid);
+      await hold('8@3f2a9c1e', other);
+      await env.importer().wipeForLogout(fixtureOwner);
+      expect(await env.ledger.heldCommands(fixtureOwner), isEmpty);
+      expect(await env.ledger.heldCommands('8@3f2a9c1e'), hasLength(1));
+      expect(env.names(env.paths.commands), ['$other.plan.json', 'cmd-$other-1.json']);
+    });
+
+    test('an import scan prunes link plans older than 30 days', () async {
+      await writeWatchLinkPlan(
+        env.paths,
+        const WatchLinkSession(sessionId: sid, owner: fixtureOwner, sets: {}),
+      );
+      final f = File('${env.paths.commands.path}/$sid.plan.json');
+      f.setLastModifiedSync(env.now.subtract(const Duration(days: 31)));
+      await env.scan();
+      expect(f.existsSync(), isFalse);
+      await writeWatchLinkPlan(
+        env.paths,
+        const WatchLinkSession(sessionId: sid, owner: fixtureOwner, sets: {}),
+      );
+      await env.scan();
+      expect(f.existsSync(), isTrue, reason: 'a recent plan stays');
+    });
   });
 }

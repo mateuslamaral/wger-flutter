@@ -1,8 +1,9 @@
 import Foundation
 
-/// The phone half of the watch inbox (tool/lamaral/watch/PROTOCOL.md §6, security review W-F1/W-F2). Foundation
+/// The phone half of the watch inbox (tool/lamaral/watch/PROTOCOL.md §6, §8; security review W-F1/W-F2). Foundation
 /// only: host-tested by test/lamaral/watch/swift/inbox_test.swift. Writes each received event string as one file with
-/// temp file + atomic rename; never logs or parses the payload (W-F9).
+/// temp file + atomic rename; never logs or parses the payload (W-F9). Two folders: `inbox/` for the importer's
+/// events, `cmd_inbox/` for the watch's queued Together commands (gym mode's, never the importer's).
 struct FreyaWatchInbox {
   static let maxEventBytes = 16 * 1024
   static let maxFiles = 2000
@@ -10,29 +11,40 @@ struct FreyaWatchInbox {
 
   enum Outcome: Equatable { case written(URL), tooLarge, notEvent, full, failed }
 
+  /// v1 events (the importer's) or v2 `cmd` (PROTOCOL §8).
+  enum Kind { case events, commands }
+
   static let eventKinds: Set<String> = ["session_open", "log_upsert", "session_close"]
 
   /// W-F2 shape gate before anything reaches the disk: a top-level JSON object with an integer `v` and an event
   /// `kind`. The full strict parse stays in Dart.
-  static func looksLikeEvent(_ data: Data) -> Bool {
+  static func looksLikeEvent(_ data: Data) -> Bool { looksLike(data, .events) }
+
+  /// The same gate for a folder: events are `v` 1 with an event kind, commands `v` 2 with kind `cmd`.
+  static func looksLike(_ data: Data, _ kind: Kind) -> Bool {
     guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
           let v = obj["v"] as? NSNumber, CFNumberIsFloatType(v) == false, CFGetTypeID(v) != CFBooleanGetTypeID(),
-          let kind = obj["kind"] as? String else { return false }
-    return eventKinds.contains(kind)
+          let k = obj["kind"] as? String else { return false }
+    switch kind {
+    case .events: return eventKinds.contains(k)
+    case .commands: return v.intValue == 2 && k == "cmd"
+    }
   }
 
   /// `<Application Support>/freya_watch`
   let root: URL
-  var inbox: URL { root.appendingPathComponent("inbox", isDirectory: true) }
+  let kind: Kind
+  /// The folder this writer fills: `inbox/` or `cmd_inbox/`.
+  var inbox: URL { root.appendingPathComponent(kind == .events ? "inbox" : "cmd_inbox", isDirectory: true) }
   var now: () -> Date = Date.init
 
-  init(root: URL) { self.root = root }
+  init(root: URL, kind: Kind = .events) { self.root = root; self.kind = kind }
 
-  static func standard() -> FreyaWatchInbox? {
+  static func standard(_ kind: Kind = .events) -> FreyaWatchInbox? {
     guard let support = try? FileManager.default.url(
       for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
     else { return nil }
-    return FreyaWatchInbox(root: support.appendingPathComponent("freya_watch", isDirectory: true))
+    return FreyaWatchInbox(root: support.appendingPathComponent("freya_watch", isDirectory: true), kind: kind)
   }
 
   /// Creates `freya_watch/` and `inbox/`, excluded from backup (W-F1) before anything is written in them.
@@ -64,7 +76,7 @@ struct FreyaWatchInbox {
   func write(_ event: String) -> Outcome {
     let data = Data(event.utf8)
     guard data.count <= Self.maxEventBytes else { return .tooLarge }
-    guard Self.looksLikeEvent(data) else { return .notEvent }
+    guard Self.looksLike(data, kind) else { return .notEvent }
     do {
       try prepare()
       let fm = FileManager.default

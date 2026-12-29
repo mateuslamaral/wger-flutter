@@ -162,13 +162,21 @@ class _LedgerDb extends GeneratedDatabase {
   Iterable<DatabaseSchemaEntity> get allSchemaEntities => const [];
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) async {
-      for (final s in _schema) {
+      for (final s in [..._schema, ..._linkSchema]) {
         await customStatement(s);
+      }
+    },
+    // v2 (the live link, PROTOCOL §8): only new tables; every v1 row stays as it is.
+    onUpgrade: (m, from, to) async {
+      if (from < 2) {
+        for (final s in _linkSchema) {
+          await customStatement(s);
+        }
       }
     },
   );
@@ -213,6 +221,63 @@ const _schema = [
     phone_id TEXT NOT NULL,
     PRIMARY KEY (watch_id, phone_id))''',
 ];
+
+/// v2, the Together link (health review §4.2): ids, seqs, set keys and file names only, never values (plan §7.2).
+/// The importer never reads these: a command is not a watch event.
+const _linkSchema = [
+  // The last command applied per link session (survives a phone app restart; late copies at or below it are drops).
+  '''
+  CREATE TABLE IF NOT EXISTS link_seq (
+    session_id TEXT NOT NULL PRIMARY KEY,
+    last_seq INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL)''',
+  // The phone row each set key of a link session wrote (the same set logged twice stays one row).
+  '''
+  CREATE TABLE IF NOT EXISTS link_rows (
+    session_id TEXT NOT NULL,
+    set_key TEXT NOT NULL,
+    log_id TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (session_id, set_key))''',
+  // Seqs the user decided on in Revisar (kept or discarded): a later copy of one is a replay, an earlier seq that
+  // arrives after them is still new (only the seqs decided on are done, never everything below them).
+  '''
+  CREATE TABLE IF NOT EXISTS link_done (
+    session_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    owner TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (session_id, seq))''',
+  // Late commands waiting in Revisar; the command and its plan are in freya_watch/commands/<payload>.
+  '''
+  CREATE TABLE IF NOT EXISTS link_held (
+    session_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    owner TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    first_seen INTEGER NOT NULL,
+    PRIMARY KEY (session_id, seq))''',
+];
+
+/// A late Together command held for Revisar (health review §4.2, "Needs").
+@immutable
+class WatchHeldCommand {
+  const WatchHeldCommand({
+    required this.sessionId,
+    required this.seq,
+    required this.owner,
+    required this.payload,
+    required this.firstSeen,
+  });
+
+  final String sessionId;
+  final int seq;
+  final String owner;
+
+  /// File name in `freya_watch/commands/`.
+  final String payload;
+  final DateTime firstSeen;
+}
 
 /// Ids the phone exported to the watch for an owner (W-F3 referential check: the watch can only reference these).
 enum WatchRefKind {
@@ -408,6 +473,126 @@ class WatchLedger {
     return {for (final r in res) (r.read<String>('watch_id'), r.read<String>('phone_id'))};
   }
 
+  // --- the Together link (v2) ---------------------------------------------------------------------------------
+
+  /// The last command applied for a link session; null when none was.
+  Future<int?> linkSeq(String sessionId) async {
+    final r = await _db
+        .customSelect(
+          'SELECT last_seq FROM link_seq WHERE session_id = ?',
+          variables: [Variable(sessionId)],
+        )
+        .getSingleOrNull();
+    return r?.read<int>('last_seq');
+  }
+
+  /// Never lowers it.
+  Future<void> setLinkSeq(String sessionId, int seq, DateTime now) => _db.customStatement(
+    'INSERT INTO link_seq (session_id, last_seq, updated_at) VALUES (?, ?, ?) '
+    'ON CONFLICT(session_id) DO UPDATE SET last_seq = MAX(last_seq, excluded.last_seq), updated_at = excluded.updated_at',
+    [sessionId, seq, _ms(now)],
+  );
+
+  Future<String?> linkRow(String sessionId, String setKey) async {
+    final r = await _db
+        .customSelect(
+          'SELECT log_id FROM link_rows WHERE session_id = ? AND set_key = ?',
+          variables: [Variable(sessionId), Variable(setKey)],
+        )
+        .getSingleOrNull();
+    return r?.read<String>('log_id');
+  }
+
+  Future<void> setLinkRow(
+    String sessionId,
+    String setKey,
+    String logId,
+    DateTime now,
+  ) => _db.customStatement(
+    'INSERT OR REPLACE INTO link_rows (session_id, set_key, log_id, updated_at) VALUES (?, ?, ?, ?)',
+    [sessionId, setKey, logId, _ms(now)],
+  );
+
+  /// Whether it was new (a second copy of a held command is not held twice).
+  Future<bool> holdCommand(WatchHeldCommand c) async {
+    final known = await _db
+        .customSelect(
+          'SELECT 1 FROM link_held WHERE session_id = ? AND seq = ?',
+          variables: [Variable(c.sessionId), Variable(c.seq)],
+        )
+        .getSingleOrNull();
+    if (known != null) {
+      return false;
+    }
+    await _db.customStatement(
+      'INSERT INTO link_held (session_id, seq, owner, payload, first_seen) VALUES (?, ?, ?, ?, ?)',
+      [c.sessionId, c.seq, c.owner, c.payload, _ms(c.firstSeen)],
+    );
+    return true;
+  }
+
+  Future<bool> isHeld(String sessionId, int seq) async =>
+      await _db
+          .customSelect(
+            'SELECT 1 FROM link_held WHERE session_id = ? AND seq = ?',
+            variables: [Variable(sessionId), Variable(seq)],
+          )
+          .getSingleOrNull() !=
+      null;
+
+  Future<List<WatchHeldCommand>> heldCommands(String owner) async {
+    final res = await _db
+        .customSelect(
+          'SELECT * FROM link_held WHERE owner = ? ORDER BY first_seen, session_id, seq',
+          variables: [Variable(owner)],
+        )
+        .get();
+    return [
+      for (final r in res)
+        WatchHeldCommand(
+          sessionId: r.read<String>('session_id'),
+          seq: r.read<int>('seq'),
+          owner: r.read<String>('owner'),
+          payload: r.read<String>('payload'),
+          firstSeen: _at(r.read<int>('first_seen')),
+        ),
+    ];
+  }
+
+  /// [seqs] of [sessionId] were decided on in Revisar.
+  Future<void> markLinkDone(
+    String sessionId,
+    Iterable<int> seqs,
+    String owner,
+    DateTime now,
+  ) async {
+    for (final s in seqs) {
+      await _db.customStatement(
+        'INSERT OR REPLACE INTO link_done (session_id, seq, owner, updated_at) VALUES (?, ?, ?, ?)',
+        [sessionId, s, owner, _ms(now)],
+      );
+    }
+  }
+
+  Future<Set<int>> linkDone(String sessionId) async {
+    final res = await _db
+        .customSelect(
+          'SELECT seq FROM link_done WHERE session_id = ?',
+          variables: [Variable(sessionId)],
+        )
+        .get();
+    return {for (final r in res) r.read<int>('seq')};
+  }
+
+  /// Logout: the account's decided seqs go with its held commands.
+  Future<void> dropLinkDoneFor(String owner) =>
+      _db.customStatement('DELETE FROM link_done WHERE owner = ?', [owner]);
+
+  Future<void> dropHeldCommand(String sessionId, int seq) => _db.customStatement(
+    'DELETE FROM link_held WHERE session_id = ? AND seq = ?',
+    [sessionId, seq],
+  );
+
   // --- maintenance ----------------------------------------------------------------------------------------------
 
   /// Final rows (and refs/owners) untouched for 180 days are pruned (plan §3.3.7). Non-final rows are never
@@ -427,6 +612,8 @@ class WatchLedger {
       await _db.customStatement('DELETE FROM dup_kept WHERE watch_id = ?', [id]);
     }
     await _db.customStatement('DELETE FROM refs WHERE updated_at < ?', [cut]);
+    await _db.customStatement('DELETE FROM link_seq WHERE updated_at < ?', [cut]);
+    await _db.customStatement('DELETE FROM link_rows WHERE updated_at < ?', [cut]);
     await _db.customStatement('DELETE FROM owners WHERE updated_at < ?', [cut]);
     return gone.length;
   }

@@ -51,6 +51,24 @@ class WatchDeviceStatus {
 /// `startWatchApp`'s answer (8 s timeout natively → [unavailable]).
 enum WatchStartResult { started, unavailable, notInstalled }
 
+/// Why a v2 link message got no reply (PROTOCOL §8). The caller shows it and resends; nothing is queued.
+enum WatchLinkSendError { unreachable, timeout, badReply, failed, unavailable }
+
+/// `sendLink`'s answer: exactly one of [reply] / [error].
+@immutable
+class WatchLinkSendResult {
+  const WatchLinkSendResult.reply(String this.reply) : error = null;
+
+  const WatchLinkSendResult.error(WatchLinkSendError this.error) : reply = null;
+
+  /// The watch's reply (one v2 string, not yet parsed).
+  final String? reply;
+  final WatchLinkSendError? error;
+}
+
+/// Answers one v2 message from the watch with one v2 string, or null for no answer.
+typedef WatchLinkHandler = Future<String?> Function(String json);
+
 /// The native bridge (FreyaWatchBridge). Every call maps errors to results; nothing here throws.
 class FreyaWatchChannel {
   FreyaWatchChannel({MethodChannel? channel})
@@ -58,21 +76,66 @@ class FreyaWatchChannel {
 
   final MethodChannel _channel;
   final _inbox = StreamController<void>.broadcast();
+  final _commands = StreamController<void>.broadcast();
+  WatchLinkHandler? _link;
   bool _handlerSet = false;
+
+  void _ensureHandler() {
+    if (_handlerSet) {
+      return;
+    }
+    _handlerSet = true;
+    _channel.setMethodCallHandler((call) async {
+      switch (call.method) {
+        case 'inboxChanged':
+          _inbox.add(null);
+        case 'commandsChanged':
+          _commands.add(null);
+        case 'linkMessage':
+          final json = call.arguments;
+          final handler = _link;
+          return json is String && handler != null ? handler(json) : null;
+      }
+      return null;
+    });
+  }
 
   /// Fires on native `inboxChanged` (a file was written). Without an engine native doesn't call; Dart finds the
   /// files on its next start/resume scan.
   Stream<void> get inboxChanged {
-    if (!_handlerSet) {
-      _handlerSet = true;
-      _channel.setMethodCallHandler((call) async {
-        if (call.method == 'inboxChanged') {
-          _inbox.add(null);
-        }
-        return null;
+    _ensureHandler();
+    return _inbox.stream;
+  }
+
+  /// PROTOCOL §8: native wrote a queued Together command (`freya_watch/cmd_inbox/`).
+  Stream<void> get commandsChanged {
+    _ensureHandler();
+    return _commands.stream;
+  }
+
+  /// PROTOCOL §8: who answers the watch's v2 messages (`status`, Together `cmd`); null = no answer.
+  void onLinkMessage(WatchLinkHandler? handler) {
+    _ensureHandler();
+    _link = handler;
+  }
+
+  /// PROTOCOL §8: one v2 message to the watch by `sendMessage`, with its reply (≤ 3 s natively). Never throws.
+  Future<WatchLinkSendResult> sendLink(String json) async {
+    try {
+      final r = await _channel.invokeMethod<String>('sendLink', json);
+      return r == null
+          ? const WatchLinkSendResult.error(WatchLinkSendError.badReply)
+          : WatchLinkSendResult.reply(r);
+    } on MissingPluginException {
+      return const WatchLinkSendResult.error(WatchLinkSendError.unavailable);
+    } on PlatformException catch (e) {
+      return WatchLinkSendResult.error(switch (e.code) {
+        'UNREACHABLE' => WatchLinkSendError.unreachable,
+        'TIMEOUT' => WatchLinkSendError.timeout,
+        'BAD_REPLY' => WatchLinkSendError.badReply,
+        _ => WatchLinkSendError.failed,
       });
     }
-    return _inbox.stream;
   }
 
   Future<WatchDeviceStatus> status() async {
@@ -136,7 +199,9 @@ class FreyaWatchChannel {
     if (_handlerSet) {
       _channel.setMethodCallHandler(null);
     }
+    _link = null;
     unawaited(_inbox.close());
+    unawaited(_commands.close());
   }
 }
 

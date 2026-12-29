@@ -1,0 +1,11 @@
+[
+  {"fixture": "link_cmd_skip_rest", "from": "\"seq\":6", "to": "\"seq\":6.0", "accept": false},
+  {"fixture": "link_cmd_skip_rest", "from": "\"seq\":6", "to": "\"seq\":6e0", "accept": false},
+  {"fixture": "link_cmd_skip_rest", "from": "\"rest\":1797509250123", "to": "\"rest\":1797509250123.0", "accept": false},
+  {"fixture": "link_live_active", "from": "\"v\":2", "to": "\"v\":2.0", "accept": false},
+  {"fixture": "link_live_active", "from": "\"lastSeq\":4", "to": "\"lastSeq\":4.0", "accept": false},
+  {"fixture": "link_live_active", "from": "\"total\":90", "to": "\"total\":90.0", "accept": false},
+  {"fixture": "link_live_active", "from": "\"iteration\":2", "to": "\"iteration\":2.0", "accept": false},
+  {"fixture": "link_live_active", "from": "\"reps\":10", "to": "\"reps\":10.0", "accept": true},
+  {"fixture": "link_live_active", "from": "\"setKey\":\"102:2\"", "to": "\"setKey\":\"102:2\\n\"", "accept": false}
+]

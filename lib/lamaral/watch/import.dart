@@ -30,8 +30,10 @@ import 'package:path/path.dart' as p;
 import 'package:wger/database/powersync/database.dart';
 import 'package:wger/features/routines/models/log.dart';
 import 'package:wger/features/routines/models/session.dart';
+import 'package:wger/lamaral/watch/commands.dart';
 import 'package:wger/lamaral/watch/export.dart';
 import 'package:wger/lamaral/watch/ledger.dart';
+import 'package:wger/lamaral/watch/link.dart';
 import 'package:wger/lamaral/watch/paths.dart';
 import 'package:wger/lamaral/watch/protocol.dart';
 
@@ -283,6 +285,10 @@ class WatchImporter {
       }
     }
     await ledger.prune(now);
+    if (owner != null) {
+      await sweepWatchLinkAhead(ledger, paths, owner, now);
+    }
+    await pruneWatchLinkPlans(paths, now);
     if (report.changed || report.failed > 0) {
       _logger.info(
         'watch import: ${report.imported} imported, ${report.review} to review, ${report.skipped} skipped, '
@@ -846,6 +852,7 @@ class WatchImporter {
       states: {WatchLedgerState.rejected, WatchLedgerState.review},
     );
     return held.length +
+        (await ledger.heldCommands(owner)).length +
         (await watchEventFiles(paths.quarantine)).length +
         await newerVersionCount(owner);
   }
@@ -924,6 +931,20 @@ class WatchImporter {
         sets.add('file:${p.basename(f.path)}');
       }
     }
+    // Late Together commands waiting in Revisar (sets the phone never wrote).
+    for (final h in await ledger.heldCommands(owner)) {
+      sets.add('cmd:${h.sessionId}:${h.seq}');
+    }
+    for (final c in await aheadWatchLogs(paths)) {
+      sets.add('queued:${c.sessionId}:${c.seq}');
+    }
+    // Watch logs queued for gym mode and not handled yet: the wipe deletes them too.
+    for (final f in await watchEventFiles(paths.cmdInbox)) {
+      final c = parseWatchLink(await _read(f) ?? '').message;
+      if (c is WatchLinkCommand && c.op == WatchLinkOp.log) {
+        sets.add('queued:${c.sessionId}:${c.seq}');
+      }
+    }
     return WatchLogoutCount(
       sets: sets.length,
       sessions: sessions.length,
@@ -974,6 +995,7 @@ class WatchImporter {
   /// owner-mismatch hold) are kept.
   Future<void> wipeForLogout(String owner) async {
     final now = this.now;
+    await wipeWatchLinkFor(ledger, paths, owner);
     for (final d in [paths.inbox, paths.imported, paths.quarantine]) {
       for (final f in await watchEventFiles(d)) {
         final text = await _read(f);

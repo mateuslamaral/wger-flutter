@@ -27,6 +27,22 @@ enum InboxTest {
                 "{\"v\":true,\"kind\":\"log_upsert\"}", "{\"v\":1,\"kind\":\"copy\"}", "not json"] {
       check(FreyaWatchInbox.looksLikeEvent(Data(bad.utf8)) == false, "IN7 rejects \(bad)")
     }
+    // PROTOCOL §8: the watch's queued Together commands (`freya_cmd`) go to their own folder, never the importer's.
+    var cmds = FreyaWatchInbox(root: root.appendingPathComponent("freya_watch"), kind: .commands)
+    cmds.now = { Date(timeIntervalSince1970: 1_766_000_001) }
+    let cmd = "{\"v\":2,\"kind\":\"cmd\"}"
+    if case .written(let url)? = Optional(cmds.write(cmd)) {
+      check(url.deletingLastPathComponent().lastPathComponent == "cmd_inbox", "IN8 commands in cmd_inbox")
+      check(url.lastPathComponent.hasPrefix("1766000001000-"), "IN8 name")
+    } else { check(false, "IN8 command written") }
+    check(cmds.write(ev) == .notEvent, "IN9 an event is not a command")
+    check(inbox.write(cmd) == .notEvent, "IN9 a command is not an event")
+    check(cmds.write(String(repeating: "x", count: FreyaWatchInbox.maxEventBytes + 1)) == .tooLarge, "IN10 16 KiB cap")
+    for bad in ["{\"v\":1,\"kind\":\"cmd\"}", "{\"v\":2.5,\"kind\":\"cmd\"}", "{\"v\":2,\"kind\":\"live\"}"] {
+      check(FreyaWatchInbox.looksLike(Data(bad.utf8), .commands) == false, "IN11 rejects \(bad)")
+    }
+    let excludedRoot = (try? cmds.root.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) ?? nil
+    check(excludedRoot == true, "IN12 same excluded root (W-F1)")
     print("inbox: \(failures) failures")
     exit(failures == 0 ? 0 : 1)
   }

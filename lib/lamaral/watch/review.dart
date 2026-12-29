@@ -22,17 +22,21 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:clock/clock.dart';
-import 'package:drift/drift.dart' show OrderingTerm;
+import 'package:drift/drift.dart' show OrderingTerm, Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:powersync/powersync.dart' as ps;
+import 'package:wger/database/powersync/database.dart';
 import 'package:wger/features/exercises/providers/exercises_notifier.dart';
 import 'package:wger/features/routines/models/log.dart';
 import 'package:wger/features/routines/models/session.dart';
 import 'package:wger/lamaral/strings.dart';
+import 'package:wger/lamaral/watch/commands.dart';
 import 'package:wger/lamaral/watch/export_sync.dart';
 import 'package:wger/lamaral/watch/import.dart';
 import 'package:wger/lamaral/watch/ledger.dart';
+import 'package:wger/lamaral/watch/link.dart';
 import 'package:wger/lamaral/watch/paths.dart';
 import 'package:wger/lamaral/watch/protocol.dart';
 import 'package:wger/lamaral/watch/strings.dart';
@@ -117,6 +121,31 @@ final class WatchQuarantineItem extends WatchReviewItem {
 
   final String fileName;
   final DateTime? receivedAt;
+}
+
+/// A set logged on the watch in a Together workout that reached the phone after the phone finished it (health review
+/// §4.2, "Commands that arrive after the phone finished"). Nothing was written for it.
+final class WatchLateCommandItem extends WatchReviewItem {
+  const WatchLateCommandItem(
+    this.held,
+    this.setKey,
+    this.values,
+    this.plan, {
+    this.older = const [],
+  });
+
+  /// The newest late edit of this set; [older] are earlier ones of the same set, which go with it.
+  final WatchHeldCommand held;
+  final List<WatchHeldCommand> older;
+
+  /// Null when the payload can't be read now: shown, only Descartar.
+  final String? setKey;
+  final WatchLinkValues? values;
+
+  /// The set as planned when the workout started; null when that plan is gone (then it can only be discarded).
+  final WatchSetPlan? plan;
+
+  bool get canKeep => plan != null && values != null && setKey != null;
 }
 
 final class WatchDuplicateItem extends WatchReviewItem {
@@ -212,6 +241,40 @@ Future<List<WatchReviewItem>> loadWatchReview(WatchImporter imp, String owner) a
       ),
     );
   }
+  // Several late edits of one set are one item, its newest values (one set → one row).
+  final late = <String, (WatchHeldCommand, WatchHeldOk)>{};
+  final older = <String, List<WatchHeldCommand>>{};
+  for (final h in await imp.ledger.heldCommands(owner)) {
+    switch (await readHeldWatchCommand(imp.paths, h)) {
+      case WatchHeldMissing():
+        // A row without its file (a crash before the file was written): nothing to show or keep.
+        await dropHeldWatchCommand(imp.ledger, imp.paths, h);
+      case WatchHeldUnreadable():
+        items.add(WatchLateCommandItem(h, null, null, null));
+      case final WatchHeldOk ok:
+        final key = '${h.sessionId}|${ok.command.setKey}';
+        final prev = late[key];
+        if (prev == null || h.seq > prev.$1.seq) {
+          if (prev != null) {
+            (older[key] ??= []).add(prev.$1);
+          }
+          late[key] = (h, ok);
+        } else {
+          (older[key] ??= []).add(h);
+        }
+    }
+  }
+  for (final MapEntry(:key, value: (h, ok)) in late.entries) {
+    items.add(
+      WatchLateCommandItem(
+        h,
+        ok.command.setKey,
+        ok.command.values,
+        ok.plan,
+        older: older[key] ?? const [],
+      ),
+    );
+  }
   final newer = await imp.newerVersionCount(owner);
   if (newer > 0) {
     items.add(WatchNewerVersionItem(newer));
@@ -273,6 +336,106 @@ Future<void> watchActCopyToToday(WatchImporter imp, WatchHeldItem item) async {
   });
   await imp.resolve(item.row.id);
 }
+
+/// Late command `Manter`. When the phone already has a row for this set (the watch logged it live, this is a later
+/// edit), that row takes the new values; otherwise a new row from the set's plan goes into the workout it belongs
+/// to, or the session of that day. Dated when the command was held (the command carries no time of its own).
+Future<void> watchActKeepLateCommand(WatchImporter imp, WatchLateCommandItem item) async {
+  final plan = item.plan;
+  final values = item.values;
+  if (plan == null || values == null || item.setKey == null) {
+    return;
+  }
+  final db = imp.db;
+  final at = item.held.firstSeen;
+  final known = await imp.ledger.linkRow(item.held.sessionId, item.setKey!);
+  await db.transaction(() async {
+    final row = known == null
+        ? null
+        : await (db.select(db.workoutLogTable)..where((t) => t.id.equals(known))).getSingleOrNull();
+    if (row != null) {
+      await (db.update(db.workoutLogTable)..where((t) => t.id.equals(known!))).write(
+        WorkoutLogTableCompanion(
+          repetitions: Value(values.reps?.toDouble()),
+          weight: Value(values.weight?.toDouble()),
+          rir: Value(values.rir?.toDouble()),
+        ),
+      );
+      return;
+    }
+    final session = await (db.select(
+      db.workoutSessionTable,
+    )..where((t) => t.id.equals(item.held.sessionId))).getSingleOrNull();
+    final routineId = plan.routineId == null ? null : await _routineIfKnown(db, plan.routineId!);
+    final sessionId =
+        session?.id ??
+        await _sessionOfDay(db, at, routineId, routineId == null ? null : plan.dayId);
+    // Recorded as this set's row (one set → one row): a later late edit of it updates this row.
+    final id = known ?? ps.uuid.v7();
+    await imp.ledger.setLinkRow(item.held.sessionId, item.setKey!, id, clock.now());
+    final log = plan.toLog(sessionId: sessionId, values: values, date: at)..id = id;
+    if (routineId == null) {
+      log.routineId = null;
+    }
+    await db.into(db.workoutLogTable).insert(log.toCompanion());
+  });
+  await _dropLate(imp, item);
+}
+
+Future<int?> _routineIfKnown(DriftPowersyncDatabase db, int routineId) async =>
+    await (db.select(db.routineTable)..where((t) => t.id.equals(routineId))).getSingleOrNull() ==
+        null
+    ? null
+    : routineId;
+
+/// A session that started on [at]'s calendar day (local), preferring one of [routineId]; else a new one.
+Future<String> _sessionOfDay(
+  DriftPowersyncDatabase db,
+  DateTime at,
+  int? routineId,
+  int? dayId,
+) async {
+  final local = at.toLocal();
+  final dayStart = DateTime(local.year, local.month, local.day);
+  final nextDay = DateTime(local.year, local.month, local.day + 1);
+  // The start column has a converter, so the day is filtered here; Revisar is rare and the table small.
+  final onDay = [
+    for (final s in await (db.select(
+      db.workoutSessionTable,
+    )..orderBy([(t) => OrderingTerm.desc(t.datetimeStart)])).get())
+      if (!s.datetimeStart.toLocal().isBefore(dayStart) &&
+          s.datetimeStart.toLocal().isBefore(nextDay))
+        s,
+  ];
+  final pick = onDay.where((s) => s.routineId == routineId).firstOrNull ?? onDay.firstOrNull;
+  if (pick != null) {
+    return pick.id!;
+  }
+  final created = await db
+      .into(db.workoutSessionTable)
+      .insertReturning(
+        WorkoutSession(routineId: routineId, dayId: dayId, datetimeStart: at).toCompanion(),
+      );
+  return created.id!;
+}
+
+/// Resolved: exactly these seqs are done, so a later copy of one (the watch's queued copy) is a replay, never a
+/// second item. An earlier seq still on its way is not decided on: it stays new and is held when it arrives.
+Future<void> _dropLate(WatchImporter imp, WatchLateCommandItem item) async {
+  final all = [item.held, ...item.older];
+  await imp.ledger.markLinkDone(
+    item.held.sessionId,
+    all.map((h) => h.seq),
+    item.held.owner,
+    clock.now(),
+  );
+  for (final h in all) {
+    await dropHeldWatchCommand(imp.ledger, imp.paths, h);
+  }
+}
+
+Future<void> watchActDiscardLateCommand(WatchImporter imp, WatchLateCommandItem item) =>
+    _dropLate(imp, item);
 
 Future<void> watchActDiscardQuarantine(WatchImporter imp, WatchQuarantineItem item) async {
   final f = File(p.join(imp.paths.quarantine.path, item.fileName));
@@ -337,9 +500,11 @@ class _WatchReviewScreenState extends ConsumerState<WatchReviewScreen> {
     return n.isEmpty ? '#$id' : n;
   }
 
-  String _setText(WatchLogRec l) {
+  String _setText(WatchLogRec l) => _valuesText(l.repetitions, l.weight);
+
+  String _valuesText(num? reps, num? weight) {
     String f(num? v) => v == null ? '–' : (v == v.roundToDouble() ? '${v.toInt()}' : '$v');
-    return '${f(l.repetitions)} × ${f(l.weight)}';
+    return '${f(reps)} × ${f(weight)}';
   }
 
   @override
@@ -417,6 +582,37 @@ class _WatchReviewScreenState extends ConsumerState<WatchReviewScreen> {
         );
       case WatchNewerVersionItem():
         return Card(child: ListTile(title: Text(watchNewerVersion(pt, it.count))));
+      case WatchLateCommandItem():
+        final plan = it.plan;
+        final values = it.values;
+        final set = values == null ? watchUnreadable(pt) : _valuesText(values.reps, values.weight);
+        final name = plan == null ? null : _exerciseName(plan.exerciseId, pt);
+        return Card(
+          key: ValueKey('watch-review-cmd-${it.held.sessionId}-${it.held.seq}'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ListTile(
+                title: Text(watchLateCommandTitle(pt)),
+                subtitle: Text([watchWhen(it.held.firstSeen), ?name, set].join(' · ')),
+              ),
+              OverflowBar(
+                alignment: MainAxisAlignment.end,
+                children: [
+                  if (it.canKeep)
+                    TextButton(
+                      onPressed: () => unawaited(_act((imp) => watchActKeepLateCommand(imp, it))),
+                      child: Text(watchKeep(pt)),
+                    ),
+                  TextButton(
+                    onPressed: () => unawaited(_act((imp) => watchActDiscardLateCommand(imp, it))),
+                    child: Text(watchDiscard(pt)),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
       case WatchDuplicateItem():
         final name = _exerciseName(it.watch.exerciseId, pt);
         return Card(
