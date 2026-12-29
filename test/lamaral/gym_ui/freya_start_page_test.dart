@@ -212,6 +212,25 @@ void main() {
       expect(find.byType(FreyaSetDot), findsNWidgets(sets().length));
     });
 
+    at('a day without exercises: zeros, no list, and starting goes to the end page', (
+      tester,
+    ) async {
+      final routine = getTestRoutine();
+      routine.dayData.first.slots = [];
+      routine.dayDataGym.first.slots = [];
+      await open(tester, routine: routine);
+      expect(tester.takeException(), isNull);
+      expect(find.text('first day'), findsOneWidget);
+      expect(find.bySemanticsLabel('Exercícios, 0'), findsOneWidget);
+      expect(find.bySemanticsLabel('Séries, 0'), findsOneWidget);
+      expect(find.byType(FreyaSetDot), findsNothing);
+      expect(find.textContaining('feitas'), findsNothing);
+      await tester.tap(find.text('Começar treino'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(gym().state.currentPage, gym().state.pageIndexOf('session'));
+    });
+
     at('Terminar treino is in the menu', (tester) async {
       await open(tester, done: 1);
       await tester.tap(find.byIcon(Icons.more_horiz_rounded));
