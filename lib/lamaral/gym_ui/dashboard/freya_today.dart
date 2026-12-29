@@ -18,12 +18,14 @@
 
 // What the Dashboard's first card says: which workout today is, or how it stands. Plain data, no widgets.
 
+import 'dart:math';
+
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
-import 'package:wger/features/routines/models/day.dart';
 import 'package:wger/features/routines/models/day_data.dart';
 import 'package:wger/features/routines/models/routine.dart';
 import 'package:wger/features/routines/models/session.dart';
+import 'package:wger/features/routines/models/workout_progress.dart';
 import 'package:wger/features/routines/providers/gym_state.dart';
 import 'package:wger/lamaral/reminders/calendar.dart';
 
@@ -46,24 +48,31 @@ class FreyaTodayPlanned extends FreyaToday {
   final Duration? last;
 }
 
-/// A workout is running, on whichever day of the routine it was begun.
+/// A workout is running, on whichever day of whichever routine it was begun.
 class FreyaTodayOpen extends FreyaToday {
   const FreyaTodayOpen({
-    required this.routineId,
-    required this.day,
-    required this.iteration,
+    required this.name,
     required this.done,
-    required this.total,
     required this.start,
+    this.total,
+    this.open,
+    this.resumes = false,
     super.next,
   });
 
-  final int routineId;
-  final Day day;
-  final int iteration;
+  final String? name;
   final int done;
-  final int total;
+
+  /// Null when the workout's plan isn't known here.
+  final int? total;
   final DateTime start;
+
+  /// Where gym mode opens it; null when its routine or day is gone or not loaded.
+  final ({int routineId, int dayId, int iteration})? open;
+
+  /// Gym mode has its progress and goes on where it was left. False for one begun elsewhere (the Watch, the web) or
+  /// left without an end: gym mode would show its sets as not done.
+  final bool resumes;
 }
 
 /// Trained today; [name] is null for a workout outside the routine.
@@ -98,69 +107,97 @@ bool isTrainingDay(DayData d) => d.day?.id != null && !d.day!.isRest;
   return (exercises: configs.map((c) => c.exerciseId).toSet().length, sets: configs.length);
 }
 
-/// [today] is date-only UTC, in the owner's [zone] like the server's days and the calendar.
+/// The routine of [today], as the reminders pick it: the newest one starts later when the next program already exists.
+Routine? freyaRoutineOf(List<Routine> routines, DateTime today) =>
+    activeRoutineOn(routines, today) ?? routines.firstOrNull;
+
+/// A session the first set created and nothing has ended yet. After [sessionMaxDuration] it is just one without an end.
+bool freyaIsOpen(WorkoutSession s, DateTime now) =>
+    s.datetimeEnd == null &&
+    s.logs.isNotEmpty &&
+    now.difference(s.datetimeStart) <= sessionMaxDuration;
+
+/// [routine] is today's, one of [routines]; [stored] is gym mode's progress from before a restart. [today] is date-only
+/// UTC, in the owner's [zone] like the server's days and the calendar.
 FreyaToday freyaTodayOf({
   required Routine routine,
+  required List<Routine> routines,
   required List<WorkoutSession> sessions,
   required GymModeState gym,
+  required WorkoutProgress? stored,
   required DateTime now,
   required DateTime today,
   required String? zone,
 }) {
   final days = routine.dayData.sortedBy((d) => dateOnly(d.date));
   final next = days.firstWhereOrNull((d) => dateOnly(d.date).isAfter(today) && isTrainingDay(d));
+  final all = {routine, ...routines};
+  // Only in a routine that is still there and still has the day.
+  (Routine, DayData)? plan(int? dayId, int? iteration, {int? routineId}) {
+    for (final r in all.where((r) => routineId == null || r.id == routineId)) {
+      final data = r.dayDataGym.firstWhereOrNull(
+        (d) => d.iteration == iteration && d.day?.id == dayId && isTrainingDay(d),
+      );
+      if (r.id != null && data != null) {
+        return (r, data);
+      }
+    }
+    return null;
+  }
 
-  // Running in this app.
-  if (gym.isInitialized && gym.routine.id != null && !gym.validUntil.isBefore(now)) {
+  // Gym mode has it, in memory or stored: it goes on where it was left.
+  if (gym.isInitialized && !gym.validUntil.isBefore(now)) {
     final sets = gym.pages.expand((p) => p.slotPages).where((p) => p.type == SlotPageType.log);
     final done = sets.where((s) => gym.progressOf(s.key).done).length;
-    final day = gym.routine.dayDataGym
-        .firstWhereOrNull((d) => d.iteration == gym.iteration && d.day?.id == gym.dayId)
-        ?.day;
-    if (done > 0 && day != null) {
+    final found = plan(gym.dayId, gym.iteration, routineId: gym.routine.id);
+    if (done > 0 && found != null) {
       return FreyaTodayOpen(
-        routineId: gym.routine.id!,
-        day: day,
-        iteration: gym.iteration,
+        name: found.$2.day!.nameWithType,
         done: done,
         total: sets.length,
         start: gym.workoutStart,
+        open: (routineId: found.$1.id!, dayId: gym.dayId, iteration: gym.iteration),
+        resumes: true,
+        next: next,
+      );
+    }
+  }
+  if (stored != null && !stored.validUntil.isBefore(now)) {
+    final done = stored.pages.values.where((p) => p.done).length;
+    final found = plan(stored.dayId, stored.iteration);
+    if (done > 0 && found != null) {
+      return FreyaTodayOpen(
+        name: found.$2.day!.nameWithType,
+        done: done,
+        total: max(done, freyaDaySize(found.$1, found.$2).sets),
+        start: stored.workoutStart,
+        open: (routineId: found.$1.id!, dayId: stored.dayId, iteration: stored.iteration),
+        resumes: true,
         next: next,
       );
     }
   }
 
-  // The first set creates the session, only the end page gives it an end: one without is a workout iOS closed the app
-  // on. Gym mode restores it, so it must not count as done.
   final newestFirst = sessions.sorted((a, b) => b.datetimeStart.compareTo(a.datetimeStart));
-  bool isOpen(WorkoutSession s) =>
-      s.datetimeEnd == null &&
-      s.logs.isNotEmpty &&
-      now.difference(s.datetimeStart) <= sessionMaxDuration;
-  final open = newestFirst.firstWhereOrNull((s) => isOpen(s) && s.routineId == routine.id);
+  final open = newestFirst.firstWhereOrNull((s) => freyaIsOpen(s, now));
   if (open != null) {
-    final iteration = routine.getIteration(date: open.localDayIn(zone)) ?? 1;
-    final data = routine.dayDataGym.firstWhereOrNull(
-      (d) => d.iteration == iteration && d.day?.id == open.dayId && isTrainingDay(d),
+    final own = all.firstWhereOrNull((r) => r.id != null && r.id == open.routineId);
+    final iteration = own?.getIteration(date: open.localDayIn(zone)) ?? 1;
+    final found = own == null ? null : plan(open.dayId, iteration, routineId: own.id);
+    return FreyaTodayOpen(
+      name: freyaSessionDayName(open, all),
+      done: open.logs.length,
+      total: found == null ? null : max(open.logs.length, freyaDaySize(own!, found.$2).sets),
+      start: open.datetimeStart,
+      open: found == null ? null : (routineId: own!.id!, dayId: open.dayId!, iteration: iteration),
+      next: next,
     );
-    if (data != null) {
-      final total = freyaDaySize(routine, data).sets;
-      return FreyaTodayOpen(
-        routineId: routine.id!,
-        day: data.day!,
-        iteration: iteration,
-        done: open.logs.length,
-        total: open.logs.length > total ? open.logs.length : total,
-        start: open.datetimeStart,
-        next: next,
-      );
-    }
   }
 
   final done = newestFirst.firstWhereOrNull((s) => dateOnly(s.localDayIn(zone)) == today);
   if (done != null) {
     return FreyaTodayDone(
-      name: freyaSessionDayName(done, [routine]),
+      name: freyaSessionDayName(done, all),
       sets: done.logs.length,
       duration: freyaDurationOf(done),
       next: next,

@@ -16,12 +16,18 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wger/features/routines/models/day_data.dart';
 import 'package:wger/features/routines/models/routine.dart';
 import 'package:wger/features/routines/models/session.dart';
+import 'package:wger/features/routines/models/workout_progress.dart';
+import 'package:wger/features/routines/notifications/workout_notification_service.dart';
 import 'package:wger/features/routines/providers/gym_state.dart';
+import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/lamaral/gym_ui/dashboard/freya_today.dart';
 
+import '../../../features/routines/widgets/gym_mode/start_page_test.mocks.dart';
 import '../../reminders/helpers.dart' hide routine;
 import 'dash_fixture.dart';
 
@@ -31,12 +37,17 @@ void main() {
   FreyaToday at({
     List<WorkoutSession> sessions = const [],
     Routine? routine,
+    List<Routine> others = const [],
+    GymModeState? gym,
+    WorkoutProgress? stored,
     DateTime? now,
     DateTime? today,
   }) => freyaTodayOf(
     routine: routine ?? dashRoutine(),
     sessions: sessions,
-    gym: GymModeState(),
+    routines: others,
+    gym: gym ?? GymModeState(),
+    stored: stored,
     now: now ?? dashNow,
     today: today ?? dashToday,
     zone: zone,
@@ -76,7 +87,10 @@ void main() {
 
   test('a workout without an end is open, not done', () {
     final t = at(sessions: [dashSession(0, peito, sets: 7, open: true)]) as FreyaTodayOpen;
-    expect((t.day.id, t.iteration, t.done, t.total), (peito.id, 1, 7, 18));
+    expect((t.name, t.done, t.total), ('Peito e tríceps', 7, 18));
+    expect(t.open, (routineId: 1, dayId: peito.id, iteration: 1));
+    // Gym mode has none of it: it must not promise to go on.
+    expect(t.resumes, isFalse);
   });
 
   test('more sets than planned never read "20 de 18"', () {
@@ -98,7 +112,7 @@ void main() {
       datetimeStart: DateTime.utc(2026, 12, 29, 2, 30),
     );
     final t = at(sessions: [s], now: DateTime.utc(2026, 12, 29, 3, 30));
-    expect((t as FreyaTodayOpen).day.id, costas.id);
+    expect((t as FreyaTodayOpen).open!.dayId, costas.id);
   });
 
   test('a session without a set is not an open workout', () {
@@ -123,5 +137,129 @@ void main() {
   test('after the last planned day there is no next one', () {
     final t = at(today: dashDay(20)) as FreyaTodayRest;
     expect((t.planned, t.next), (false, null));
+  });
+
+  test("open in another routine, or on a day that's gone: open, never done", () {
+    final other = dashSession(0, peito, sets: 3, open: true).copyWith(routineId: 9);
+    final t = at(sessions: [other]) as FreyaTodayOpen;
+    expect((t.done, t.total, t.open), (3, null, null));
+    final noDay = at(sessions: [dashSession(0, null, sets: 3, open: true)]) as FreyaTodayOpen;
+    expect((noDay.name, noDay.total, noDay.open), (null, null, null));
+  });
+
+  test('open wins over one already done today', () {
+    final t = at(
+      sessions: [
+        dashSession(0, costas, hourUtc: 9),
+        dashSession(0, peito, sets: 2, open: true),
+      ],
+    );
+    expect((t as FreyaTodayOpen).done, 2);
+  });
+
+  test('the iteration is of the day the workout began', () {
+    // Begun on the 29th; its routine's second round starts the next day.
+    final r = dashRoutine();
+    r.dayData = [
+      ...r.dayData.take(2),
+      for (final d in r.dayData.skip(2))
+        DayData(iteration: 2, date: d.date, label: '', day: d.day, slots: d.slots),
+    ];
+    final s = dashSession(0, peito, sets: 2, open: true).copyWith(
+      datetimeStart: DateTime.utc(2026, 12, 30, 2, 30), // 23:30 on the 29th
+    );
+    final t = at(
+      routine: r,
+      sessions: [s],
+      now: DateTime.utc(2026, 12, 30, 3, 30),
+      today: dashDay(1),
+    );
+    expect((t as FreyaTodayOpen).open!.iteration, 1);
+  });
+
+  group("gym mode's own progress", () {
+    GymModeState inMemory(Routine r, {int done = 2, DateTime? validUntil}) {
+      final container = ProviderContainer.test(
+        overrides: [
+          workoutNotificationServiceProvider.overrideWithValue(MockWorkoutNotificationService()),
+        ],
+      );
+      final gym = container.read(gymStateProvider.notifier)..initData(r, peito.id!, 1);
+      final sets = container
+          .read(gymStateProvider)
+          .pages
+          .expand((p) => p.slotPages)
+          .where((p) => p.type == SlotPageType.log)
+          .toList();
+      for (final s in sets.take(done)) {
+        gym.markSlotPageAsDone(s.key, isDone: true);
+      }
+      return container
+          .read(gymStateProvider)
+          .copyWith(
+            validUntil: validUntil ?? dashNow.add(const Duration(hours: 1)),
+            workoutStart: dashNow.subtract(const Duration(minutes: 9)),
+          );
+    }
+
+    WorkoutProgress saved({int done = 3, int? dayId, DateTime? validUntil}) => WorkoutProgress(
+      dayId: dayId ?? peito.id!,
+      iteration: 1,
+      currentPageKey: 'start',
+      workoutStart: dashNow.subtract(const Duration(minutes: 5)),
+      validUntil: validUntil ?? dashNow.add(const Duration(hours: 1)),
+      pages: {
+        for (var i = 0; i < done; i++) '$i': const StoredPageProgress(done: true),
+        'timer': const StoredPageProgress(),
+      },
+    );
+
+    setUp(freshPrefs);
+
+    testWidgets('in memory: goes on, whatever the sessions say', (_) async {
+      final t = at(gym: inMemory(dashRoutine()), sessions: [dashSession(0, costas)]);
+      t as FreyaTodayOpen;
+      expect((t.done, t.total, t.resumes), (2, 18, true));
+      expect(t.open, (routineId: 1, dayId: peito.id, iteration: 1));
+      expect(t.start, dashNow.subtract(const Duration(minutes: 9)));
+    });
+
+    testWidgets('in memory but only looked at, too old, or its day deleted: not open', (_) async {
+      expect(at(gym: inMemory(dashRoutine(), done: 0)), isA<FreyaTodayPlanned>());
+      expect(
+        at(gym: inMemory(dashRoutine(), validUntil: dashNow.subtract(const Duration(seconds: 1)))),
+        isA<FreyaTodayPlanned>(),
+      );
+      expect(
+        at(
+          gym: inMemory(dashRoutine()),
+          routine: dashRoutine(todayDay: descanso),
+        ),
+        isA<FreyaTodayRest>(),
+      );
+    });
+
+    test('stored before a restart: goes on', () {
+      final t = at(stored: saved(), sessions: [dashSession(0, peito, sets: 3, open: true)]);
+      t as FreyaTodayOpen;
+      expect((t.done, t.total, t.resumes), (3, 18, true));
+    });
+
+    test('stored but nothing done, too old, or for a day not there: not open', () {
+      expect(at(stored: saved(done: 0)), isA<FreyaTodayPlanned>());
+      expect(
+        at(stored: saved(validUntil: dashNow.subtract(const Duration(seconds: 1)))),
+        isA<FreyaTodayPlanned>(),
+      );
+      expect(at(stored: saved(dayId: 77)), isA<FreyaTodayPlanned>());
+    });
+  });
+
+  test('the routine of today, not the next program', () {
+    final now = dashRoutine();
+    final later = Routine(id: 2, name: 'Depois', start: dashDay(61), end: dashDay(120));
+    expect(freyaRoutineOf([later, now], dashToday)!.id, 1);
+    expect(freyaRoutineOf([later], dashToday)!.id, 2);
+    expect(freyaRoutineOf([], dashToday), isNull);
   });
 }

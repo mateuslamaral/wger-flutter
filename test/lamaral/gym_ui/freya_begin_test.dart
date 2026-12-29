@@ -96,6 +96,21 @@ void main() {
     expect(gym().state.workoutStart, start);
   });
 
+  at('begun long after it was looked at, it stays open five hours from now', 0, () {
+    freyaFirstGymPage(ref, begin, 0);
+    expect(gym().state.validUntil, _openedAt.add(const Duration(hours: 5, minutes: 10)));
+  });
+
+  at('to go on without any progress shows the list and restarts nothing', 0, () {
+    final start = gym().state.workoutStart;
+    expect(freyaFirstGymPage(ref, const FreyaContinueWorkout(1, 1, 1), 0), 0);
+    expect(gym().state.workoutStart, start);
+  });
+
+  at('to go on with progress', 2, () {
+    expect(freyaFirstGymPage(ref, const FreyaContinueWorkout(1, 1, 1), 0), sets()[2].pageIndex);
+  });
+
   at('with every set done it opens the end page', 99, () {
     expect(freyaFirstGymPage(ref, begin, 0), freyaGymEndPageIndex(gym().state));
   });

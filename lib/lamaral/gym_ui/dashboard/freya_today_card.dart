@@ -50,24 +50,31 @@ import 'package:wger/lamaral/reminders/ui/weekly_summary_screen.dart';
 import '../freya_begin.dart';
 import '../freya_gym.dart';
 import 'freya_dash_parts.dart';
+import 'freya_stored_workout.dart';
 import 'freya_today.dart';
 
 void _openGym(BuildContext context, GymModeArguments args) =>
     unawaited(Navigator.of(context).pushNamed(GymModeScreen.routeName, arguments: args));
 
 class FreyaTodayCard extends ConsumerWidget {
-  const FreyaTodayCard({super.key});
+  const FreyaTodayCard({super.key, this.at});
+
+  /// When it was built; the page gives a new one every minute, so an open workout doesn't stay open for ever.
+  final DateTime? at;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final routines = ref.watch(routinesRiverpodProvider);
     final online = ref.watch(networkStatusProvider);
-    final routine = routines.value?.currentRoutine;
+    final today = ref.watch(freyaTodayProvider);
+    final all = routines.value?.routines ?? const <Routine>[];
+    final routine = freyaRoutineOf(all, today);
     // Loads the plan's days once, as upstream's card does: gated on isHydrated, skipped offline.
     final hydration = online && routine?.id != null && !routine!.isHydrated
         ? ref.watch(routineHydrationProvider(routine.id!))
         : null;
     final sessions = ref.watch(workoutSessionProvider);
+    final stored = ref.watch(freyaStoredWorkoutProvider);
 
     Widget failed(VoidCallback retry) => FreyaNoteCard(
       title: 'Treino de hoje',
@@ -119,16 +126,17 @@ class FreyaTodayCard extends ConsumerWidget {
     if (sessions.hasError && !sessions.hasValue) {
       return failed(() => ref.invalidate(workoutSessionProvider));
     }
-    if (!sessions.hasValue) {
+    if (!sessions.hasValue || stored.isLoading) {
       return const FreyaLoadingCard(title: 'Treino de hoje');
     }
 
-    final today = ref.watch(freyaTodayProvider);
     return switch (freyaTodayOf(
       routine: routine,
+      routines: all,
+      stored: stored.value,
       sessions: sessions.value!,
       gym: ref.watch(gymStateProvider),
-      now: clock.now(),
+      now: at ?? clock.now(),
       today: today,
       zone: ref.watch(ownerTimeZoneProvider),
     )) {
@@ -245,8 +253,11 @@ class _Open extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = FreyaColors.of(context);
+    final total = today.total;
     final sets = Text(
-      '${today.done} de ${freyaCount(today.total, 'série', 'séries')}',
+      total == null
+          ? freyaCount(today.done, 'série registrada', 'séries registradas')
+          : '${today.done} de ${freyaCount(total, 'série', 'séries')}',
       style: Theme.of(context).textTheme.titleMedium,
     );
     final since = Text(
@@ -255,7 +266,7 @@ class _Open extends StatelessWidget {
     );
     return FreyaDashCard(
       children: [
-        _Hero('Treino aberto', today.day.nameWithType),
+        _Hero('Treino aberto', today.name ?? 'Treino'),
         const SizedBox(height: 8),
         Wrap(
           alignment: WrapAlignment.spaceBetween,
@@ -263,18 +274,29 @@ class _Open extends StatelessWidget {
           spacing: 12,
           children: [sets, since],
         ),
-        const SizedBox(height: 8),
-        FreyaBar(value: today.done / today.total, color: c.success),
+        if (total != null) ...[
+          const SizedBox(height: 8),
+          FreyaBar(value: today.done / total, color: c.success),
+        ],
         const SizedBox(height: 14),
-        FreyaPrimaryButton(
-          key: const ValueKey('freya-today-continue'),
-          icon: Icons.play_arrow_rounded,
-          label: 'Continuar treino',
-          onPressed: () => _openGym(
-            context,
-            FreyaBeginWorkout(today.routineId, today.day.id!, today.iteration),
+        if (today.open case final open?)
+          FreyaPrimaryButton(
+            key: const ValueKey('freya-today-continue'),
+            icon: Icons.play_arrow_rounded,
+            // Begun elsewhere, gym mode has none of its sets: it opens the list and restarts nothing.
+            label: today.resumes ? 'Continuar treino' : 'Abrir treino',
+            onPressed: () => _openGym(
+              context,
+              today.resumes
+                  ? FreyaContinueWorkout(open.routineId, open.dayId, open.iteration)
+                  : GymModeArguments(open.routineId, open.dayId, open.iteration),
+            ),
+          )
+        else
+          FreyaSecondaryButton(
+            label: 'Escolher treino',
+            onPressed: () => unawaited(Navigator.of(context).push(FreyaWorkoutsScreen.route())),
           ),
-        ),
       ],
     );
   }
@@ -393,7 +415,10 @@ class FreyaBar extends StatelessWidget {
 
 /// This week, a mark per day. The training days come from the reminders' settings; without them it only counts.
 class FreyaWeekCard extends ConsumerWidget {
-  const FreyaWeekCard({super.key});
+  const FreyaWeekCard({super.key, this.at});
+
+  /// When it was built; the page gives a new one every minute, so an open workout doesn't stay open for ever.
+  final DateTime? at;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -403,15 +428,34 @@ class FreyaWeekCard extends ConsumerWidget {
     final report = week.value;
     if (report == null) {
       return week.hasError
-          ? const FreyaNoteCard(title: 'Semana', text: 'Não foi possível carregar.')
+          ? FreyaNoteCard(
+              title: 'Semana',
+              text: 'Não foi possível carregar.',
+              button: 'Tentar de novo',
+              onPressed: () => ref
+                ..invalidate(reminderSettingsProvider)
+                ..invalidate(routinesRiverpodProvider)
+                ..invalidate(workoutSessionProvider),
+            )
           : const FreyaLoadingCard(title: 'Semana', heights: [40]);
     }
+    // The report counts every session. One still open isn't a day trained yet.
+    final zone = ref.watch(ownerTimeZoneProvider);
+    final now = at ?? clock.now();
+    final ofToday = (ref.watch(workoutSessionProvider).value ?? const []).where(
+      (s) => dateOnly(s.localDayIn(zone)) == today,
+    );
+    final running = ofToday.where((s) => freyaIsOpen(s, now)).length;
+    final onlyRunning = running > 0 && running == ofToday.length;
+    DayStatus statusOf(DayReport d) =>
+        d.day != today || !onlyRunning ? d.status : (d.expected ? DayStatus.today : DayStatus.none);
+    final trained = report.days.where((d) => statusOf(d) == DayStatus.trained).length;
     final reminders = ref.watch(remindersFeatureOnProvider);
     final synced = ref.watch(freyaFirstSyncProvider);
     final missed = ref.watch(missedBannerProvider);
     final c = FreyaColors.of(context);
     final setDays = reminders && !report.trainingDaysSet;
-    final extra = report.missedLogicOn && report.days.any((d) => d.status == DayStatus.extra);
+    final extra = report.missedLogicOn && report.days.any((d) => statusOf(d) == DayStatus.extra);
     final sub = _quiet(context);
 
     return FreyaDashCard(
@@ -421,8 +465,8 @@ class FreyaWeekCard extends ConsumerWidget {
           key: const ValueKey('freya-week-open'),
           header: true,
           title: report.missedLogicOn
-              ? '${report.trained} de ${freyaCount(report.expected, 'dia de treino', 'dias de treino')}'
-              : '${freyaCount(report.sessions, 'treino', 'treinos')} nesta semana',
+              ? '$trained de ${freyaCount(report.expected, 'dia de treino', 'dias de treino')}'
+              : '${freyaCount(report.sessions - running, 'treino', 'treinos')} nesta semana',
           onTap: () => unawaited(
             Navigator.of(context).push(FreyaWeeklySummaryScreen.route(weekStart: weekStart)),
           ),
@@ -437,7 +481,7 @@ class FreyaWeekCard extends ConsumerWidget {
                   day: d,
                   isToday: d.day == today,
                   // Before this open's first sync a workout may only be missing here.
-                  status: switch (d.status) {
+                  status: switch (statusOf(d)) {
                     DayStatus.missed when !synced => DayStatus.none,
                     DayStatus.extra when !report.missedLogicOn => DayStatus.trained,
                     final s => s,
@@ -567,8 +611,11 @@ class FreyaWorkoutsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final c = FreyaColors.of(context);
     final text = Theme.of(context).textTheme;
-    final routine = ref.watch(routinesRiverpodProvider).value?.currentRoutine;
     final today = ref.watch(freyaTodayProvider);
+    final routine = freyaRoutineOf(
+      ref.watch(routinesRiverpodProvider).value?.routines ?? const [],
+      today,
+    );
     final days = <DayData>[
       ...?routine?.dayDataCurrentIterationFiltered.where(
         (d) => isTrainingDay(d) && d.day!.id != except,

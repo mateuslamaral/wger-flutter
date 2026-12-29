@@ -31,6 +31,7 @@ import 'package:wger/core/network/network_provider.dart';
 import 'package:wger/database/powersync/powersync.dart';
 import 'package:wger/features/account/models/user_profile.dart';
 import 'package:wger/features/account/providers/user_profile_notifier.dart';
+import 'package:wger/features/measurements/models/measurement_bucket.dart';
 import 'package:wger/features/measurements/models/measurement_category.dart';
 import 'package:wger/features/measurements/models/measurement_entry.dart';
 import 'package:wger/features/measurements/providers/measurement_repository.dart';
@@ -168,30 +169,32 @@ NutritionalPlan dashPlan({bool goals = true, double grams = 1448}) => Nutritiona
   goalEnergy: goals ? 2400 : null,
   goalProtein: goals ? 160 : null,
   diaryEntries: [
-    LogItem(
-      planId: 'plan',
-      ingredientId: 1,
-      amount: grams,
-      datetime: dashNow.subtract(const Duration(hours: 1)),
-      ingredient: Ingredient(
-        remoteId: '1',
-        sourceName: 'Exemplo',
-        sourceUrl: 'https://example.com/1',
-        id: 1,
-        code: '1',
-        name: 'Exemplo',
-        brand: null,
-        created: dashDay(-90),
-        energy: 100,
-        carbohydrates: 8,
-        carbohydratesSugar: 1,
-        protein: 6,
-        fat: 4,
-        fatSaturated: 1,
-        fiber: 1,
-        sodium: 0,
+    // Two today, and one of yesterday that must not count.
+    for (final (amount, hours) in [(grams - 1000, 1), (1000.0, 2), (500.0, 24)])
+      LogItem(
+        planId: 'plan',
+        ingredientId: 1,
+        amount: amount,
+        datetime: dashNow.subtract(Duration(hours: hours)),
+        ingredient: Ingredient(
+          remoteId: '1',
+          sourceName: 'Exemplo',
+          sourceUrl: 'https://example.com/1',
+          id: 1,
+          code: '1',
+          name: 'Exemplo',
+          brand: null,
+          created: dashDay(-90),
+          energy: 100,
+          carbohydrates: 8,
+          carbohydratesSugar: 1,
+          protein: 6,
+          fat: 4,
+          fatSaturated: 1,
+          fiber: 1,
+          sodium: 0,
+        ),
       ),
-    ),
   ],
 );
 
@@ -277,6 +280,30 @@ class StubProfile extends UserProfileNotifier {
   Stream<UserProfile?> build() => Stream.value(_profile);
 }
 
+/// Routines whose stream fails while [_fails].
+class FailingOnce extends StubRoutines {
+  FailingOnce(this._fails, super._routines);
+
+  final bool Function() _fails;
+
+  @override
+  Stream<RoutinesState> build() => _fails() ? Stream.error(StateError('no')) : super.build();
+}
+
+/// Offline; counts how often it is asked to look again.
+class CountingNetwork extends NetworkStatus {
+  int checks = 0;
+
+  @override
+  bool build() => false;
+
+  @override
+  Future<bool> check({Duration timeout = Duration.zero, bool optimistic = false}) async {
+    checks++;
+    return false;
+  }
+}
+
 /// Today as [_day] says at the time it is asked.
 class ComputedToday extends FreyaTodayNotifier {
   ComputedToday(this._day);
@@ -308,10 +335,13 @@ List<Override> dashOverrides({
   bool reminders = true,
   bool metric = true,
   FreyaTodayNotifier Function()? today,
+  Map<String, List<MeasurementBucket>> buckets = const {},
+  String? timeZone = zone,
+  NetworkStatus? network,
 }) {
   final repo = MockMeasurementRepository();
   stubMeasurementReads(repo, categories ?? dashCategories, entries ?? dashEntries);
-  when(repo.watchDailyBuckets()).thenAnswer((_) => Stream.value(const {}));
+  when(repo.watchDailyBuckets()).thenAnswer((_) => Stream.value(buckets));
   return [
     routinesRiverpodProvider.overrideWith(routines ?? () => StubRoutines([dashRoutine()])),
     sessionsFrom(sessions ?? Stream.value(dashSessions)),
@@ -321,16 +351,20 @@ List<Override> dashOverrides({
       ),
     ),
     userProfileProvider.overrideWith(
-      () => StubProfile(UserProfile(id: 1, weightUnitStr: metric ? 'kg' : 'lb', timeZone: zone)),
+      () =>
+          StubProfile(UserProfile(id: 1, weightUnitStr: metric ? 'kg' : 'lb', timeZone: timeZone)),
     ),
     measurementRepositoryProvider.overrideWithValue(repo),
     trophyStateProvider.overrideWithBuild(
       (ref, notifier) => TrophyState(userTrophies: trophies ?? dashTrophies),
     ),
     syncStatus.overrideWithValue(buildUninitializedSyncStatus()),
-    networkStatusProvider.overrideWithValue(online),
+    if (network == null)
+      networkStatusProvider.overrideWithValue(online)
+    else
+      networkStatusProvider.overrideWith(() => network),
     remindersFeatureOnProvider.overrideWithValue(reminders),
-    ownerTimeZoneProvider.overrideWithValue(zone),
+    ownerTimeZoneProvider.overrideWithValue(timeZone),
     freyaTodayProvider.overrideWith(today ?? () => FixedToday(dashToday)),
     freyaOpenedAtProvider.overrideWith(() => FixedOpenedAt(dashNow)),
     freyaLastSyncedAtProvider.overrideWithValue(synced ? dashNow : null),

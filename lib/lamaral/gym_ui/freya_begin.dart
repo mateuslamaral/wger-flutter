@@ -32,9 +32,14 @@ class FreyaBeginWorkout extends GymModeArguments {
   const FreyaBeginWorkout(super.routineId, super.dayId, super.iteration);
 }
 
+/// Gym mode's arguments with "go on where it was left" on top.
+class FreyaContinueWorkout extends GymModeArguments {
+  const FreyaContinueWorkout(super.routineId, super.dayId, super.iteration);
+}
+
 /// The page gym mode shows first: [opened] is upstream's (the start page, or where an open workout was left).
 int freyaFirstGymPage(WidgetRef ref, GymModeArguments args, int opened) {
-  if (args is! FreyaBeginWorkout) {
+  if (args is! FreyaBeginWorkout && args is! FreyaContinueWorkout) {
     return opened;
   }
   final gym = ref.read(gymStateProvider);
@@ -47,6 +52,10 @@ int freyaFirstGymPage(WidgetRef ref, GymModeArguments args, int opened) {
   if (sets.any(isDone)) {
     // Taken up again where it was left (a rest, say); the clock keeps running.
     return opened > 0 ? opened : open;
+  }
+  if (args is FreyaContinueWorkout) {
+    // Its progress is gone after all (the routine was edited): the list of exercises, and no new start.
+    return opened;
   }
   ref.read(gymStateProvider.notifier).startWorkout();
   return open;

@@ -216,6 +216,16 @@ replace(GYM,
         "    return freyaFirstGymPage(ref, widget._args, initialPage);\n  }\n\n  /// Asked here rather than at app start",
         'lamaral:gym_ui:begin')
 
+# The five hours a workout stays open count from its start, not from when its page was first looked at.
+replace('lib/features/routines/providers/gym_state_notifier.dart',
+        "    state = state.copyWith(workoutStart: clock.now());\n    _saveProgress();\n",
+        "    // lamaral:gym_ui:begin-valid\n"
+        "    state = state.copyWith(\n"
+        "      workoutStart: clock.now(),\n"
+        "      validUntil: clock.now().add(DEFAULT_DURATION),\n"
+        "    );\n    _saveProgress();\n",
+        'lamaral:gym_ui:begin-valid')
+
 # U9 — the Dashboard: Freya's page in place of upstream's grid. The cards' order and visibility stay upstream's settings;
 # the calendar keeps upstream's state and entries and is only drawn by Freya.
 DASH = 'lib/core/dashboard.dart'

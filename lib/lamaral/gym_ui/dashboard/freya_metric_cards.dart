@@ -344,11 +344,16 @@ class FreyaWeightCard extends ConsumerWidget {
     String show(num v) => measurementValue(context, v, unit, decimals: 1);
     var note = freyaAgo(context, latest.date);
     if (points.length > 1) {
+      DateTime cut(DateTime d) => DateTime.utc(d.year, d.month, d.day);
+      final days = cut(points.last.date).difference(cut(points.first.date)).inDays;
       final change = points.last.value - points.first.value;
       final shown = show(change.abs());
-      note = shown == show(0)
-          ? 'igual há 30 dias'
-          : '${change < 0 ? '−' : '+'}$shown\u00A0$label em 30 dias';
+      if (days > 0) {
+        final span = freyaCount(days, 'dia', 'dias');
+        note = shown == show(0)
+            ? 'igual há $span'
+            : '${change < 0 ? '−' : '+'}$shown\u00A0$label em $span';
+      }
     }
     return FreyaDashCard(
       children: [

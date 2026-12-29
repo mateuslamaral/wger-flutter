@@ -101,6 +101,22 @@ void main() {
     });
   });
 
+  testDash('food that fails to load can be tried again', (tester) async {
+    var tries = 0;
+    await pumpDash(
+      tester,
+      cards: [DashboardWidget.nutrition],
+      overrides: dashOverrides(
+        nutrition: () => tries++ == 0
+            ? Stream.error(StateError('no'))
+            : Stream.value(NutritionState(plans: [dashPlan()])),
+      ),
+    );
+    await tester.tap(find.text('Tentar de novo'));
+    await tester.pumpAndSettle();
+    expect(find.text('Faltam 952\u00A0kcal'), findsOneWidget);
+  });
+
   group('weight', () {
     Future<Dash> pump(
       WidgetTester tester, {
@@ -130,8 +146,14 @@ void main() {
       final dash = await pump(tester);
       expect(numberShown(tester), startsWith('80'));
       // From 80,6; the 90 is 36 days old.
-      expect(find.text('−0,6\u00A0kg em 30 dias'), findsOneWidget);
+      expect(find.text('−0,6\u00A0kg em 30\u00A0dias'), findsOneWidget);
       await tapAndBack(tester, find.text('Peso'));
+      final semantics = tester.ensureSemantics();
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('Registrar Peso')),
+        isSemantics(isButton: true, hasTapAction: true),
+      );
+      semantics.dispose();
       await tapAndBack(tester, find.byTooltip('Registrar Peso'));
       expect(dash.pushed.map((p) => p.name), [WeightScreen.routeName, FormScreen.routeName]);
     });
@@ -139,7 +161,7 @@ void main() {
     testDash('in pounds for a pound profile', (tester) async {
       await pump(tester, metric: false);
       expect(numberShown(tester), startsWith('176,4'));
-      expect(find.text('−1,3\u00A0lb em 30 dias'), findsOneWidget);
+      expect(find.text('−1,3\u00A0lb em 30\u00A0dias'), findsOneWidget);
     });
 
     testDash('a single entry says when', (tester) async {
@@ -148,12 +170,26 @@ void main() {
       expect(tester.widgetList(find.byType(FreyaSpark)), isEmpty);
     });
 
+    testDash('a shorter span is named as it is; twice on one day is none', (tester) async {
+      await pump(
+        tester,
+        entries: [entry(80.5, DateTime(2026, 12, 27, 23)), entry(80, DateTime(2026, 12, 29, 1))],
+      );
+      expect(find.text('−0,5\u00A0kg em 2\u00A0dias'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await pump(
+        tester,
+        entries: [entry(80.5, DateTime(2026, 12, 29, 7)), entry(80, DateTime(2026, 12, 29, 9))],
+      );
+      expect(find.text('hoje'), findsOneWidget);
+    });
+
     testDash('no change', (tester) async {
       await pump(
         tester,
         entries: [entry(80, DateTime(2026, 12, 20)), entry(80.02, DateTime(2026, 12, 28))],
       );
-      expect(find.text('igual há 30 dias'), findsOneWidget);
+      expect(find.text('igual há 8\u00A0dias'), findsOneWidget);
     });
   });
 

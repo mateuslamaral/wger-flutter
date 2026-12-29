@@ -16,6 +16,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:wger/core/app_settings_notifier.dart';
@@ -23,9 +24,11 @@ import 'package:wger/core/form_screen.dart';
 import 'package:wger/core/settings_dashboard_widgets_screen.dart';
 import 'package:wger/core/widgets/dashboard/calendar.dart';
 import 'package:wger/features/nutrition/providers/nutrition_notifier.dart';
+import 'package:wger/features/routines/models/session.dart';
 import 'package:wger/lamaral/gym_ui/dashboard/freya_dashboard.dart';
 import 'package:wger/lamaral/gym_ui/dashboard/freya_metric_cards.dart';
 import 'package:wger/lamaral/gym_ui/dashboard/freya_today_card.dart';
+import 'package:wger/lamaral/reminders/settings.dart';
 
 import '../../../helpers/pump_app.dart';
 import '../../../screenshots/screenshots_01_dashboard.dart';
@@ -78,21 +81,77 @@ void main() {
     expect(dash.pushed.single.name, ConfigureDashboardWidgetsScreen.routeName);
   });
 
-  testDash('coming back to the app asks for the day again', (tester) async {
-    var day = dashToday;
-    await pumpDash(
-      tester,
-      overrides: dashOverrides(today: () => ComputedToday(() => day)),
-      height: 3000,
-    );
-    expect(find.text('Peito e tríceps'), findsOneWidget);
-    day = dashDay(1); // midnight went by
-    tester.binding
-      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
-      ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  /// The page on a clock the test moves.
+  Future<void> onClock(
+    WidgetTester tester,
+    Future<void> Function(void Function(DateTime) moveTo) body, {
+    List<WorkoutSession>? sessions,
+  }) async {
+    var now = dashNow;
+    await withClock(Clock(() => now), () async {
+      await pumpDash(
+        tester,
+        height: 3200,
+        overrides: dashOverrides(
+          sessions: Stream.value(sessions ?? dashSessions),
+          today: () => ComputedToday(() => ownerToday(zone)),
+        ),
+      );
+      await body((to) => now = to);
+    });
+  }
+
+  Future<void> resume(WidgetTester tester) async {
+    const [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ].forEach(tester.binding.handleAppLifecycleStateChanged);
     await tester.pumpAndSettle();
-    expect(find.text('Dia de descanso'), findsOneWidget);
-  });
+  }
+
+  for (final how in ['resumed', 'left open']) {
+    testDash('$how on the next day, all of the page is about that day', (tester) async {
+      await onClock(tester, (moveTo) async {
+        expect(find.text('Faltam 952\u00A0kcal'), findsOneWidget);
+        expect(find.text('hoje'), findsWidgets);
+        moveTo(dashNow.add(const Duration(days: 1)));
+        if (how == 'resumed') {
+          await resume(tester);
+        } else {
+          await tester.pump(const Duration(minutes: 1));
+          await tester.pumpAndSettle();
+        }
+        expect(find.text('Quarta, 30 de dezembro'), findsNWidgets(2)); // the page, the calendar
+        expect(find.text('Dia de descanso'), findsOneWidget);
+        expect(find.text('Faltam 2.400\u00A0kcal'), findsOneWidget);
+        expect(find.text('hoje'), findsNothing);
+        expect(find.text('ontem'), findsWidgets);
+      });
+    });
+
+    testDash('$how, a workout open for more than five hours is not open', (tester) async {
+      await onClock(
+        tester,
+        sessions: [dashSession(0, peito, sets: 7, open: true)],
+        (moveTo) async {
+          expect(find.text('Treino aberto'), findsOneWidget);
+          moveTo(dashNow.add(const Duration(hours: 6)));
+          if (how == 'resumed') {
+            await resume(tester);
+          } else {
+            await tester.pump(const Duration(minutes: 1));
+            await tester.pumpAndSettle();
+          }
+          expect(find.text('Treino aberto'), findsNothing);
+          expect(find.text('Treino de hoje feito'), findsOneWidget);
+        },
+      );
+    });
+  }
 
   // Every size and mode: nothing overflows (a test fails on an overflow), and every target is large enough.
   for (final (width, scale) in [(393.0, 1.0), (375.0, 1.35), (375.0, 2.0), (320.0, 3.1)]) {
@@ -128,6 +187,10 @@ void main() {
   testWidgets('the app shows it in the first tab, and every tab its name', (tester) async {
     setTestViewSize(tester, const Size(393, 852));
     await tester.pumpWidget(createDashboardScreen(locale: ptBr));
+    await tester.pump();
+    // Before the saved arrangement is read there are cards already.
+    expect(find.byType(FreyaTodayCard), findsOneWidget);
+    expect(find.byType(FreyaFoodCard), findsOneWidget);
     for (var i = 0; i < 20; i++) {
       await tester.pump(const Duration(milliseconds: 50));
     }

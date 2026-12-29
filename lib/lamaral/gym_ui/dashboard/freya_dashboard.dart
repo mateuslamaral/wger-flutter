@@ -53,28 +53,48 @@ class FreyaDashboard extends ConsumerStatefulWidget {
 
 class _FreyaDashboardState extends ConsumerState<FreyaDashboard> {
   late final AppLifecycleListener _lifecycle;
+  late Timer _minute;
+  late DateTime _day = _today();
+
+  /// The device's calendar day, which food, weight and the calendar go by.
+  static DateTime _today() {
+    final now = clock.now();
+    return DateTime(now.year, now.month, now.day);
+  }
 
   @override
   void initState() {
     super.initState();
-    // Left open overnight, "today" is a new day (the provider follows by itself only while training days are set). A
-    // workout open for too long also stops being open.
+    _minute = _tick();
     _lifecycle = AppLifecycleListener(
+      onPause: () => _minute.cancel(),
       onResume: () {
-        ref.invalidate(freyaTodayProvider);
-        setState(() {});
+        _minute.cancel();
+        _minute = _tick();
+        _refresh();
       },
     );
   }
 
+  Timer _tick() => Timer.periodic(const Duration(minutes: 1), (_) => _refresh());
+
+  /// What changes by itself with time: a workout open for too long stops being open, and at midnight all of the page is
+  /// about another day (freyaTodayProvider follows by itself only while training days are set).
+  void _refresh() {
+    ref.invalidate(freyaTodayProvider);
+    setState(() => _day = _today());
+  }
+
   @override
   void dispose() {
+    _minute.cancel();
     _lifecycle.dispose();
     super.dispose();
   }
 
   Iterable<Widget> _cards(DashboardWidget w) => switch (w) {
-    DashboardWidget.routines => const [FreyaTodayCard(), FreyaWeekCard()],
+    // Not const: both read the clock, see _refresh.
+    DashboardWidget.routines => [FreyaTodayCard(at: clock.now()), FreyaWeekCard(at: clock.now())],
     DashboardWidget.nutrition => const [FreyaFoodCard()],
     DashboardWidget.weight => const [FreyaWeightCard()],
     DashboardWidget.measurements => const [FreyaMeasurementsCard()],
@@ -95,6 +115,8 @@ class _FreyaDashboardState extends ConsumerState<FreyaDashboard> {
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
               child: Column(
+                // A new day: every card anew, the calendar on it.
+                key: ValueKey(_day),
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const _Header(),
@@ -151,7 +173,7 @@ class _Header extends ConsumerWidget {
                 ),
               ),
               Text(
-                freyaLongDate(context, clock.now(), short: freyaBigText(context)),
+                freyaLongDate(context, ref.watch(freyaTodayProvider), short: freyaBigText(context)),
                 style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
               ),
             ],

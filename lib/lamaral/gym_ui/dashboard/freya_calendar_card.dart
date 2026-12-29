@@ -120,6 +120,8 @@ class FreyaCalendarCard extends ConsumerWidget {
     }
 
     final routines = ref.watch(routinesRiverpodProvider).value?.routines ?? const [];
+    // Upstream lists a range only once it has an end.
+    final entries = rangeStart != null && rangeEnd == null ? eventsOf(rangeStart!) : selectedEvents;
     final rows = <(String, String)>[
       for (final s in sessions.where((s) => _inSelection(s.localDayIn(zone))))
         (
@@ -129,11 +131,11 @@ class FreyaCalendarCard extends ConsumerWidget {
             if (freyaDurationOf(s) case final Duration d) freyaDurationText(d),
           ].join(' · '),
         ),
-      for (final e in selectedEvents)
+      for (final e in entries)
         ...switch (e.type) {
           EventType.session => const <(String, String)>[],
           EventType.weight => [('Peso', e.description)],
-          EventType.caloriesDiary => [('Diário', e.description)],
+          EventType.caloriesDiary => [('Diário', _kcal(e.description, locale))],
           EventType.measurement => [_measurement(e.description)],
         },
     ];
@@ -269,6 +271,12 @@ class FreyaCalendarCard extends ConsumerWidget {
       ],
     );
   }
+
+  /// Upstream's "1448 kcal" with the grouping the food card has.
+  static String _kcal(String description, String locale) => description.replaceFirstMapped(
+    RegExp(r'^\d+'),
+    (m) => NumberFormat('#,##0', locale).format(int.parse(m[0]!)),
+  );
 
   /// Upstream's "Cintura: 84 cm" in two.
   static (String, String) _measurement(String description) {

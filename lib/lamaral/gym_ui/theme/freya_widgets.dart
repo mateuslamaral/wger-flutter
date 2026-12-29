@@ -340,6 +340,8 @@ class FreyaSquareButton extends StatelessWidget {
         button: true,
         label: tooltip,
         excludeSemantics: true,
+        // excludeSemantics takes the InkWell's own away.
+        onTap: onPressed,
         child: Material(
           color: c.fill,
           shape: RoundedRectangleBorder(

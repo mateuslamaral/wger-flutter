@@ -17,11 +17,16 @@
  */
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wger/core/app_settings_notifier.dart';
+import 'package:wger/core/shared_preferences.dart';
+import 'package:wger/features/routines/models/routine.dart';
 import 'package:wger/features/routines/models/session.dart';
+import 'package:wger/features/routines/models/workout_progress.dart';
 import 'package:wger/features/routines/screens/gym_mode.dart';
 import 'package:wger/features/routines/screens/routine_screen.dart';
 import 'package:wger/lamaral/gym_ui/dashboard/freya_today_card.dart';
@@ -82,15 +87,68 @@ void main() {
     expect(gymArgs(dash), (false, 1, peito.id, 1));
   });
 
-  testDash('open: only one way on, to the same workout', (tester) async {
+  testDash('open and stored: goes on in the same workout', (tester) async {
+    await tester.runAsync(
+      () => SharedPreferencesAsync().setString(
+        PREFS_WORKOUT_PROGRESS,
+        json.encode(
+          WorkoutProgress(
+            dayId: pernas.id!,
+            iteration: 1,
+            currentPageKey: 'start',
+            workoutStart: dashNow.subtract(const Duration(minutes: 21)),
+            validUntil: dashNow.add(const Duration(hours: 4)),
+            pages: {for (var i = 0; i < 7; i++) '$i': const StoredPageProgress(done: true)},
+          ).toJson(),
+        ),
+      ),
+    );
     final dash = await pump(tester, sessions: [dashSession(0, pernas, sets: 7, open: true)]);
     expect(find.text('Treino aberto'), findsOneWidget);
     expect(find.text('7 de 24\u00A0séries'), findsOneWidget);
+    expect(tester.widget<FreyaBar>(find.byType(FreyaBar)).value, 7 / 24);
     expect(find.text('Começar treino'), findsNothing);
     expect(find.text('Outro treino'), findsNothing);
     await tester.tap(find.text('Continuar treino'));
     await tester.pumpAndSettle();
-    expect(gymArgs(dash), (true, 1, pernas.id, 1));
+    expect(dash.pushed.single.arguments, isA<FreyaContinueWorkout>());
+    expect(gymArgs(dash), (false, 1, pernas.id, 1));
+  });
+
+  testDash('open but begun elsewhere: shows it, never "Continuar"', (tester) async {
+    final dash = await pump(tester, sessions: [dashSession(0, pernas, sets: 7, open: true)]);
+    expect(find.text('7 de 24\u00A0séries'), findsOneWidget);
+    expect(find.text('Continuar treino'), findsNothing);
+    await tester.tap(find.text('Abrir treino'));
+    await tester.pumpAndSettle();
+    expect(dash.pushed.single.arguments, isNot(isA<FreyaContinueWorkout>()));
+    expect(gymArgs(dash), (false, 1, pernas.id, 1));
+  });
+
+  testDash("open in a routine that isn't here", (tester) async {
+    await pump(
+      tester,
+      sessions: [dashSession(0, null, sets: 3, open: true).copyWith(routineId: 9)],
+    );
+    expect(find.text('Treino aberto'), findsOneWidget);
+    expect(find.text('3\u00A0séries registradas'), findsOneWidget);
+    await tester.tap(find.text('Escolher treino'));
+    await tester.pumpAndSettle();
+    expect(find.byType(FreyaWorkoutsScreen), findsOneWidget);
+  });
+
+  testDash('the next program does not hide the workout of today', (tester) async {
+    await pump(
+      tester,
+      routines: () => StubRoutines([
+        Routine(id: 2, name: 'Depois', start: dashDay(61), end: dashDay(120)),
+        dashRoutine(),
+      ]),
+    );
+    expect(find.text('Peito e tríceps'), findsOneWidget);
+    await tester.tap(find.text('Outro treino'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pernas'), findsOneWidget);
   });
 
   testDash('done: no start button, the next workout named', (tester) async {
@@ -133,9 +191,36 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await pump(tester, routines: ErrorRoutines.new);
     expect(find.text('Não foi possível carregar.'), findsWidgets);
-    expect(find.text('Tentar de novo'), findsOneWidget);
+    expect(find.text('Tentar de novo'), findsNWidgets(2)); // today and the week
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(minutes: 1)); // riverpod's retries
+  });
+
+  testDash('"Tentar de novo" does try again', (tester) async {
+    var builds = 0;
+    await pump(
+      tester,
+      routines: () => FailingOnce(() => builds++ == 0, [dashRoutine()]),
+    );
+    await tester.tap(find.text('Tentar de novo').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Peito e tríceps'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 1));
+
+    // Offline it asks the network again.
+    final network = CountingNetwork();
+    await pumpDash(
+      tester,
+      cards: _cards,
+      overrides: dashOverrides(
+        network: network,
+        routines: () => StubRoutines([dashRoutine(hydrated: false)]),
+      ),
+    );
+    await tester.tap(find.text('Tentar de novo'));
+    await tester.pumpAndSettle();
+    expect(network.checks, 1);
   });
 
   testDash('until the sessions arrive it never offers to begin', (tester) async {
@@ -225,6 +310,16 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await pump(tester, sessions: past);
       expect(find.text('Dispensar'), findsNothing);
+    });
+
+    testDash('a workout still open is not a day trained yet', (tester) async {
+      await seedTrainingDays(tester, {1, 2, 5});
+      await pump(tester, sessions: [...dashSessions, dashSession(0, peito, sets: 7, open: true)]);
+      expect(find.text('1 de 3\u00A0dias de treino'), findsOneWidget);
+      expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester, sessions: [...dashSessions, dashSession(0, peito)]);
+      expect(find.text('2 de 3\u00A0dias de treino'), findsOneWidget);
     });
 
     testDash('a workout on another day is a plus, explained', (tester) async {
