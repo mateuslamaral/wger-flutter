@@ -17,7 +17,7 @@
  */
 
 // Freya's Dashboard ("Hoje"): one column of cards in the user's own order (settings), the day's workout first. Drawn in
-// place of upstream's grid (hook lamaral:gym_ui:dash in dashboard.dart); which cards show, and where, stays upstream's.
+// place of upstream's grid (gym_ui hook `dash` in dashboard.dart); which cards show, and where, stays upstream's.
 
 import 'dart:async';
 
