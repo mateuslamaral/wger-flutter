@@ -87,3 +87,20 @@ test/features/routines/providers/gym_state_notifier_test.dart::GymStateNotifier.
 # 80_watch rest-alert: the countdown page no longer vibrates; gym mode's one FreyaRestAlarm does, on any page
 test/features/routines/widgets/gym_mode/timer_test.dart::Timer up-next alerts once, but not again when returning to an expired countdown::expect=Expected: an object with length of <1>
 test/features/routines/widgets/gym_mode/timer_test.dart::Timer up-next alerts again when the rest is extended after its end::expect=Expected: an object with length of <1>
+#
+# 90_gym_ui Dashboard (U9): Freya's page and calendar replace upstream's cards, so upstream's English labels are gone (a
+# workout is "Treino", its name and minutes; impression, notes and clock times are on its own page). The same cases (no
+# routine or a deleted one, each workout once, live updates, the owner's day and the device's without a zone, a
+# measurement in its own unit, the day's calories) are covered by
+# test/lamaral/gym_ui/dashboard/freya_calendar_card_test.dart; cards before the settings arrive by
+# test/lamaral/gym_ui/dashboard/freya_dashboard_test.dart.
+test/core/widgets/dashboard/calendar_test.dart::sessions without a routine appear alongside linked sessions exactly once::expect=Found 0 widgets with text "Workout session"
+test/core/widgets/dashboard/calendar_test.dart::sessions remain visible with no routines (routine: null)::expect=Found 0 widgets with text "Workout session"
+test/core/widgets/dashboard/calendar_test.dart::sessions remain visible with no routines (routine: 99)::expect=Found 0 widgets with text "Workout session"
+test/core/widgets/dashboard/calendar_test.dart::the calendar updates when a session loses its routine::expect=Found 0 widgets with text "Workout session"
+test/core/widgets/dashboard/calendar_test.dart::another measurement is named and shown in its category unit::expect=Found 0 widgets with text "Biceps: 38.5 cm"
+test/core/widgets/dashboard/calendar_test.dart::a session counts towards the day it is on in the owner zone::expect=Found 0 widgets with text containing Impression
+test/core/widgets/dashboard/calendar_test.dart::a profile without a zone falls back to the device day::expect=Found 0 widgets with text containing Impression
+test/core/widgets/dashboard/calendar_test.dart::a finished session shows when it ran::expect=Found 0 widgets with text containing (10:00 - 11:30)
+test/core/widgets/dashboard/calendar_test.dart::a day of diary entries is one event with the calories of the day::expect=Found 0 widgets with text "Nutritional diary"
+test/screenshots/screenshots_01_dashboard_test.dart::the store scene has its cards before the settings arrive::expect=Found 0 widgets with text "3 day split"

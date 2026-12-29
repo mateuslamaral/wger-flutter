@@ -39,6 +39,7 @@ import 'package:wger/features/routines/models/session.dart';
 import 'package:wger/features/routines/models/weight_unit.dart';
 import 'package:wger/features/routines/notifications/workout_notification_service.dart';
 import 'package:wger/features/routines/providers/gym_log_notifier.dart';
+import 'package:wger/features/routines/providers/gym_state.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/features/routines/providers/routines_notifier.dart';
 import 'package:wger/features/routines/providers/routines_repository.dart';
@@ -46,8 +47,10 @@ import 'package:wger/features/routines/providers/workout_logs_repository.dart';
 import 'package:wger/features/routines/providers/workout_session_repository.dart';
 import 'package:wger/features/routines/screens/gym_mode.dart';
 import 'package:wger/features/routines/screens/routine_screen.dart';
+import 'package:wger/features/routines/widgets/gym_mode/start_page.dart';
 import 'package:wger/features/trophies/providers/trophy_repository.dart';
 import 'package:wger/lamaral/feature_roster.dart';
+import 'package:wger/lamaral/gym_ui/freya_begin.dart';
 import 'package:wger/lamaral/gym_ui/freya_log_page.dart';
 import 'package:wger/lamaral/gym_ui/freya_rest_page.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
@@ -67,10 +70,12 @@ void main() {
 
   late MockWorkoutLogRepository logRepo;
 
-  /// Opens gym mode for the test routine (PT-BR, iPhone 390×844) and moves to the first log page.
+  /// Opens gym mode for the test routine (PT-BR, iPhone 390×844) and moves to the first log page. With [args] as the
+  /// Dashboard passes them it stays on the page it opens on.
   Future<riverpod.ProviderContainer Function()> openGym(
     WidgetTester tester, {
     double textScale = 1,
+    GymModeArguments? args,
   }) async {
     tester.view.physicalSize = const Size(1170, 2532);
     tester.view.devicePixelRatio = 3;
@@ -127,7 +132,7 @@ void main() {
         TextButton(
           onPressed: () => key.currentState!.push(
             MaterialPageRoute<void>(
-              settings: const RouteSettings(arguments: GymModeArguments(1, 1, 1)),
+              settings: RouteSettings(arguments: args ?? const GymModeArguments(1, 1, 1)),
               builder: (_) => const GymModeScreen(),
             ),
           ),
@@ -157,7 +162,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byType(TextButton));
     await tester.pumpAndSettle();
-    for (var i = 0; i < 10 && find.byType(FreyaLogPage).evaluate().isEmpty; i++) {
+    for (var i = 0; args == null && i < 10 && find.byType(FreyaLogPage).evaluate().isEmpty; i++) {
       final start = find.text('Começar treino');
       await tester.tap(start.evaluate().isEmpty ? find.byIcon(Icons.chevron_right).last : start);
       await tester.pumpAndSettle();
@@ -219,6 +224,34 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(FreyaLogPage), findsOneWidget);
         expect(find.textContaining(RegExp(r'Série 2 de \d')), findsOneWidget);
+      });
+    });
+
+    testWidgets('from the Dashboard: begins at the first set, goes on after a restart', (
+      tester,
+    ) async {
+      var now = DateTime(2021, 5, 4, 18);
+      await withClock(Clock(() => now), () async {
+        final container = await openGym(tester, args: const FreyaBeginWorkout(1, 1, 1));
+        expect(find.textContaining(RegExp(r'Série 1 de \d')), findsOneWidget);
+        final gym = container().read(gymStateProvider.notifier);
+        gym.markSlotPageAsDone(
+          container().read(gymStateProvider).getSlotEntryPageByIndex()!.key,
+          isDone: true,
+        );
+        await tester.pumpAndSettle();
+
+        // iOS closed the app: a new one with the same storage.
+        await tester.pumpWidget(const SizedBox());
+        now = now.add(const Duration(minutes: 7));
+        final again = await openGym(tester, args: const FreyaContinueWorkout(1, 1, 1));
+        final state = again().read(gymStateProvider);
+        expect(state.workoutStart, DateTime(2021, 5, 4, 18));
+        final done = state.pages
+            .expand((p) => p.slotPages)
+            .where((s) => s.type == SlotPageType.log && state.progressOf(s.key).done);
+        expect(done, hasLength(1));
+        expect(find.byType(StartPage), findsNothing);
       });
     });
 

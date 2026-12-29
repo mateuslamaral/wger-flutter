@@ -35,6 +35,7 @@ import 'package:wger/features/routines/screens/routine_screen.dart';
 import 'package:wger/features/trophies/models/user_trophy.dart';
 import 'package:wger/features/trophies/models/user_trophy_context_data.dart';
 import 'package:wger/features/trophies/providers/trophy_repository.dart';
+import 'package:wger/lamaral/gym_ui/dashboard/freya_stored_workout.dart';
 import 'package:wger/lamaral/gym_ui/freya_log_page.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 import 'package:wger/lamaral/lamaral.dart';
@@ -417,6 +418,30 @@ void main() {
         expect(find.text('Terminar sem salvar'), findsNothing);
         await save(tester);
         expect(edited().id, 'evening');
+      });
+
+      at('ended here, the Dashboard knows, also after a restart', (tester) async {
+        final evening = session('evening', DateTime(2021, 5, 4, 18, 2));
+        await openGym(
+          tester,
+          routine: routineWith().copyWith(sessions: [morning, evening]),
+          done: 1,
+          loggedIn: 'evening',
+        );
+        await goToEnd(tester);
+        await save(tester);
+        final restarted = riverpod.ProviderContainer.test();
+        expect(await restarted.read(freyaEndedWorkoutsProvider.future), {'evening'});
+      });
+
+      at('begun elsewhere and only ended here: known as ended too', (tester) async {
+        final evening = session('evening', DateTime(2021, 5, 4, 18, 2));
+        await openGym(tester, routine: routineWith().copyWith(sessions: [morning, evening]));
+        await goToEnd(tester);
+        await save(tester);
+        expect(edited().id, 'evening');
+        final restarted = riverpod.ProviderContainer.test();
+        expect(await restarted.read(freyaEndedWorkoutsProvider.future), {'evening'});
       });
 
       at('nothing logged: not even one that ended during this workout', (tester) async {

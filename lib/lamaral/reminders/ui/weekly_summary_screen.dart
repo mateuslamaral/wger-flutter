@@ -51,12 +51,18 @@ DateFormat _md(BuildContext context) {
 
 /// "Resumo da semana" (router kind `week`, R8 tap, banner): computed on open, live while sessions sync in.
 class FreyaWeeklySummaryScreen extends ConsumerStatefulWidget {
-  const FreyaWeeklySummaryScreen({this.initialWeekStart, super.key});
+  const FreyaWeeklySummaryScreen({this.initialWeekStart, this.adjust, super.key});
 
   final DateTime? initialWeekStart;
 
-  static Route<void> route({DateTime? weekStart}) => MaterialPageRoute<void>(
-    builder: (_) => FreyaWeeklySummaryScreen(initialWeekStart: weekStart),
+  /// Changes the week shown, so that it says the same as the card it was opened from.
+  final WeekReport Function(WidgetRef ref, WeekReport report)? adjust;
+
+  static Route<void> route({
+    DateTime? weekStart,
+    WeekReport Function(WidgetRef ref, WeekReport report)? adjust,
+  }) => MaterialPageRoute<void>(
+    builder: (_) => FreyaWeeklySummaryScreen(initialWeekStart: weekStart, adjust: adjust),
   );
 
   @override
@@ -101,7 +107,7 @@ class _FreyaWeeklySummaryScreenState extends ConsumerState<FreyaWeeklySummaryScr
       ),
       body: switch (report) {
         AsyncData(:final value) => _WeekBody(
-          report: value,
+          report: widget.adjust?.call(ref, value) ?? value,
           lang: l,
           synced: synced,
           md: md,
