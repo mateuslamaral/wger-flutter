@@ -336,6 +336,19 @@ void main() {
       expect(server.writes, isEmpty);
     });
 
+    test('under the start reps: only once the exercise is known not to be a free press', () async {
+      final server = withStart();
+      final h = await start(server);
+      expect(await h.offer([set(7, 42.5)]), isNull, reason: 'not asked yet');
+      server.freya(1)!['free_press'] = false;
+      await h.load();
+      expect((await h.offer([set(7, 42.5)]))!.reps, 8);
+      server.freya(1)!['free_press'] = true;
+      server.freya(1)!['edited'] = {'free_press': DateTime.now().toIso8601String()};
+      await h.load();
+      expect(await h.offer([set(7, 42.5)]), isNull);
+    });
+
     test('reps edited on the web after a change are the new start', () async {
       final server = withStart();
       final h = await start(server);
@@ -922,9 +935,9 @@ void main() {
       () async {
         final server = withStart();
         final h = await start(server);
-        final id = await earlier(() => h.take(heavier));
+        await earlier(() => h.take(heavier));
         h.online(false);
-        await h.take([set(9, 45, session: 's2')], session: 's2');
+        final id = await h.take([set(9, 45, session: 's2')], session: 's2');
         final known = server.freya(1)!;
         final later = {...known, 'v': 2, 'steps': 'new', 'exercise': 9};
         server
