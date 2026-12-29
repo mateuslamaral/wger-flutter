@@ -153,6 +153,23 @@ replace(UNREACHABLE,
         "                await ref.read(authProvider.notifier).logout();\n",
         'lamaral:hooks:h9-unreachable')
 
+# H10 — the app's sync status without errors a later sync has outlived (PowerSync 2.6.1 keeps an upload error after
+# the empty-queue retry recovers, e.g. "JWT has expired" after a token renewal). Unconditional, like H3.
+PS = 'lib/database/powersync/powersync.dart'
+insert_after(PS, "import 'package:wger/core/network/wger_base.dart';\n",
+             "import 'package:wger/lamaral/sync_status.dart'; // lamaral:hooks:h10-import\n",
+             'lamaral:hooks:h10-import')
+replace(PS,
+        "final _syncStatusInternal = StreamProvider<SyncStatus?>((ref) {\n"
+        "  return Stream.fromFuture(\n"
+        "    ref.watch(powerSyncInstanceProvider.future),\n"
+        "  ).asyncExpand<SyncStatus?>((db) => db.statusStream).startWith(null);\n",
+        "final _syncStatusInternal = StreamProvider<SyncStatus?>((ref) {\n"
+        "  // lamaral:hooks:h10 drop errors a later sync has outlived (lib/lamaral/sync_status.dart)\n"
+        "  return Stream.fromFuture(\n"
+        "    ref.watch(powerSyncInstanceProvider.future),\n"
+        "  ).asyncExpand<SyncStatus?>((db) => freyaHideOutlivedSyncErrors(db.statusStream)).startWith(null);\n",
+        'lamaral:hooks:h10')
 # H11 — the Dashboard's measurements carousel as tall as its tallest card, so no card scrolls inside the list and takes
 # its vertical drags (lib/lamaral/dashboard_fit.dart). Unconditional, like H3.
 MEAS = 'lib/core/widgets/dashboard/widgets/measurements.dart'
