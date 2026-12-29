@@ -242,11 +242,13 @@ class WatchSetBook {
 
   final WorkoutLogRepository _repo;
   final WatchLedger _ledger;
-  final WatchLinkSession _session;
+
+  /// Replaced by [WatchCommandHandler.updatePlan] (an exercise swapped in gym mode).
+  WatchLinkSession _session;
   final _Serial _serial;
 
   /// Gym mode's own tap goes through here too (step 3), on the same queue as the watch's commands. Null when the
-  /// plan has no such set.
+  /// plan has no such set. [now] dates a new row; a row the set already has keeps its date.
   Future<Log?> log(String setKey, WatchLinkValues values, DateTime now) =>
       _serial.run(() => _log(setKey, values, now));
 
@@ -299,7 +301,6 @@ enum WatchCommandOutcome {
 /// The phone's side of one Together session. The last applied seq is saved in the ledger after each command.
 class WatchCommandHandler {
   WatchCommandHandler._(
-    this.session,
     this._gym,
     this._ledger,
     this._paths,
@@ -316,8 +317,16 @@ class WatchCommandHandler {
     required WatchLedger ledger,
     required WatchPaths paths,
     DateTime Function()? now,
+    Map<String, String> phoneRows = const {},
   }) async {
     await writeWatchLinkPlan(paths, session);
+    // Sets gym mode logged before the link opened (set key → its row): a watch log for one of them updates that row
+    // instead of writing a second one. A row the link already knows stays.
+    for (final MapEntry(:key, :value) in phoneRows.entries) {
+      if (session.sets.containsKey(key) && await ledger.linkRow(session.sessionId, key) == null) {
+        await ledger.setLinkRow(session.sessionId, key, value, (now ?? DateTime.now)());
+      }
+    }
     // Open before its kept and held commands are read, so the scan's sweep never moves one of them meanwhile.
     _openLinkSessions.add(session.sessionId);
     try {
@@ -368,7 +377,6 @@ class WatchCommandHandler {
     }
     final serial = _Serial();
     final h = WatchCommandHandler._(
-      session,
       gym,
       ledger,
       paths,
@@ -384,7 +392,8 @@ class WatchCommandHandler {
 
   bool _closed = false;
 
-  final WatchLinkSession session;
+  /// The plan the handler logs by (the latest from [updatePlan]).
+  WatchLinkSession get session => book._session;
   final WatchLinkGym _gym;
   final WatchLedger _ledger;
   final WatchPaths _paths;
@@ -392,6 +401,16 @@ class WatchCommandHandler {
   final WatchSetBook book;
   final _Serial _serial;
   final DateTime Function() _now;
+
+  /// Gym mode swapped an exercise (or otherwise changed the plan): later logs, and late sets kept from Revisar, use
+  /// the new plan, never the old exercise. Same session and account only.
+  Future<void> updatePlan(WatchLinkSession plan) => _serial.run(() async {
+    if (plan.sessionId != session.sessionId || plan.owner != session.owner) {
+      throw ArgumentError('another session or account');
+    }
+    await writeWatchLinkPlan(_paths, plan);
+    book._session = plan;
+  });
 
   /// `lastSeq` for the `live` reply.
   int get lastSeq => _sequencer.lastApplied;
@@ -467,7 +486,8 @@ class WatchCommandHandler {
   Future<WatchCommandOutcome> _apply(WatchLinkCommand c) async {
     switch (c.op) {
       case WatchLinkOp.log:
-        final log = await book._log(c.setKey!, c.values!, _now());
+        // Dated when the watch logged it, not when the phone got to it.
+        final log = await book._log(c.setKey!, c.values!, c.loggedAt ?? _now());
         if (log != null) {
           return WatchCommandOutcome.applied;
         }

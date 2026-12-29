@@ -62,11 +62,11 @@ struct LinkTests {
                            draft: nil, canLog: false, rest: nil, paused: false, phase: .ended,
                            done: ["101:1", "102:1", "102:2"], lastSeq: 5)
       check(try encoded(.live(ended)) == jsonObject(fixture("link_live_ended")), "live ended")
-      check(try encoded(.idle) == jsonObject(fixture("link_idle")), "idle")
+      check(try encoded(.idle(unsent: 0)) == jsonObject(fixture("link_idle")), "idle")
       check(try encoded(.status) == jsonObject(fixture("link_status")), "status")
       let cmds: [(String, LinkCommand)] = [
         ("link_cmd_log", LinkCommand(op: .log, sessionId: sid, seq: 5, setKey: "102:2",
-                                     values: LinkValues(reps: 10, weight: 62.5, rir: nil))),
+                                     values: LinkValues(reps: 10, weight: 62.5, rir: nil), at: 1_797_509_190_000)),
         ("link_cmd_skip_rest", LinkCommand(op: .skipRest, sessionId: sid, seq: 6, rest: 1_797_509_250_123)),
         ("link_cmd_add_rest", LinkCommand(op: .addRest, sessionId: sid, seq: 7, rest: 1_797_509_250_123)),
         ("link_cmd_select", LinkCommand(op: .select, sessionId: sid, seq: 8, setKey: "103:1")),
@@ -100,6 +100,12 @@ struct LinkTests {
       check(linkRejects("link_cmd_log") { $0["values"] = NSNull() }, "log without values")
       check(linkRejects("link_cmd_log") { $0["setKey"] = NSNull() }, "log without setKey")
       check(linkRejects("link_cmd_log") { $0["rest"] = 1_797_509_250_123 }, "log with a rest")
+      check(linkRejects("link_cmd_log") { $0["at"] = NSNull() }, "log without its time")
+      check(linkRejects("link_cmd_log") { $0["at"] = 1000 }, "log time out of range")
+      check(linkRejects("link_cmd_pause") { $0["at"] = 1_797_509_190_000 }, "pause with a time")
+      check(linkRejects("link_cmd_pause") { $0.removeObject(forKey: "at") }, "cmd without the at key")
+      check(linkRejects("link_live_active") { $0.removeObject(forKey: "unsent") }, "live without unsent")
+      check(linkRejects("link_live_active") { $0["unsent"] = -1 }, "negative unsent")
       check(linkRejects("link_cmd_skip_rest") { $0["rest"] = NSNull() }, "skipRest without its rest")
       check(linkRejects("link_cmd_skip_rest") { $0["setKey"] = "102:2" }, "skipRest with a setKey")
       check(linkRejects("link_cmd_pause") { $0["paused"] = NSNull() }, "pause without its target")
@@ -117,7 +123,7 @@ struct LinkTests {
 
     run("number forms: ids, seq and times are whole JSON integers on both sides (fixtures/link_number_forms.json)") {
       let cases = (try? JSONSerialization.jsonObject(with: Data(fixture("link_number_forms").utf8))) as? [[String: Any]] ?? []
-      check(cases.count == 9, "all cases read")
+      check(cases.count == 11, "all cases read")
       for c in cases {
         let from = c["from"] as! String, to = c["to"] as! String, accept = c["accept"] as! Bool
         let src = fixture(c["fixture"] as! String)

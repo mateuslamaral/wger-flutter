@@ -1,1 +1,1 @@
-{"v":2,"kind":"cmd","op":"log","sessionId":"0193f1a2-7b00-7c3d-8e4f-1a2b3c4d5e6f","seq":5,"setKey":"102:2","values":{"reps":10,"weight":62.5,"rir":null},"rest":null,"paused":null,"saveToHealth":null}
+{"v":2,"kind":"cmd","op":"log","sessionId":"0193f1a2-7b00-7c3d-8e4f-1a2b3c4d5e6f","seq":5,"setKey":"102:2","values":{"reps":10,"weight":62.5,"rir":null},"rest":null,"paused":null,"saveToHealth":null,"at":1797509190000}

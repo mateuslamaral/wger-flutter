@@ -817,6 +817,7 @@ void main() {
         paths: env.paths,
         owner: owner,
         command: WatchLinkCommand.log(
+          at: 1797509190000,
           sessionId: session,
           seq: 1,
           setKey: '102:2',
@@ -844,6 +845,7 @@ void main() {
         File('${env.paths.commands.path}/ahead-$sid-4.json').writeAsStringSync(
           encodeWatchLink(
             const WatchLinkCommand.log(
+              at: 1797509190000,
               sessionId: sid,
               seq: 4,
               setKey: '102:2',
@@ -867,6 +869,7 @@ void main() {
       File('${env.paths.cmdInbox.path}/100-a.json').writeAsStringSync(
         encodeWatchLink(
           const WatchLinkCommand.log(
+            at: 1797509190000,
             sessionId: sid,
             seq: 2,
             setKey: '102:2',

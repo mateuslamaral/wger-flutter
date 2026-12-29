@@ -74,6 +74,7 @@ void main() {
       paths: env.paths,
       owner: fixtureOwner,
       command: WatchLinkCommand.log(
+        at: 1797509190000,
         sessionId: session,
         seq: seq,
         setKey: '102:2',
@@ -130,7 +131,11 @@ void main() {
         (r.sessionId, r.exerciseId, r.slotEntryId, r.repetitions, r.weight, r.rir),
         (_sid, 45, 102, 12, 62.5, 1),
       );
-      expect(r.date.isAtSameMomentAs(env.now), isTrue);
+      expect(
+        r.date.isAtSameMomentAs(DateTime.fromMillisecondsSinceEpoch(1797509190000, isUtc: true)),
+        isTrue,
+        reason: 'dated when the watch logged it',
+      );
       expect(await late(), isEmpty);
       expect(env.names(env.paths.commands).where((n) => n.startsWith('cmd-')), isEmpty);
     },
