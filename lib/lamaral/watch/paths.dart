@@ -48,13 +48,28 @@ class WatchPaths {
   /// Events of another account (owner mismatch), ≤ 30 days.
   Directory get mismatch => Directory(p.join(root.path, 'mismatch'));
 
+  /// PROTOCOL §8: native writes the watch's queued Together commands (`freya_cmd`) here, named like the inbox.
+  Directory get cmdInbox => Directory(p.join(root.path, 'cmd_inbox'));
+
+  /// The Together link (PROTOCOL §8): each link session's plan (`<sessionId>.plan.json`) and the late commands held
+  /// for Revisar (`cmd-<sessionId>-<seq>.json`).
+  Directory get commands => Directory(p.join(root.path, 'commands'));
+
   /// The local-only ledger (outside PowerSync: survives `disconnectAndClear`, never uploaded).
   File get ledger => File(p.join(root.path, 'ledger.sqlite'));
 
-  List<FileSystemEntity> get all => [inbox, imported, quarantine, mismatch, ledger];
+  List<FileSystemEntity> get all => [
+    inbox,
+    imported,
+    quarantine,
+    mismatch,
+    cmdInbox,
+    commands,
+    ledger,
+  ];
 
   Future<void> ensure() async {
-    for (final d in [inbox, imported, quarantine, mismatch]) {
+    for (final d in [inbox, imported, quarantine, mismatch, cmdInbox, commands]) {
       await d.create(recursive: true);
     }
   }

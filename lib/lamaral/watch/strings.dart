@@ -88,6 +88,18 @@ String watchCopyToToday(bool pt) =>
 
 String watchDiscard(bool pt) => _t(pt, 'Descartar', 'Discard');
 
+/// A Together set from the watch that arrived after the phone finished the workout (health review §4.2).
+String watchLateCommandTitle(bool pt) => _t(
+  pt,
+  'Série do relógio chegou depois do fim do treino',
+  'A watch set arrived after the workout ended',
+);
+
+String watchKeep(bool pt) => _t(pt, 'Manter', 'Keep');
+
+/// A late watch set whose saved values can't be read now.
+String watchUnreadable(bool pt) => _t(pt, 'valores ilegíveis', 'values unreadable');
+
 String watchQuarantined(bool pt) => _t(pt, 'Arquivo do relógio ilegível', 'Unreadable watch file');
 
 /// Owner mismatch (R2-9).

@@ -3,8 +3,9 @@ import HealthKit
 import WatchConnectivity
 
 /// Owns WCSession.default on the phone (PROTOCOL.md §6). Activated by FreyaEarlyLaunch (hook H8) before the Flutter
-/// engine starts, so userInfo delivered on a background, scene-less launch still reaches the inbox on disk. Only the
-/// `freya_event` userInfo and the `nudge` message are handled; everything else is ignored (W-F2). No payload logging.
+/// engine starts, so userInfo delivered on a background, scene-less launch still reaches the inbox on disk. Handled:
+/// the `freya_event` and `freya_cmd` userInfo, the `nudge` message and the v2 link message under `freya` (§8);
+/// everything else is ignored (W-F2). No payload logging.
 final class FreyaWatchBridge: NSObject, WCSessionDelegate {
   static let shared = FreyaWatchBridge()
   private let queue = DispatchQueue(label: "org.lamaral.freya.watch")
@@ -52,12 +53,21 @@ final class FreyaWatchBridge: NSObject, WCSessionDelegate {
   func sessionDidDeactivate(_ session: WCSession) { WCSession.default.activate() }
 
   func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {
-    guard userInfo.count == 1, let event = userInfo["freya_event"] as? String else { return }
+    guard userInfo.count == 1 else { return }
+    if let event = userInfo["freya_event"] as? String {
+      store(event, .events, notify: "inboxChanged")
+    } else if let cmd = userInfo["freya_cmd"] as? String {
+      // PROTOCOL §8: a queued Together command, for gym mode (never the importer).
+      store(cmd, .commands, notify: "commandsChanged")
+    }
+  }
+
+  private func store(_ payload: String, _ kind: FreyaWatchInbox.Kind, notify: String) {
     // sync: WC counts the transfer as delivered when this returns, and a background launch may be suspended
     // right after, so the file must be on disk first (C1 review 3). WC calls us on a background queue.
-    let outcome = queue.sync { FreyaWatchInbox.standard()?.write(event) }
+    let outcome = queue.sync { FreyaWatchInbox.standard(kind)?.write(payload) }
     if case .written? = outcome {
-      DispatchQueue.main.async { self.channel?.invokeMethod("inboxChanged", arguments: nil) }
+      DispatchQueue.main.async { self.channel?.invokeMethod(notify, arguments: nil) }
     } else {
       queue.sync { dropped += 1 }
     }
@@ -66,7 +76,17 @@ final class FreyaWatchBridge: NSObject, WCSessionDelegate {
   func session(_ session: WCSession, didReceiveMessage message: [String: Any],
                replyHandler: @escaping ([String: Any]) -> Void) {
     // The watch's nudge only needs Freya running so queued userInfo is delivered (plan §3.3).
-    replyHandler(message.count == 1 && message["nudge"] != nil ? ["ok": 1] : [:])
+    if message.count == 1, message["nudge"] != nil { return replyHandler(["ok": 1]) }
+    // PROTOCOL §8: one v2 string under `freya`; Dart parses it and answers with one under `freya`. Without an engine
+    // (or a Dart handler) there is no answer, and the watch counts it as not delivered.
+    guard message.count == 1, let json = message["freya"] as? String,
+          json.utf8.count <= FreyaWatchInbox.maxEventBytes else { return replyHandler([:]) }
+    DispatchQueue.main.async {
+      guard let channel = self.channel else { return replyHandler([:]) }
+      channel.invokeMethod("linkMessage", arguments: json) { r in
+        if let reply = r as? String { replyHandler(["freya": reply]) } else { replyHandler([:]) }
+      }
+    }
   }
 
   // MARK: Dart calls
@@ -87,6 +107,27 @@ final class FreyaWatchBridge: NSObject, WCSessionDelegate {
 
   func transferAck(_ json: String) {
     WCSession.default.transferUserInfo(["freya": json])
+  }
+
+  /// PROTOCOL §8: one v2 message to the watch, with its reply (`done(reply, nil)`), or a fixed error code after at
+  /// most `timeout` (`UNREACHABLE`, `TIMEOUT`, `WC_ERROR`, `BAD_REPLY`). The caller resends; nothing is queued here.
+  func sendLink(_ json: String, timeout: TimeInterval = 3, _ done: @escaping (String?, String?) -> Void) {
+    whenActivated(timeout: 1) {
+      guard WCSession.isSupported(), WCSession.default.activationState == .activated, WCSession.default.isReachable
+      else { return done(nil, "UNREACHABLE") }
+      var finished = false
+      let finish: (String?, String?) -> Void = { reply, code in
+        DispatchQueue.main.async {
+          guard !finished else { return }
+          finished = true
+          done(reply, code)
+        }
+      }
+      DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { finish(nil, "TIMEOUT") }
+      WCSession.default.sendMessage(["freya": json], replyHandler: { reply in
+        if reply.count == 1, let s = reply["freya"] as? String { finish(s, nil) } else { finish(nil, "BAD_REPLY") }
+      }, errorHandler: { _ in finish(nil, "WC_ERROR") })
+    }
   }
 
   private let healthStore = HKHealthStore()
@@ -148,6 +189,13 @@ final class FreyaWatchPlugin: NSObject, FlutterPlugin {
       result(nil)
     case "startWatchApp":
       bridge.startWatchApp { result($0) }
+    case "sendLink":
+      guard let json = call.arguments as? String else {
+        return result(FlutterError(code: "BAD_ARGS", message: "json string expected", details: nil))
+      }
+      bridge.sendLink(json) { reply, code in
+        if let reply { result(reply) } else { result(FlutterError(code: code ?? "WC_ERROR", message: nil, details: nil)) }
+      }
     default:
       result(FlutterMethodNotImplemented)
     }

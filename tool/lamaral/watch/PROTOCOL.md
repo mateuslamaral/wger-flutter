@@ -1,4 +1,4 @@
-# Freya watch ↔ phone protocol v1 (health runbooks/freya-watch-complications-PLAN.md v5 §3)
+# Freya watch ↔ phone protocol v1 + v2 link (health runbooks/freya-watch-complications-PLAN.md v5 §3; §8: runbooks/freya-phone-watch-interaction-REVIEW.md §4.2, §4.7)
 
 Binding for `tool/lamaral/watch/**` (watch, Swift), `tool/lamaral/swift/watch/**` (phone native) and
 `lib/lamaral/watch/**` (phone Dart). Golden files: `test/lamaral/watch/fixtures/*.json` (read by the Dart tests and the
@@ -119,3 +119,92 @@ activated by hook H8 before the engine starts). Dart = `lib/lamaral/watch/channe
 
 ## 7. Logging (W-F9)
 Neither side logs payloads, names, reps or weights: only ids, kinds, counts and fixed reason codes.
+
+## 8. The live link, protocol v2 (Together and Watch-led)
+Formats and parsers only (step 2 of the interaction review); no app sends or handles these yet. Code:
+`tool/lamaral/watch/FreyaWatchCore/Link.swift` (watch) and `lib/lamaral/watch/link.dart` (phone). Golden files:
+`test/lamaral/watch/fixtures/link_*.json`, read by both `link_test` files. v1 (§1–§7) is unchanged: the copy, wipe, ack
+and the events stay `"v": 1`.
+
+**Stricter than v1:** every listed key is present, `null` when empty (no absent keys). `"v": 2`.
+
+**Who receives what.** Each side parses exactly the kinds it receives and rejects the rest:
+
+| Kind | Together (phone leads) | Watch-led (watch leads) | Parsed by |
+|---|---|---|---|
+| `live` | phone → watch; watch's reply to `cmd`/`status` | watch's reply to `status`/`cmd` | both |
+| `cmd` | watch → phone: `log`, `skipRest`, `addRest`, `select`, `pause` | phone → watch: `log`, `skipRest`, `addRest`, `pause`, `end` | phone: Together ops only; watch: Watch-led ops only |
+| `status` | watch → phone | phone → watch | both |
+| `idle` | watch's reply | watch's reply | phone only |
+| `end` | phone → watch | (Watch-led ends with `cmd end`) | watch only |
+
+**Wire.** `sendMessage` and its reply: one string under `freya` (`["freya": "<json>"]`). Context backup (Together):
+`freya_live`, `freya_end` next to the copy's `freya`, all three sent together. Queued commands (Together):
+`transferUserInfo(["freya_cmd": "<json>"])`. Each string ≤ 16 KiB.
+
+```
+live   { "v": 2, "kind": "live", "owner": "7@3f2a9c1e", "sessionId": "<uuid>", "routineId": 3, "dayId": 11,
+         "iteration": 2, "setKey": "102:2" | null, "draft": Values | null, "canLog": true,
+         "rest": { "endsAt": <int ms>, "total": <int s, 0–3600> } | null, "paused": false,
+         "phase": "active" | "endPrompt" | "ended", "done": ["101:1", …], "lastSeq": 4 }
+cmd    { "v": 2, "kind": "cmd", "op": "log"|"skipRest"|"addRest"|"select"|"pause"|"end", "sessionId": "<uuid>",
+         "seq": 5, "setKey": "102:2" | null, "values": Values | null, "rest": <int ms> | null,
+         "paused": bool | null, "saveToHealth": bool | null }
+end    { "v": 2, "kind": "end", "sessionId": "<uuid>", "save": true, "endedAt": "<iso>" }
+status { "v": 2, "kind": "status" }
+idle   { "v": 2, "kind": "idle" }
+Values { "reps": num | null, "weight": num | null, "rir": num | null }      // each 0–100000, finite
+```
+- `sessionId`: any lowercase UUID (a phone-led session may not be v7). `setKey` = `<slotEntryId>:<n>`, the copy's page
+  key; the phone's gym-mode page key `log:<slotEntryId>:<n>` drops `log:` (`watchLinkSetKey`).
+- `done`: at most 500 set keys, no duplicates. `seq` 1–1000000, `lastSeq` 0–1000000.
+- **Each `cmd` op carries exactly its fields, the others `null`:** `log` → `setKey` + `values`; `skipRest`/`addRest` →
+  `rest` (the `endsAt` of the rest the sender saw); `select` → `setKey`; `pause` → `paused` (the target state);
+  `end` → `saveToHealth`.
+- **Rest ends** travel as whole milliseconds since 1970 on the sender's clock (2020-09-13 … 2100-01-01). The watch
+  turns its `Date` into them with one function, `RestClock.millis` (rounded to the nearest), both when it builds `live`
+  and when it checks a command's `rest` (`RestClock.matches`), so a `skipRest` applies only to the rest it names.
+- A newer `v` is reported as `version` by the phone (it waits for an update), as in v1.
+
+**The rest rule** (both apps, every mode): `RestRule.seconds` (Swift, `Session.swift`) = `watchRestRule` (Dart,
+`link.dart`), tested against `fixtures/rest_rule.json`: planned > 0 → that rest; planned 0 → no rest; nothing planned
+→ the default countdown when it is on, else no rest; never between the members of one superset round. The watch has no
+default countdown of its own (the phone will resolve it into the copy's `restSeconds`), so on the watch today the rule
+gives what `restsAfter` gave before.
+
+**Transport on the phone** (`freya_watch_plugin.swift`, `channel.dart`; dormant until step 3 wires gym mode):
+- Phone → watch: `sendLink(json)` sends `["freya": json]` by `sendMessage` and returns the watch's one-string reply,
+  or `unreachable` / `timeout` (3 s) / `badReply` / `failed` / `unavailable`. Nothing is queued: the caller resends.
+- Watch → phone, live: a `sendMessage` with exactly one `freya` string (≤ 16 KiB) goes to Dart as `linkMessage`; the
+  handler set with `onLinkMessage` answers with one string, sent back under `freya`. No engine or no handler → an
+  empty reply, which the watch counts as not delivered.
+- Watch → phone, queued: a `transferUserInfo` with exactly one `freya_cmd` string goes to `freya_watch/cmd_inbox/`
+  (same root, same backup exclusion and caps as the inbox, shape gate `v` 2 + `kind: "cmd"`) and fires
+  `commandsChanged`. `drainQueuedWatchCommands` routes each one oldest first and deletes every file. Never the
+  importer's inbox.
+- `drainQueuedWatchCommands`: a file that doesn't parse goes to `quarantine/` (Revisar, Descartar); one that can't be
+  read now (data protection) stays for the next drain.
+- **Numbers:** every number outside `Values` is a whole JSON integer as written (`6`, never `6.0` or `6e0`), on both
+  sides (`fixtures/link_number_forms.json`).
+- **Phone handler order:** a command is applied, then its `seq` is saved; a failed apply keeps it and the ones after
+  it. Commands ahead of a gap are kept on disk (`commands/ahead-<sid>-<seq>.json`) across restarts; when the session
+  closes, the `log`s among them go to Revisar. A row id is recorded in `link_rows` before the row is written, so a
+  replay after a crash reuses it. A `log` for a set the plan lacks goes to Revisar (only Descartar).
+  After `close()` a command is a late one (held, never applied). Kept-ahead files of a handler that is gone (the app
+  stopped mid-session) go to Revisar at the next import scan; the logout warning counts them and the wipe deletes
+  them. A handler counts as open before it reads its kept and held commands, so the sweep never moves one meanwhile.
+  When that session's handler opens again (the workout still runs), the held sets it takes back into its sequence
+  leave Revisar and apply in `seq` order, so no stale copy stays there to undo a newer edit. A held set it can't take
+  back (the sequence already passed it, e.g. a set the plan lacked; or the store is full) stays in Revisar. A resolved late set (Manter or Descartar)
+  marks **only its own seqs** done (`link_done`): a copy of one is a replay, an earlier seq still on its way is new
+  and is held, and a handler passes the done seqs in its sequence. Manter records its row in `link_rows`, so a later
+  edit updates it. A held set's values file is written before its ledger row: a stop between the two leaves values
+  without a row, which the next copy completes and the logout wipe deletes; a row found without its file (older
+  data) is filled in by the next copy too.
+- A late `log` (seq above what the phone applied, workout already ended) is held, never written by itself:
+  Revisar lists it with Manter (one new row in its workout, or that day's) and Descartar. Held sets count in the
+  Revisar number and the logout warning; the confirmed logout deletes them, their plans and the queued commands.
+  Several late edits of one set are one item (the newest). Manter updates the phone's row for that set when it has
+  one, else writes one row into its workout or a session of that calendar day (the set's routine first; a new one
+  carries the routine day). A late set is dated when the phone held it: `cmd` carries no time of its own. A held
+  payload that can't be read is shown with only Descartar; a late `log` of another account's plan isn't held.
