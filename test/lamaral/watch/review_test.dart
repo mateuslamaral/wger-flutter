@@ -232,6 +232,19 @@ void main() {
     expect(env.names(env.paths.commands).where((n) => n.startsWith('cmd-')), isEmpty);
   });
 
+  test(
+    'a resolved late set that arrives again is not a second item; a later edit updates its row',
+    () async {
+      await holdLog(seq: 7);
+      await watchActKeepLateCommand(env.importer(), (await late()).single);
+      await holdLog(seq: 7);
+      expect(await late(), isEmpty, reason: 'the copy of seq 7 is a replay now');
+      await holdLog(seq: 8, values: const WatchLinkValues(reps: 13, weight: 62.5, rir: 1));
+      await watchActKeepLateCommand(env.importer(), (await late()).single);
+      expect((await env.db.select(env.db.workoutLogTable).get()).map((r) => r.repetitions), [13]);
+    },
+  );
+
   test('an unreadable payload is listed with only Descartar, never dropped unseen', () async {
     await holdLog();
     final name = env.names(env.paths.commands).firstWhere((n) => n.startsWith('cmd-'));

@@ -190,6 +190,10 @@ gives what `restsAfter` gave before.
   it. Commands ahead of a gap are kept on disk (`commands/ahead-<sid>-<seq>.json`) across restarts; when the session
   closes, the `log`s among them go to Revisar. A row id is recorded in `link_rows` before the row is written, so a
   replay after a crash reuses it. A `log` for a set the plan lacks goes to Revisar (only Descartar).
+  After `close()` a command is a late one (held, never applied). Kept-ahead files of a handler that is gone (the app
+  stopped mid-session) go to Revisar at the next import scan; the logout warning counts them and the wipe deletes
+  them. A resolved late set (Manter or Descartar) moves the session's `seq` past it, so its queued copy is a replay,
+  and Manter records its row in `link_rows`, so a later edit updates it.
 - A late `log` (seq above what the phone applied, workout already ended) is held, never written by itself:
   Revisar lists it with Manter (one new row in its workout, or that day's) and Descartar. Held sets count in the
   Revisar number and the logout warning; the confirmed logout deletes them, their plans and the queued commands.

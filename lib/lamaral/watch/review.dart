@@ -26,6 +26,7 @@ import 'package:drift/drift.dart' show OrderingTerm, Value;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:powersync/powersync.dart' as ps;
 import 'package:wger/database/powersync/database.dart';
 import 'package:wger/features/exercises/providers/exercises_notifier.dart';
 import 'package:wger/features/routines/models/log.dart';
@@ -369,7 +370,10 @@ Future<void> watchActKeepLateCommand(WatchImporter imp, WatchLateCommandItem ite
     final sessionId =
         session?.id ??
         await _sessionOfDay(db, at, routineId, routineId == null ? null : plan.dayId);
-    final log = plan.toLog(sessionId: sessionId, values: values, date: at);
+    // Recorded as this set's row (one set → one row): a later late edit of it updates this row.
+    final id = known ?? ps.uuid.v7();
+    await imp.ledger.setLinkRow(item.held.sessionId, item.setKey!, id, clock.now());
+    final log = plan.toLog(sessionId: sessionId, values: values, date: at)..id = id;
     if (routineId == null) {
       log.routineId = null;
     }
@@ -415,8 +419,13 @@ Future<String> _sessionOfDay(
   return created.id!;
 }
 
+/// Resolved: the seq moves past these, so a copy of them that arrives later (the watch's queued copy) is a replay,
+/// never a second item.
 Future<void> _dropLate(WatchImporter imp, WatchLateCommandItem item) async {
-  for (final h in [item.held, ...item.older]) {
+  final all = [item.held, ...item.older];
+  final top = all.map((h) => h.seq).reduce((a, b) => a > b ? a : b);
+  await imp.ledger.setLinkSeq(item.held.sessionId, top, clock.now());
+  for (final h in all) {
     await dropHeldWatchCommand(imp.ledger, imp.paths, h);
   }
 }

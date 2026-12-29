@@ -305,6 +305,78 @@ void main() {
       },
     );
 
+    test('after close, a command is a late one: held for Revisar, never applied', () async {
+      final h = await open();
+      await h.handle(_log(1, '102:1'));
+      await h.close();
+      expect(await h.handle(_log(2, '102:2')), [(2, WatchCommandOutcome.held)]);
+      expect(await rows(), hasLength(1));
+      expect((await ledger.heldCommands(_owner)).map((x) => x.seq), [2]);
+    });
+
+    test('a command behind a failed one is kept on disk too', () async {
+      final h = await open();
+      gym.failSelect = true;
+      await expectLater(
+        h.handle(const WatchLinkCommand.select(sessionId: _sid, seq: 1, setKey: '102:2')),
+        throwsStateError,
+      );
+      await expectLater(h.handle(_log(2, '102:2')), throwsStateError);
+      expect(
+        paths.commands.listSync().where((e) => e.path.contains('ahead-$_sid-2')),
+        hasLength(1),
+      );
+    });
+
+    test('a kept command that is already next applies when the session reopens', () async {
+      final h = await open();
+      await h.handle(_log(2, '102:2', reps: 7));
+      await ledger.setLinkSeq(_sid, 1, now); // seq 1 applied elsewhere before the restart
+      final again = await open();
+      expect(again.lastSeq, 2);
+      expect((await rows()).single['reps'], 7);
+      expect(h.lastSeq, 0);
+    });
+
+    test(
+      'ahead files of a handler that is gone go to Revisar at the sweep; an open one keeps its own',
+      () async {
+        final h = await open();
+        await h.handle(_log(3, '102:2', reps: 7));
+        expect(
+          await sweepWatchLinkAhead(ledger, paths, _owner, now),
+          0,
+          reason: 'its handler is open',
+        );
+        expect(await aheadWatchLogs(paths), hasLength(1));
+        await h.close();
+        // a file left by a process that died mid-session, with no handler open now
+        File(
+          '${paths.commands.path}/ahead-$_sid-9.json',
+        ).writeAsStringSync(encodeWatchLink(_log(9, '102:1')));
+        expect(await sweepWatchLinkAhead(ledger, paths, _owner, now), 1);
+        expect(paths.commands.listSync().where((e) => e.path.contains('ahead-')), isEmpty);
+        expect((await ledger.heldCommands(_owner)).map((x) => x.seq), containsAll([3, 9]));
+      },
+    );
+
+    test('an ahead file that does not parse is quarantined, not deleted', () async {
+      File('${paths.commands.path}/ahead-$_sid-4.json').writeAsStringSync('{');
+      await open();
+      expect(paths.quarantine.listSync().map((e) => e.path.split('/').last), [
+        'ahead-$_sid-4.json',
+      ]);
+    });
+
+    test('the logout wipe deletes every ahead file', () async {
+      const other = '0193f1a2-7b00-7c3d-8e4f-0000000000ff';
+      File(
+        '${paths.commands.path}/ahead-$other-3.json',
+      ).writeAsStringSync(encodeWatchLink(_log(3, '102:1', session: other)));
+      await wipeWatchLinkFor(ledger, paths, _owner);
+      expect(paths.commands.listSync().where((e) => e.path.contains('ahead-')), isEmpty);
+    });
+
     test(
       'after a crash between the ledger and the row, the replay writes the row under the same id',
       () async {
@@ -464,7 +536,13 @@ void main() {
         queue('200-b.json', '{"v":2,"kind":"cmd"}');
         queue('250-x.json', encodeWatchLink(const WatchLinkStatus()));
         final routed = <int>[];
-        expect(await drainQueuedWatchCommands(paths, (c) async => routed.add(c.seq)), 2);
+        expect(
+          await drainQueuedWatchCommands(paths, (c) async {
+            routed.add(c.seq);
+            return true;
+          }),
+          2,
+        );
         expect(routed, [1, 3]);
         expect(paths.cmdInbox.listSync(), isEmpty);
         expect(paths.quarantine.listSync().map((e) => e.path.split('/').last).toSet(), {
@@ -473,6 +551,12 @@ void main() {
         });
       },
     );
+
+    test('a command the route did not finish (full) stays queued', () async {
+      queue('100-a.json', encodeWatchLink(_log(1, '102:1')));
+      expect(await drainQueuedWatchCommands(paths, (c) async => false), 1);
+      expect(paths.cmdInbox.listSync(), hasLength(1));
+    });
 
     test('the logout wipe deletes queued commands too', () async {
       final ledger = await WatchLedger.memory();

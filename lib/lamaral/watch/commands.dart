@@ -313,7 +313,7 @@ class WatchCommandHandler {
       }
     }
     final serial = _Serial();
-    return WatchCommandHandler._(
+    final h = WatchCommandHandler._(
       session,
       gym,
       ledger,
@@ -323,7 +323,13 @@ class WatchCommandHandler {
       serial,
       now ?? DateTime.now,
     );
+    _openLinkSessions.add(session.sessionId);
+    // A kept command that is already next (its gap filled before the app stopped) applies now.
+    await serial.run(h._applyReady);
+    return h;
   }
+
+  bool _closed = false;
 
   final WatchLinkSession session;
   final WatchLinkGym _gym;
@@ -342,6 +348,17 @@ class WatchCommandHandler {
     if (c.sessionId != session.sessionId) {
       return const <(int, WatchCommandOutcome)>[];
     }
+    if (_closed) {
+      // The workout ended on the phone: a late command, never written by itself.
+      final held = await holdLateWatchCommand(
+        ledger: _ledger,
+        paths: _paths,
+        owner: session.owner,
+        command: c,
+        now: _now(),
+      );
+      return [(c.seq, held ? WatchCommandOutcome.held : WatchCommandOutcome.replay)];
+    }
     switch (_sequencer.admit(c)) {
       case WatchSeqAdmit.replay:
         return [(c.seq, WatchCommandOutcome.replay)];
@@ -350,11 +367,17 @@ class WatchCommandHandler {
       case WatchSeqAdmit.stored:
         break;
     }
-    if (_sequencer.next == null) {
-      // Ahead of a gap: kept on disk too, so neither a restart nor the session's end loses it.
+    if (c.seq != _sequencer.lastApplied + 1) {
+      // Not next: kept on disk too, so neither a restart nor the session's end loses it.
       await _writeAhead(_paths, c);
+    }
+    if (_sequencer.next == null) {
       return [(c.seq, WatchCommandOutcome.held)];
     }
+    return _applyReady();
+  });
+
+  Future<List<(int, WatchCommandOutcome)>> _applyReady() async {
     final out = <(int, WatchCommandOutcome)>[];
     // One at a time: the seq moves only past a command that was applied. If an apply throws, it and the ones after
     // it stay kept, and the error reaches the caller.
@@ -368,11 +391,13 @@ class WatchCommandHandler {
       }
     }
     return out;
-  });
+  }
 
   /// The session ended on the phone: every `log` still waiting for an earlier seq goes to Revisar (late commands),
   /// the rest means nothing any more. Returns how many were held.
   Future<int> close() => _serial.run(() async {
+    _closed = true;
+    _openLinkSessions.remove(session.sessionId);
     var n = 0;
     for (final c in _sequencer.takeHeld()) {
       if (await _holdForReview(_ledger, _paths, session.owner, c, _now())) {
@@ -493,15 +518,80 @@ Future<List<WatchLinkCommand>> _readAhead(WatchPaths paths, String sessionId) as
     if (e is! File || !p.basename(e.path).startsWith('ahead-$sessionId-')) {
       continue;
     }
-    final c = parseWatchLink(await e.readAsString()).message;
+    final String text;
+    try {
+      text = await e.readAsString();
+    } on FileSystemException {
+      continue; // can't be read now: stays for the next time
+    }
+    final c = parseWatchLink(text).message;
     if (c is WatchLinkCommand && c.sessionId == sessionId) {
       out.add(c);
     } else {
-      await e.delete();
+      await _quarantine(paths, e);
     }
   }
   return out;
 }
+
+Future<void> _quarantine(WatchPaths paths, File f) async {
+  _logger.warning('watch link: unreadable command file quarantined');
+  await paths.quarantine.create(recursive: true);
+  await f.rename(p.join(paths.quarantine.path, p.basename(f.path)));
+}
+
+/// Sessions with a live handler in this process (their `ahead-` files are theirs).
+final Set<String> _openLinkSessions = {};
+
+/// Commands left ahead of a gap by a handler that is gone (the app stopped mid-session and that session was never
+/// reopened or closed): the `log`s go to Revisar like late commands, then every such file goes. Runs with the import
+/// scan, which never sees a session's files while its handler is open. Returns how many were held.
+Future<int> sweepWatchLinkAhead(
+  WatchLedger ledger,
+  WatchPaths paths,
+  String owner,
+  DateTime now,
+) async {
+  var n = 0;
+  final sessions = {
+    for (final f in await _aheadFiles(paths)) _aheadSession(f),
+  }..removeAll(_openLinkSessions);
+  for (final sid in sessions) {
+    for (final c in await _readAhead(paths, sid)) {
+      if (await holdLateWatchCommand(
+        ledger: ledger,
+        paths: paths,
+        owner: owner,
+        command: c,
+        now: now,
+      )) {
+        n++;
+      }
+      await _aheadFile(paths, c).delete();
+    }
+  }
+  return n;
+}
+
+/// Not-yet-applied watch logs kept ahead of a gap (counted by the logout warning, deleted by the wipe).
+Future<List<WatchLinkCommand>> aheadWatchLogs(WatchPaths paths) async => [
+  for (final sid in {for (final f in await _aheadFiles(paths)) _aheadSession(f)})
+    for (final c in await _readAhead(paths, sid))
+      if (c.op == WatchLinkOp.log) c,
+];
+
+Future<List<File>> _aheadFiles(WatchPaths paths) async {
+  if (!paths.commands.existsSync()) {
+    return const [];
+  }
+  return [
+    await for (final e in paths.commands.list(followLinks: false))
+      if (e is File && p.basename(e.path).startsWith('ahead-')) e,
+  ];
+}
+
+/// `ahead-<uuid>-<seq>.json` → the uuid (36 characters).
+String _aheadSession(File f) => p.basename(f.path).substring(6, 42);
 
 /// A held late command as Revisar reads it.
 sealed class WatchHeldRead {
@@ -557,11 +647,12 @@ Future<void> dropHeldWatchCommand(WatchLedger ledger, WatchPaths paths, WatchHel
 }
 
 /// The watch's queued Together commands (`cmd_inbox/`), oldest first: each one that parses goes to [route] (gym
-/// mode's handler, or [holdLateWatchCommand]) and is then deleted; one that doesn't parse goes to `quarantine/`
+/// mode's handler, or [holdLateWatchCommand]) and is deleted when [route] says it is done (false keeps it, e.g. the
+/// handler's `full`); one that doesn't parse goes to `quarantine/`
 /// (Revisar); one that can't be read now stays. Returns how many were routed. Wired in step 3.
 Future<int> drainQueuedWatchCommands(
   WatchPaths paths,
-  Future<void> Function(WatchLinkCommand c) route,
+  Future<bool> Function(WatchLinkCommand c) route,
 ) async {
   var n = 0;
   for (final f in await watchEventFiles(paths.cmdInbox)) {
@@ -573,16 +664,14 @@ Future<int> drainQueuedWatchCommands(
     }
     final c = parseWatchLink(text).message;
     if (c is WatchLinkCommand) {
-      await route(c);
+      final done = await route(c);
       n++;
-      if (f.existsSync()) {
+      if (done && f.existsSync()) {
         await f.delete();
       }
     } else {
       // Never dropped unseen: Revisar lists it as an unreadable watch file, with Descartar.
-      _logger.warning('watch link: unreadable queued command quarantined');
-      await paths.quarantine.create(recursive: true);
-      await f.rename(p.join(paths.quarantine.path, p.basename(f.path)));
+      await _quarantine(paths, f);
     }
   }
   return n;
@@ -598,13 +687,14 @@ Future<int> wipeWatchLinkFor(WatchLedger ledger, WatchPaths paths, String owner)
   for (final f in await watchEventFiles(paths.cmdInbox)) {
     await f.delete();
   }
+  // Like the queued commands, kept-ahead ones carry no owner; only the signed-in account's watch sends them.
+  for (final f in await _aheadFiles(paths)) {
+    await f.delete();
+  }
   for (final f in await _planFiles(paths)) {
     final sid = p.basename(f.path).replaceAll('.plan.json', '');
     final s = await readWatchLinkPlan(paths, sid);
     if (s == null || s.owner == owner) {
-      for (final c in await _readAhead(paths, sid)) {
-        await _aheadFile(paths, c).delete();
-      }
       await f.delete();
     }
   }

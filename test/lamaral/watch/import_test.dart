@@ -834,6 +834,35 @@ void main() {
       expect(await imp.reviewCount('8@3f2a9c1e'), 0);
     });
 
+    test(
+      'a scan sends commands kept ahead by a handler that is gone to Revisar; they count at logout',
+      () async {
+        await writeWatchLinkPlan(
+          env.paths,
+          const WatchLinkSession(sessionId: sid, owner: fixtureOwner, sets: {'102:2': plan}),
+        );
+        File('${env.paths.commands.path}/ahead-$sid-4.json').writeAsStringSync(
+          encodeWatchLink(
+            const WatchLinkCommand.log(
+              sessionId: sid,
+              seq: 4,
+              setKey: '102:2',
+              values: WatchLinkValues(reps: 10, weight: 60, rir: null),
+            ),
+          ),
+        );
+        expect((await env.importer().logoutCount(fixtureOwner)).sets, 1);
+        await env.scan();
+        expect((await env.ledger.heldCommands(fixtureOwner)).map((h) => h.seq), [4]);
+        expect(env.names(env.paths.commands).where((n) => n.startsWith('ahead-')), isEmpty);
+        expect(
+          (await env.importer().logoutCount(fixtureOwner)).sets,
+          1,
+          reason: 'now as a held set, not twice',
+        );
+      },
+    );
+
     test('logs queued for gym mode and not handled yet count in the logout warning', () async {
       File('${env.paths.cmdInbox.path}/100-a.json').writeAsStringSync(
         encodeWatchLink(
