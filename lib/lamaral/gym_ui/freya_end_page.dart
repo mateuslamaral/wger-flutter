@@ -60,7 +60,7 @@ import 'freya_rest_page.dart';
 const _recordsRetry = Duration(seconds: 4);
 
 /// Below this height (an iPhone with the keyboard open) the title and the buttons scroll with the page.
-const _lowHeight = 520.0;
+const _lowHeight = 560.0;
 
 /// More records than this are counted, not listed (the exercises below mark every one).
 const _maxRecords = 3;
@@ -86,6 +86,8 @@ class FreyaEndEdits {
     this.start,
     this.end,
     this.endCleared = false,
+    this.timesFor,
+    this.setsDone = 0,
   });
 
   final WorkoutImpression? impression;
@@ -96,40 +98,51 @@ class FreyaEndEdits {
   final TimeOfDay? end;
   final bool endCleared;
 
-  FreyaEndEdits withImpression(WorkoutImpression v) => FreyaEndEdits(
-    impression: v,
+  /// The session (id) the times were picked for, null when it wasn't stored yet, and the sets done by then.
+  final String? timesFor;
+  final int setsDone;
+
+  FreyaEndEdits withImpression(WorkoutImpression v) => _with(impression: v);
+
+  FreyaEndEdits withNotes(String v) => _with(notes: v);
+
+  FreyaEndEdits _with({WorkoutImpression? impression, String? notes}) => FreyaEndEdits(
+    impression: impression ?? this.impression,
+    notes: notes ?? this.notes,
+    start: start,
+    end: end,
+    endCleared: endCleared,
+    timesFor: timesFor,
+    setsDone: setsDone,
+  );
+
+  FreyaEndEdits withTimes({
+    required TimeOfDay? start,
+    required TimeOfDay? end,
+    required bool endCleared,
+    String? timesFor,
+    int setsDone = 0,
+  }) => FreyaEndEdits(
+    impression: impression,
     notes: notes,
     start: start,
     end: end,
     endCleared: endCleared,
+    timesFor: timesFor,
+    setsDone: setsDone,
   );
 
-  FreyaEndEdits withNotes(String v) => FreyaEndEdits(
-    impression: impression,
-    notes: v,
-    start: start,
-    end: end,
-    endCleared: endCleared,
-  );
-
-  FreyaEndEdits withStart(TimeOfDay v) => FreyaEndEdits(
-    impression: impression,
-    notes: notes,
-    start: v,
-    end: end,
-    endCleared: endCleared,
-  );
-
-  /// Null clears the end time.
-  FreyaEndEdits withEnd(TimeOfDay? v) => FreyaEndEdits(
-    impression: impression,
-    notes: notes,
-    start: start,
-    end: v,
-    endCleared: v == null,
-  );
-
-  FreyaEndEdits withoutTimes() => FreyaEndEdits(impression: impression, notes: notes);
+  /// What still holds for [session] with [done] sets done: times picked for another workout's session are not this
+  /// one's, and an end time from before the last sets is not the end. The feeling and the comment always hold.
+  FreyaEndEdits validFor(WorkoutSession session, int done) {
+    if (timesFor != null && timesFor != session.id) {
+      return withTimes(start: null, end: null, endCleared: false);
+    }
+    if (done > setsDone && (end != null || endCleared)) {
+      return withTimes(start: start, end: null, endCleared: false, timesFor: timesFor);
+    }
+    return this;
+  }
 
   /// [session] with the edits; without an end time of its own or a picked one it ends at [now].
   WorkoutSession applyTo(WorkoutSession session, DateTime now) {
@@ -193,7 +206,9 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
   late DateTime _arrived = clock.now();
   bool _shown = true;
 
-  /// New whenever the stored comment changes under an untouched field, which then shows the new one.
+  /// The workout the edits on screen belong to (by its start).
+  DateTime? _workout;
+
   int _notesSeed = 0;
   bool _detailsOpen = false;
   bool _saving = false;
@@ -232,12 +247,35 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
     super.dispose();
   }
 
-  FreyaEndEdits get _edits =>
-      ref.read(freyaEndEditsProvider.notifier).of(ref.read(gymStateProvider).workoutStart);
+  FreyaEndEdits _editsFor(WorkoutSession session) => ref
+      .read(freyaEndEditsProvider.notifier)
+      .of(ref.read(gymStateProvider).workoutStart)
+      .validFor(session, _sets.done);
 
   void _edit(FreyaEndEdits Function(FreyaEndEdits e) change) => ref
       .read(freyaEndEditsProvider.notifier)
-      .set(ref.read(gymStateProvider).workoutStart, change(_edits));
+      .set(ref.read(gymStateProvider).workoutStart, change(_editsFor(_session!)));
+
+  void _editStart(TimeOfDay t) => _edit(
+    (e) => e.withTimes(
+      start: t,
+      end: e.end,
+      endCleared: e.endCleared,
+      timesFor: _session!.id,
+      setsDone: e.setsDone,
+    ),
+  );
+
+  /// Null clears it.
+  void _editEnd(TimeOfDay? t) => _edit(
+    (e) => e.withTimes(
+      start: e.start,
+      end: t,
+      endCleared: t == null,
+      timesFor: _session!.id,
+      setsDone: _sets.done,
+    ),
+  );
 
   /// Which of [sessions] the page saves to. One it has is kept, with its latest stored values, unless it was an
   /// earlier, finished one of the day and this workout's own running one turns up.
@@ -247,20 +285,15 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
     final same = old?.id == null ? null : sessions.firstWhereOrNull((s) => s.id == old!.id);
     final running = found.id != null && found.datetimeEnd == null;
     final next = same == null || (same.datetimeEnd != null && running) ? found : same;
-    if (old != null && next.notes != old.notes && _edits.notes == null) {
+    final edits = _editsFor(next);
+    // The comment field owns its text: a new one when what it would save changed under it.
+    if (old != null &&
+        (_workout != gym.workoutStart || (next.notes != old.notes && edits.notes == null))) {
       _notesSeed++;
     }
+    _workout = gym.workoutStart;
     _session = next;
-    if (old?.id != null && next.id != old!.id) {
-      // Times picked for another workout's session are not this one's. The feeling and the comment are.
-      // Not during the build.
-      scheduleMicrotask(() {
-        if (mounted) {
-          _edit((e) => e.withoutTimes());
-        }
-      });
-    }
-    _draft = _edits.applyTo(next, _arrived);
+    _draft = edits.applyTo(next, _arrived);
   }
 
   void _readSets(GymModeState gym) {
@@ -282,7 +315,7 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
       return;
     }
     // Not the last build's copy: an edit can be newer.
-    final draft = _edits.applyTo(session, _arrived);
+    final draft = _editsFor(session).applyTo(session, _arrived);
     final error = validateWorkoutSessionTimes(
       datetimeStart: draft.datetimeStart,
       datetimeEnd: draft.datetimeEnd,
@@ -552,14 +585,14 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
       key: const ValueKey('time-start'),
       value: TimeOfDay.fromDateTime(draft.datetimeStart.toLocal()),
       labelText: i18n.timeStart,
-      onChanged: (t) => _edit((e) => e.withStart(t)),
+      onChanged: _editStart,
     );
     final finish = TimeInputWidget(
       key: const ValueKey('time-end'),
       value: end == null ? null : TimeOfDay.fromDateTime(end.toLocal()),
       labelText: 'Hora de término',
-      onCleared: () => _edit((e) => e.withEnd(null)),
-      onChanged: (t) => _edit((e) => e.withEnd(t)),
+      onCleared: () => _editEnd(null),
+      onChanged: _editEnd,
     );
 
     return Column(

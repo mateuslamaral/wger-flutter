@@ -219,6 +219,10 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  void pickTime(WidgetTester tester, String key, int h, int m) => tester
+      .widget<TimeInputWidget>(find.byKey(ValueKey(key)))
+      .onChanged(TimeOfDay(hour: h, minute: m));
+
   WorkoutSession edited() =>
       verify(sessionRepo.editLocalDrift(captureAny)).captured.single as WorkoutSession;
 
@@ -411,6 +415,75 @@ void main() {
       expect(saved.datetimeStart.isAtSameMomentAs(DateTime(2021, 5, 4, 18, 2)), isTrue);
     });
 
+    at('nor when the sets were on screen in between', (tester) async {
+      final noon = session('noon', DateTime(2021, 5, 4, 13), end: DateTime(2021, 5, 4, 16));
+      await openGym(tester, routine: routineWith(session: noon));
+      await goToEnd(tester);
+      await tapVisible(tester, find.text('Horário e comentário'));
+      pickTime(tester, 'time-start', 14, 0);
+      await tapVisible(tester, find.text('Voltar ao treino'));
+      stream.add([session('evening', DateTime(2021, 5, 4, 18, 2)), noon]);
+      await tester.pumpAndSettle();
+      await goToEnd(tester);
+      await save(tester);
+      final saved = edited();
+      expect(saved.id, 'evening');
+      expect(saved.datetimeStart.isAtSameMomentAs(DateTime(2021, 5, 4, 18, 2)), isTrue);
+    });
+
+    for (final cleared in [true, false]) {
+      at('an end time ${cleared ? 'cleared' : 'picked'} before more sets is not kept after them', (
+        tester,
+      ) async {
+        await openGym(tester, done: 1);
+        await goToEnd(tester);
+        await tapVisible(tester, find.text('Horário e comentário'));
+        pickTime(tester, 'time-start', 17, 50);
+        if (cleared) {
+          await tapVisible(tester, find.byTooltip('Limpar texto'));
+        } else {
+          pickTime(tester, 'time-end', 18, 50);
+        }
+        await tester.pumpAndSettle();
+
+        // Only looked at the sets: kept.
+        await tapVisible(tester, find.text('Voltar ao treino'));
+        await goToEnd(tester);
+        expect(find.text(cleared ? '17:50–?' : '17:50–18:50'), findsOneWidget);
+
+        await tapVisible(tester, find.text('Voltar ao treino'));
+        final open = gym().state.pages
+            .expand((p) => p.slotPages)
+            .where((p) => p.type == SlotPageType.log)
+            .elementAt(1);
+        gym().markSlotPageAsDone(open.key, isDone: true);
+        now = DateTime(2021, 5, 4, 19, 30);
+        await goToEnd(tester);
+        await save(tester);
+        final saved = edited();
+        expect(saved.datetimeStart.isAtSameMomentAs(DateTime(2021, 5, 4, 17, 50)), isTrue);
+        expect(saved.datetimeEnd!.isAtSameMomentAs(DateTime(2021, 5, 4, 19, 30)), isTrue);
+      });
+    }
+
+    at('workout started over: the comment field shows only what will be saved', (tester) async {
+      await openGym(tester);
+      await goToEnd(tester);
+      await tapVisible(tester, find.text('Horário e comentário'));
+      // Focused, so the page stays alive behind the others.
+      await tapVisible(tester, find.byKey(const ValueKey('end-notes')));
+      await tester.enterText(find.byKey(const ValueKey('end-notes')), 'Ombro ok');
+      gym().goTo(0);
+      await tester.pumpAndSettle();
+      now = DateTime(2021, 5, 4, 19);
+      gym().startWorkout();
+      await tester.pumpAndSettle();
+      await goToEnd(tester);
+      final shown = find.widgetWithText(TextFormField, 'Ombro ok').evaluate().isNotEmpty;
+      await save(tester);
+      expect(edited().notes == 'Ombro ok', shown);
+    });
+
     at('a session that arrives late takes over what was already filled in', (tester) async {
       await openGym(tester, routine: routineWith(noSession: true));
       await goToEnd(tester);
@@ -469,6 +542,9 @@ void main() {
       expect(edited().impression, WorkoutImpression.good);
 
       now = DateTime(2021, 5, 4, 20);
+      // Past the "Treino salvo" message, which lies over the button.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('abrir'));
       await tester.pumpAndSettle();
       await goToEnd(tester);
