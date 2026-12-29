@@ -326,13 +326,15 @@ struct RestView: View {
             }
           }
           .frame(maxWidth: .infinity)
-          // Up into the empty part of the band (the clock is at the right), so the buttons need no scrolling.
+          // Up into the empty part of the band below the clock, so the buttons need no scrolling.
           .padding(.top, -10)
         }
         // §4.4.1: the elapsed time sits at the top left in the system band, so the ring and buttons keep their room.
+        // Total minutes (`63:00`), redrawn by this view's 1 s tick: with ⋯ at the right, an hour field would push the
+        // system clock out of the band on 40 mm.
         .toolbar {
           ToolbarItem(placement: .topBarLeading) {
-            SessionHeader.elapsedText(m, s)
+            Text(SetFormat.minutesClock(SessionEngine.elapsed(s, now: now)))
               .font(.system(size: 14, weight: .semibold))
               .monospacedDigit()
               .foregroundStyle(Theme.secondaryText)
@@ -344,10 +346,11 @@ struct RestView: View {
               .accessibilityLabel(m.L.t("Mais opções"))
           }
         }
-        .confirmationDialog(next.exerciseName, isPresented: $menu) {
-          Button(m.L.t("Encerrar treino")) { m.askEnd() }
-          Button(m.L.t("Cancelar"), role: .cancel) {}
-        }
+      }
+      // Outside the 1 s TimelineView, so the dialog isn't rebuilt every tick.
+      .confirmationDialog(next.exerciseName, isPresented: $menu) {
+        Button(m.L.t("Encerrar treino")) { m.askEnd() }
+        Button(m.L.t("Cancelar"), role: .cancel) {}
       }
     }
   }
