@@ -406,13 +406,37 @@ enum WatchWipeScope { routine, all }
 
 /// [notOptedIn]: the phone is signed in but this account has not turned on `Usar o Apple Watch` (W-F5), so the
 /// watch says how to turn it on instead of `Entre na Freya no iPhone` (device check, build 2026122802).
-/// Only with the routine scope.
-String encodeWatchWipe(WatchWipeScope scope, {bool notOptedIn = false}) => jsonEncode({
+/// [unsent]: `Desligar relógio` only, and only to a watch that reported its queue ([parseWatchQueueReport]; an older
+/// watch rejects the key): the unsent count the phone showed. The watch keeps a larger queue.
+String encodeWatchWipe(WatchWipeScope scope, {bool notOptedIn = false, int? unsent}) => jsonEncode({
   'v': watchProtocolVersion,
   'kind': 'wipe',
   'scope': scope.name,
   if (notOptedIn) 'optIn': false,
+  'unsent': ?unsent,
 });
+
+/// The watch's queue report (`{"v":1,"kind":"queue","count":n}`, its application context): how many events wait on
+/// the watch for the server's confirmation, 0–100000. Null when absent or not exactly that shape.
+int? parseWatchQueueReport(String? json) {
+  if (json == null || json.length > 256) {
+    return null;
+  }
+  try {
+    final m = jsonDecode(json);
+    if (m is! Map<String, Object?> ||
+        m.length != 3 ||
+        m['v'] is! int ||
+        m['v'] != watchProtocolVersion ||
+        m['kind'] != 'queue') {
+      return null;
+    }
+    final c = m['count'];
+    return c is int && c >= 0 && c <= 100000 ? c : null;
+  } on FormatException {
+    return null;
+  }
+}
 
 @immutable
 class WatchAck {

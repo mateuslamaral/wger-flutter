@@ -156,6 +156,17 @@ class FreyaWatchChannel {
     }
   }
 
+  /// The watch's last queue report (PROTOCOL §2), raw; null when there is none or the native side is absent.
+  Future<String?> watchQueue() async {
+    try {
+      return await _channel.invokeMethod<String>('watchQueue');
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
   /// A copy or a wipe (PROTOCOL §1–§2). False on any failure (logged by the caller, never the JSON).
   Future<bool> updateContext(String json) async {
     try {

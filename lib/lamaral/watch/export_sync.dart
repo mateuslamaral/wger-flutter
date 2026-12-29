@@ -20,6 +20,7 @@
 // SECURITY-REVIEW W-F4, W-F5, W-F9
 
 import 'dart:async';
+import 'dart:math';
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
@@ -94,6 +95,29 @@ class WatchOptInStore {
       _logger.warning('wipe flag not stored (${e.runtimeType})');
     }
   }
+
+  /// The due wipe's `unsent` (`Desligar relógio` to a watch that reports its queue): kept with it, so a wipe resent
+  /// after a restart still never deletes events the phone did not show.
+  static const wipeDueUnsentKey = 'freya_watch_wipe_due_unsent';
+
+  Future<int?> readWipeDueUnsent() async {
+    try {
+      return await _prefs.getInt(wipeDueUnsentKey);
+    } catch (e) {
+      _logger.fine('wipe unsent unreadable (${e.runtimeType})');
+      return null;
+    }
+  }
+
+  Future<void> writeWipeDueUnsent(int? unsent) async {
+    try {
+      await (unsent == null
+          ? _prefs.remove(wipeDueUnsentKey)
+          : _prefs.setInt(wipeDueUnsentKey, unsent));
+    } catch (e) {
+      _logger.warning('wipe unsent not stored (${e.runtimeType})');
+    }
+  }
 }
 
 /// The copy's zone: the account's zone, else the device's; never empty. UTC only when the device lookup failed
@@ -142,7 +166,7 @@ class WatchStatus {
   /// `Revisar (n)`.
   final int review;
 
-  /// `Desligar relógio`'s count (plan §14).
+  /// `Desligar relógio`'s count (plan §14): the phone's unconfirmed items, or the watch's reported queue when larger.
   final int unconfirmed;
 
   /// `Treino em andamento no relógio` (settings banner only in stage 1).
@@ -261,6 +285,11 @@ class WatchSync {
   /// The due wipe (either scope) is the "not opted in" one (memory only: after a restart the plain wipe goes, then
   /// the next export sends this variant again).
   bool _wipeDueNotOptedIn = false;
+
+  /// The due wipe's `unsent` (persisted with it), and the last sent one's (memory only, like [_lastSent]): a routine
+  /// wipe merged into a full one keeps it, so it never deletes what a `Desligar relógio` wipe left on the watch.
+  int? _wipeDueUnsent;
+  int? _lastSentUnsent;
   WatchImporter? _importer;
 
   WatchStatus _status = const WatchStatus();
@@ -325,6 +354,7 @@ class WatchSync {
         _optInOwner = await store.read();
         _optInLoaded = true;
         _wipeDue = await store.readWipeDue();
+        _wipeDueUnsent = _wipeDue == WatchWipeScope.all ? await store.readWipeDueUnsent() : null;
         await _flushWipe(); // a cold start is like a resume
       }),
     );
@@ -447,7 +477,11 @@ class WatchSync {
   /// Export now (tests; settings after the opt-in).
   Future<void> exportNow() => _enqueue(_export);
 
-  Future<void> _sendWipe(WatchWipeScope scope, {bool notOptedIn = false}) async {
+  /// The watch's reported queue size (PROTOCOL §2), or null: a watch app that doesn't report it.
+  Future<int?> _watchUnsent() async => parseWatchQueueReport(await _channel.watchQueue());
+
+  /// [unsent]: `Desligar relógio` only (see [encodeWatchWipe]).
+  Future<void> _sendWipe(WatchWipeScope scope, {bool notOptedIn = false, int? unsent}) async {
     // The application context is latest-state: a routine wipe must never replace a full wipe the watch may not
     // have received yet (wipe all ⊇ routine). After (or over) a full wipe it is sent as a full wipe carrying the
     // new reason, so a signed-in account without the opt-in never reads "sign in" (review of the device fix).
@@ -457,15 +491,29 @@ class WatchSync {
     final merged = due == WatchWipeScope.all || (due == null && allSent)
         ? WatchWipeScope.all
         : scope;
-    if (due == null && _lastSent == _sentFor(merged, notOptedIn)) {
+    final mergedUnsent = merged != WatchWipeScope.all
+        ? null
+        : scope == WatchWipeScope.all
+        ? unsent
+        : due == WatchWipeScope.all
+        ? _wipeDueUnsent
+        : _lastSentUnsent;
+    if (due == null &&
+        _lastSent == _sentFor(merged, notOptedIn) &&
+        _lastSentUnsent == mergedUnsent) {
       return;
     }
     // Persist first (all ⊇ routine): a failed send is retried on resume, on the next channel success and before
     // any new export, and cleared only once a send succeeds.
     _wipeDueNotOptedIn = notOptedIn;
+    final store = _ref.read(freyaWatchOptInStoreProvider);
     if (merged != due) {
       _wipeDue = merged;
-      await _ref.read(freyaWatchOptInStoreProvider).writeWipeDue(merged);
+      await store.writeWipeDue(merged);
+    }
+    if (mergedUnsent != _wipeDueUnsent) {
+      _wipeDueUnsent = mergedUnsent;
+      await store.writeWipeDueUnsent(mergedUnsent);
     }
     await _flushWipe();
   }
@@ -477,7 +525,10 @@ class WatchSync {
       return true;
     }
     final notOptedIn = _wipeDueNotOptedIn;
-    final ok = await _channel.updateContext(encodeWatchWipe(scope, notOptedIn: notOptedIn));
+    final unsent = _wipeDueUnsent;
+    final ok = await _channel.updateContext(
+      encodeWatchWipe(scope, notOptedIn: notOptedIn, unsent: unsent),
+    );
     _logger.fine(
       'watch wipe ${scope.name}${notOptedIn ? ' (not opted in)' : ''}: ${ok ? 'sent' : 'not sent (kept due)'}',
     );
@@ -485,11 +536,15 @@ class WatchSync {
       return false;
     }
     _lastSent = _sentFor(scope, notOptedIn);
+    _lastSentUnsent = unsent;
     _lastKey = null;
     if (_wipeDue == scope) {
       _wipeDue = null;
       _wipeDueNotOptedIn = false;
-      await _ref.read(freyaWatchOptInStoreProvider).writeWipeDue(null);
+      _wipeDueUnsent = null;
+      final store = _ref.read(freyaWatchOptInStoreProvider);
+      await store.writeWipeDue(null);
+      await store.writeWipeDueUnsent(null);
     }
     return true;
   }
@@ -692,7 +747,7 @@ class WatchSync {
         loggedIn: owner != null,
         optedIn: optedIn,
         review: owner == null ? 0 : await importer.reviewCount(owner),
-        unconfirmed: await importer.unconfirmedCount(),
+        unconfirmed: max(await importer.unconfirmedCount(), await _watchUnsent() ?? 0),
         sessionOpen: owner != null && await importer.sessionOpen(owner),
         mismatchNames: names,
       ),
@@ -797,15 +852,23 @@ class WatchSync {
     await _enqueue(() async {
       final imp = await importer();
       final owner = _owner;
+      // Events still on the watch never reached the phone's count: the watch's own report covers them (a watch
+      // that doesn't report gets the wipe as before).
+      final watchUnsent = await _watchUnsent();
       result = WatchTurnOffResult(
-        unconfirmed: await imp.unconfirmedCount(),
+        unconfirmed: max(await imp.unconfirmedCount(), watchUnsent ?? 0),
         sessionOpen: owner != null && await imp.sessionOpen(owner),
       );
       if (!result.done) {
         return;
       }
-      // Still signed in: the watch says how to turn it back on, not "sign in".
-      await _sendWipe(WatchWipeScope.all, notOptedIn: owner != null);
+      // Still signed in: the watch says how to turn it back on, not "sign in". `unsent: 0` (what was shown) only
+      // to a watch that reported: it keeps whatever it logged since.
+      await _sendWipe(
+        WatchWipeScope.all,
+        notOptedIn: owner != null,
+        unsent: watchUnsent == null ? null : 0,
+      );
       if (owner != null) {
         await _clearOptIn(owner);
       }

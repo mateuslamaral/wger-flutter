@@ -206,6 +206,12 @@ class FakeWatchChannel extends FreyaWatchChannel {
   final calls = <(String, String?)>[];
   bool fail = false;
 
+  /// The watch's queue report as the native side returns it (null: a watch app that doesn't report).
+  String? watchQueueReport;
+
+  @override
+  Future<String?> watchQueue() async => watchQueueReport;
+
   List<Map<String, Object?>> get contexts => [
     for (final (m, a) in calls)
       if (m == 'updateContext') jsonDecode(a!) as Map<String, Object?>,
