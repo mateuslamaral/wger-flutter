@@ -54,6 +54,13 @@ test/features/routines/screens/gym_mode_test.dart::the PageView follows page cha
 test/features/routines/screens/gym_mode_test.dart::saving a set moves on to the pause exactly once::expect=Found 0 widgets with type "LogPage"
 test/features/routines/screens/gym_mode_test.dart::fresh session with exercise pages off: first swipe to a log page does not crash::expect=Found 0 widgets with type "LogPage"
 #
+# 90_gym_ui end page: one Freya page replaces upstream's session form and summary, so "End workout" no longer opens
+# WorkoutSummary. The same cases (offline, records of this session only, records that fail to load) are covered by
+# test/lamaral/gym_ui/freya_end_page_test.dart.
+test/features/routines/screens/gym_mode_test.dart::offline summary shows the local session stats::expect=Found 0 widgets with type "WorkoutSummary"
+test/features/routines/screens/gym_mode_test.dart::summary counts only the records of this session::expect=Found 0 widgets with text "2" descending from widgets with type "Card"
+test/features/routines/screens/gym_mode_test.dart::summary shows the stats when the trophies fail to load::expect=Found 0 widgets with type "WorkoutSummary"
+#
 # 20_hooks H12 (Dashboard order, Mateus 2026-12-29): the default is now today's workout first and trophies last, and an
 # order saved before is moved once. These upstream tests hard-code the old default (enum order); what each one checks
 # (a restart keeps visibility and order; a stored arrangement that is not JSON or lacks a field falls back to the
