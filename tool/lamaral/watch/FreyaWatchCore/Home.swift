@@ -90,7 +90,9 @@ public struct WatchData: Equatable {
       meta.review = a.review
       return .acksApplied(n)
     case .wipe(let w):
-      let plan = WipePlan(w.scope)
+      var plan = WipePlan(w.scope)
+      // Desligar relógio: events the phone never showed stay (and keep going to the phone).
+      if plan.deleteQueue, let shown = w.unsent, queue.entries.count > shown { plan.deleteQueue = false }
       copy = nil
       pendingCopy = nil
       meta.wiped = true

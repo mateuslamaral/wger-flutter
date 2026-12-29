@@ -101,6 +101,15 @@ final class FreyaWatchBridge: NSObject, WCSessionDelegate {
             "reachable": s.isReachable, "activated": s.activationState == .activated, "dropped": n]
   }
 
+  /// The watch's last queue report (its application context under `freya_queue`, kept by WatchConnectivity across
+  /// launches), or nil: no watch app that reports it, or WCSession not activated within 1 s. Dart parses it.
+  func watchQueue(_ done: @escaping (String?) -> Void) {
+    whenActivated(timeout: 1) {
+      guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return done(nil) }
+      done(WCSession.default.receivedApplicationContext["freya_queue"] as? String)
+    }
+  }
+
   func updateContext(_ json: String) throws {
     try WCSession.default.updateApplicationContext(["freya": json])
   }
@@ -174,6 +183,8 @@ final class FreyaWatchPlugin: NSObject, FlutterPlugin {
     switch call.method {
     case "status":
       result(bridge.status())
+    case "watchQueue":
+      bridge.watchQueue { result($0) }
     case "updateContext":
       guard let json = call.arguments as? String else {
         return result(FlutterError(code: "BAD_ARGS", message: "json string expected", details: nil))
