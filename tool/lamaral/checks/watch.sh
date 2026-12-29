@@ -5,6 +5,8 @@
 # 2. static rules: Core is Foundation-only, logging rule, HealthKit scopes only via HealthScopes, plist/entitlements
 # 3. xcodegen: FreyaWatch.xcodeproj is in sync with project.yml
 # 4. xcodebuild Debug + Release for generic/platform=watchOS Simulator (no signing): app + embedded widget extension
+# 5. xcodebuild Release for real watches, generic/platform=watchOS (no signing): compiles arm64_32 (32-bit Int, Series
+#    4–8 and SE) like the release archive does; the simulator builds are 64-bit only (build 2026122901 failed on it)
 # Skips (exit 0) when features.conf has watch=off. Exits non-zero on any failure.
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
@@ -189,5 +191,18 @@ PY
   fi
   echo "xcodebuild $cfg: OK"
 done
+
+# 5. Device build (no signing): arm64_32 + arm64, as in the release archive -----------------------------------------
+xcodebuild -project "$W/FreyaWatch.xcodeproj" -scheme FreyaWatch -configuration Release \
+  -destination 'generic/platform=watchOS' -derivedDataPath "$work/dd" \
+  CODE_SIGNING_ALLOWED=NO MARKETING_VERSION=9.9.9 CURRENT_PROJECT_VERSION=99 build >"$work/build-device.log" 2>&1 \
+  || { grep -E 'error:' "$work/build-device.log" | sort -u | head -20 >&2; fail "xcodebuild Release for watchOS devices (arm64_32)"; }
+dev="$work/dd/Build/Products/Release-watchos/FreyaWatch.app"
+[ -d "$dev" ] || fail "device: FreyaWatch.app not built"
+for bin in "$dev/FreyaWatch" "$dev/PlugIns/FreyaWatchWidgets.appex/FreyaWatchWidgets"; do
+  archs=$(lipo -archs "$bin" 2>/dev/null) || fail "device: cannot read the architectures of $(basename "$bin")"
+  case " $archs " in *" arm64_32 "*) ;; *) fail "device: $(basename "$bin") has no arm64_32 slice ($archs)" ;; esac
+done
+echo "xcodebuild Release (watchOS devices, $(lipo -archs "$dev/FreyaWatch")): OK"
 
 echo "== watch checks OK"
