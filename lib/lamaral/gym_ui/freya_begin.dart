@@ -17,7 +17,7 @@
  */
 
 // Opening gym mode from the Dashboard: "Começar treino" there is the start, so gym mode goes straight to the first set
-// instead of showing its start page with the same button again (hook lamaral:gym_ui:begin in gym_mode.dart).
+// instead of showing its start page with the same button again (gym_ui hook `begin` in gym_mode.dart).
 
 import 'package:collection/collection.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
