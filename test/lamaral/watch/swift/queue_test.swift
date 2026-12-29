@@ -125,9 +125,9 @@ struct QueueTests {
         check(d.copy == nil && d.meta.wiped, "the copy goes either way")
         return (effect, q.entries.count)
       }
-      var keep = WipePlan(.all); keep.deleteQueue = false
+      var keep = WipePlan(.all); keep.deleteQueue = false; keep.endSessionDiscarding = false
       check(try wiped(WipeCommand(scope: .all, notOptedIn: true, unsent: 0)) == (.wiped(keep), 2),
-            "2 waiting, the phone showed 0: kept, transfers not cancelled")
+            "2 waiting, the phone showed 0: kept, transfers not cancelled, a running workout goes on")
       check(try wiped(WipeCommand(scope: .all, notOptedIn: true, unsent: 2)) == (.wiped(WipePlan(.all)), 0),
             "the phone showed them all: deleted")
       check(try wiped(WipeCommand(scope: .all)) == (.wiped(WipePlan(.all)), 0), "no count (logout, older phone): deleted")

@@ -202,6 +202,50 @@ String watchNewerVersion(bool pt, int n) => n == 1
         '$n records from a newer watch app. Update Freya.',
       );
 
+/// The logout warning's line for what the watch itself still holds (its queue report, PROTOCOL §4), when the logout
+/// wipes the watch. The watch's count can include the phone's: they are not added up.
+String watchLogoutOnWatch(bool pt, int n) => n == 1
+    ? _t(
+        pt,
+        'No relógio: 1 item não confirmado (pode ser um dos de cima). Ele será apagado.',
+        'On the watch: 1 unconfirmed item (it may be one of those above). It will be deleted.',
+      )
+    : _t(
+        pt,
+        'No relógio: $n itens não confirmados (podem incluir os de cima). Eles serão apagados.',
+        'On the watch: $n unconfirmed items (they may include those above). They will be deleted.',
+      );
+
+/// The same line when the watch's report can't be read.
+String watchLogoutOnWatchUnknown(bool pt) => _t(
+  pt,
+  'Não dá para saber quantos itens o relógio ainda guarda. Eles também serão apagados.',
+  "Can't tell how many items the watch still holds. They will be deleted too.",
+);
+
+/// The logout notice when only the watch holds unconfirmed items: the logout keeps them (routine wipe only).
+String watchLogoutWatchKeeps(bool pt, int n) => n == 1
+    ? _t(
+        pt,
+        'O relógio guarda 1 item não confirmado. Ele fica no relógio e é enviado quando você entrar de novo.',
+        'The watch holds 1 unconfirmed item. It stays on the watch and is sent when you sign in again.',
+      )
+    : _t(
+        pt,
+        'O relógio guarda $n itens não confirmados. Eles ficam no relógio e são enviados quando você entrar de novo.',
+        'The watch holds $n unconfirmed items. They stay on the watch and are sent when you sign in again.',
+      );
+
+/// The same notice when the watch's report can't be read.
+String watchLogoutWatchKeepsUnknown(bool pt) => _t(
+  pt,
+  'O relógio pode guardar itens não confirmados. Eles ficam no relógio.',
+  'The watch may hold unconfirmed items. They stay on the watch.',
+);
+
+/// The logout button when nothing is deleted.
+String watchLogoutPlain(bool pt) => _t(pt, 'Sair', 'Log out');
+
 String watchLogoutConfirm(bool pt) => _t(pt, 'Sair e apagar', 'Log out and delete');
 
 String watchNotMedical(bool pt) => _t(
