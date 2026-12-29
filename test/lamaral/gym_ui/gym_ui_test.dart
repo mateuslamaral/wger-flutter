@@ -158,7 +158,8 @@ void main() {
     await tester.tap(find.byType(TextButton));
     await tester.pumpAndSettle();
     for (var i = 0; i < 10 && find.byType(FreyaLogPage).evaluate().isEmpty; i++) {
-      await tester.tap(find.byIcon(Icons.chevron_right).last);
+      final start = find.text('Começar treino');
+      await tester.tap(start.evaluate().isEmpty ? find.byIcon(Icons.chevron_right).last : start);
       await tester.pumpAndSettle();
     }
     expect(find.byType(FreyaLogPage), findsOneWidget);

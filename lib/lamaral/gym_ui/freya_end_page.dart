@@ -44,7 +44,6 @@ import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/features/routines/providers/routines_notifier.dart';
 import 'package:wger/features/routines/providers/workout_session_notifier.dart';
 import 'package:wger/features/routines/validators.dart';
-import 'package:wger/features/routines/widgets/gym_mode/workout_menu.dart';
 import 'package:wger/features/routines/widgets/logs/exercises_expansion_card.dart';
 import 'package:wger/features/routines/widgets/logs/muscle_groups.dart';
 import 'package:wger/features/trophies/models/user_trophy.dart';
@@ -59,9 +58,6 @@ import 'freya_rest_page.dart';
 
 /// The server works a record out when the last set reaches it, which can be after this page opened: ask again once.
 const _recordsRetry = Duration(seconds: 4);
-
-/// Below this height (an iPhone with the keyboard open) the title and the buttons scroll with the page.
-const _lowHeight = 560.0;
 
 /// Records of more exercises than this are counted, not listed (the exercises below mark every one).
 const _maxRecords = 3;
@@ -399,7 +395,7 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
     _readSets(gym);
     final allDone = _sets.total > 0 && _sets.done == _sets.total;
 
-    final header = _Header(
+    final header = FreyaGymHeader(
       title: allDone ? 'Treino concluído' : 'Fim do treino',
       subtitle: [
         ?gym.routine.dayData.firstWhereOrNull((d) => d.day?.id == gym.dayId)?.day?.name,
@@ -554,32 +550,17 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
       ),
     );
 
-    return LayoutBuilder(
-      builder: (context, box) {
-        // Little height left (the keyboard is open): the title and the buttons scroll along, so the comment has room.
-        final low = box.maxHeight < _lowHeight;
-        return Column(
-          children: [
-            if (!low) header,
-            Expanded(
-              key: const ValueKey('freya-end-body'),
-              child: SingleChildScrollView(
-                key: const ValueKey('freya-end-scroll'),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (low) header,
-                    _Hero(done: _sets.done, total: _sets.total, width: box.maxWidth),
-                    content,
-                    if (low) buttons,
-                  ],
-                ),
-              ),
-            ),
-            if (!low) buttons,
-          ],
-        );
-      },
+    return FreyaGymFrame(
+      scrollKey: const ValueKey('freya-end-scroll'),
+      header: header,
+      buttons: buttons,
+      children: [
+        LayoutBuilder(
+          builder: (context, box) =>
+              _Hero(done: _sets.done, total: _sets.total, width: box.maxWidth),
+        ),
+        content,
+      ],
     );
   }
 
@@ -712,64 +693,6 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
             ),
           ),
       ],
-    );
-  }
-}
-
-/// The page's title with the day and routine under it; menu and close as on the other gym pages. Close leaves the
-/// workout open, so it can be taken up again.
-class _Header extends StatelessWidget {
-  const _Header({required this.title, required this.subtitle});
-
-  final String title;
-  final String subtitle;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = FreyaColors.of(context);
-    final text = Theme.of(context).textTheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 8, 16, 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            // Display-sized already: past 1.6x it would push the page's content away (as the log page's header).
-            child: MediaQuery.withClampedTextScaling(
-              maxScaleFactor: 1.6,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Semantics(header: true, child: Text(title, style: text.headlineSmall)),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    semanticsLabel: subtitle,
-                    maxLines: freyaBigText(context) ? 3 : 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          FreyaSquareButton(
-            icon: Icons.more_horiz_rounded,
-            tooltip: MaterialLocalizations.of(context).showMenuTooltip,
-            onPressed: () => showDialog<void>(
-              context: context,
-              builder: (_) => const WorkoutMenuDialog(showEndWorkoutButton: false),
-            ),
-          ),
-          const SizedBox(width: 8),
-          FreyaSquareButton(
-            icon: Icons.close_rounded,
-            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-            onPressed: () => Navigator.of(context).pop(),
-          ),
-        ],
-      ),
     );
   }
 }
