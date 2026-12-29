@@ -231,6 +231,16 @@ struct FormatTests {
       check(PT.raw("Descanso acabou", count: nil) == "Descanso acabou", "rest alert text fixed")
     }
 
+    run("rest page elapsed: total minutes, never an hour field (keeps the 40 mm clock visible next to ⋯)") {
+      check(SetFormat.minutesClock(0) == "0:00", "zero")
+      check(SetFormat.minutesClock(59.9) == "0:59", "under a minute, seconds truncated")
+      check(SetFormat.minutesClock(720) == "12:00", "12 minutes")
+      check(SetFormat.minutesClock(3599) == "59:59", "last second before an hour")
+      check(SetFormat.minutesClock(3780) == "63:00", "past an hour: 63:00, not 1:03:00")
+      check(SetFormat.minutesClock(-5) == "0:00", "never negative")
+      check(SetFormat.minutesClock(.nan) == "0:00" && SetFormat.minutesClock(.infinity) == "0:00", "not finite: no trap")
+    }
+
     finish()
   }
 }
