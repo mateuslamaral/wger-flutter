@@ -1,0 +1,181 @@
+/*
+ * This file is part of wger Workout Manager <https://github.com/wger-project>.
+ * Copyright (c) 2026 wger Team
+ *
+ * wger Workout Manager is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:wger/core/app_settings_notifier.dart';
+import 'package:wger/core/form_screen.dart';
+import 'package:wger/core/settings_dashboard_widgets_screen.dart';
+import 'package:wger/core/widgets/dashboard/calendar.dart';
+import 'package:wger/features/nutrition/providers/nutrition_notifier.dart';
+import 'package:wger/lamaral/gym_ui/dashboard/freya_dashboard.dart';
+import 'package:wger/lamaral/gym_ui/dashboard/freya_metric_cards.dart';
+import 'package:wger/lamaral/gym_ui/dashboard/freya_today_card.dart';
+
+import '../../../helpers/pump_app.dart';
+import '../../../screenshots/screenshots_01_dashboard.dart';
+import '../../reminders/helpers.dart' hide routine;
+import 'dash_fixture.dart';
+
+void main() {
+  setUpAll(initTz);
+  setUp(freshPrefs);
+
+  testDash('the title, the date and the two buttons with names', (tester) async {
+    await pumpDash(tester);
+    expect(find.text(freyaDashboardTitle), findsOneWidget);
+    expect(find.text('Terça, 29 de dezembro'), findsNWidgets(2)); // the page and the calendar's day
+    final settings = find.widgetWithIcon(IconButton, Icons.settings);
+    expect(tester.widget<IconButton>(settings).tooltip, isNotEmpty);
+    expect(tester.getSize(settings), const Size(44, 44));
+    for (final b in tester.widgetList<IconButton>(find.byType(IconButton)).take(2)) {
+      expect(b.tooltip, isNotEmpty);
+    }
+    // The card settings have their own row at the end.
+    expect(find.byIcon(Icons.widgets_outlined), findsNothing);
+  });
+
+  testDash("the user's order and hidden cards are kept", (tester) async {
+    await pumpDash(
+      tester,
+      cards: [DashboardWidget.weight, DashboardWidget.calendar, DashboardWidget.routines],
+      height: 3000,
+    );
+    final tops = [
+      for (final t in [
+        FreyaWeightCard,
+        DashboardCalendarWidget,
+        FreyaTodayCard,
+        FreyaWeekCard,
+      ])
+        tester.getTopLeft(find.byType(t)).dy,
+    ];
+    expect(tops, [...tops]..sort());
+    expect(tops.toSet(), hasLength(4));
+    expect(find.byType(FreyaFoodCard), findsNothing);
+    expect(find.byType(FreyaTrophiesCard), findsNothing);
+  });
+
+  testDash('the last row opens the card settings', (tester) async {
+    final dash = await pumpDash(tester, height: 3000);
+    await tester.tap(find.text('Organizar o painel'));
+    await tester.pumpAndSettle();
+    expect(dash.pushed.single.name, ConfigureDashboardWidgetsScreen.routeName);
+  });
+
+  testDash('coming back to the app asks for the day again', (tester) async {
+    var day = dashToday;
+    await pumpDash(
+      tester,
+      overrides: dashOverrides(today: () => ComputedToday(() => day)),
+      height: 3000,
+    );
+    expect(find.text('Peito e tríceps'), findsOneWidget);
+    day = dashDay(1); // midnight went by
+    tester.binding
+      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text('Dia de descanso'), findsOneWidget);
+  });
+
+  // Every size and mode: nothing overflows (a test fails on an overflow), and every target is large enough.
+  for (final (width, scale) in [(393.0, 1.0), (375.0, 1.35), (375.0, 2.0), (320.0, 3.1)]) {
+    for (final dark in [true, false]) {
+      testDash('fits ${width.toInt()} pt at ${scale}x (${dark ? 'dark' : 'light'})', (
+        tester,
+      ) async {
+        await seedTrainingDays(tester, {1, 3, 5}, since: dashDay(-20));
+        for (final sessions in [
+          dashSessions,
+          [dashSession(0, peito), ...dashSessions.skip(1)],
+          [dashSession(0, peito, open: true, sets: 7)],
+        ]) {
+          await tester.pumpWidget(const SizedBox());
+          await pumpDash(
+            tester,
+            width: width,
+            height: 9000,
+            textScale: scale,
+            dark: dark,
+            overrides: dashOverrides(sessions: Stream.value(sessions)),
+          );
+          expect(tester.takeException(), isNull);
+          // Seven days can't be 44 pt each on the narrowest screen.
+          if (width > 320) {
+            await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+          }
+        }
+      });
+    }
+  }
+
+  testWidgets('the app shows it in the first tab, and every tab its name', (tester) async {
+    setTestViewSize(tester, const Size(393, 852));
+    await tester.pumpWidget(createDashboardScreen(locale: ptBr));
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.byType(FreyaDashboard), findsOneWidget);
+    expect(find.byType(AppBar), findsNothing);
+    final bar = tester.widget<NavigationBar>(find.byType(NavigationBar));
+    expect(bar.labelBehavior, NavigationDestinationLabelBehavior.alwaysShow);
+    expect((bar.destinations.first as NavigationDestination).label, freyaDashboardTitle);
+  });
+
+  testDash('everything that can be tapped has a name', (tester) async {
+    // Without the calendar: its package leaves the blank days before the 1st tappable (they do nothing).
+    await pumpDash(
+      tester,
+      cards: [...allCards]..remove(DashboardWidget.calendar),
+      height: 3000,
+    );
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+  });
+
+  testDash('without any data every card says what to do', (tester) async {
+    final dash = await pumpDash(
+      tester,
+      height: 3000,
+      overrides: dashOverrides(
+        routines: () => StubRoutines([]),
+        sessions: Stream.value([]),
+        nutrition: () => Stream.value(const NutritionState()),
+        categories: [dashCategories.first],
+        entries: {},
+        trophies: [],
+      ),
+    );
+    for (final (button, title) in [
+      ('Nova rotina', 'Nenhuma rotina ativa'),
+      ('Novo plano', 'Nenhum plano ativo.'),
+      ('Registrar peso', 'Nenhum registro ainda.'),
+      ('Nova medida', 'Nenhuma medida ainda.'),
+    ]) {
+      expect(find.text(title), findsOneWidget);
+      dash.pushed.clear();
+      await tester.tap(find.text(button));
+      await tester.pumpAndSettle();
+      expect(dash.pushed.single.name, FormScreen.routeName, reason: button);
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('Nenhum troféu ainda.'), findsOneWidget);
+    expect(find.text('0\u00A0treinos nesta semana'), findsOneWidget);
+  });
+}
