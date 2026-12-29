@@ -360,7 +360,11 @@ class FreyaProgression {
   }
 
   bool _alreadyTaken(PlanEntry e, ProgressionOffer offer) {
-    final last = _data.blockOf(e.id, e.exerciseId)?.changes.lastOrNull;
+    final last = _data
+        .blockOf(e.id, e.exerciseId)
+        ?.changes
+        .where((c) => c.routine == e.routineId)
+        .lastOrNull;
     return last != null &&
         !last.undone &&
         freyaSameNumber(last.now.weight, offer.weight ?? e.weight) &&
@@ -378,7 +382,7 @@ class FreyaProgression {
     }
     final touched = [
       for (final b in _data.blocks)
-        if (b.block.changes.any((c) => c.id == changeId && !c.undone)) b,
+        if (b.changes.any((c) => c.id == changeId && !c.undone)) b,
     ];
     if (touched.isEmpty ||
         _anyTooNew(touched) ||
@@ -434,8 +438,7 @@ class FreyaProgression {
   }
 
   /// The newest change of the entry that isn't undone.
-  static ProgressionChange? _standing(StoredBlock b) =>
-      b.block.changes.lastWhereOrNull((c) => !c.undone);
+  static ProgressionChange? _standing(StoredBlock b) => b.changes.lastWhereOrNull((c) => !c.undone);
 
   ProgressionJob _undoJob(
     StoredBlock b,
@@ -491,7 +494,7 @@ class FreyaProgression {
   }
 
   Iterable<StoredBlock> _blocksOf(String changeId) =>
-      _data.blocks.where((b) => b.block.changes.any((c) => c.id == changeId));
+      _data.blocks.where((b) => b.changes.any((c) => c.id == changeId));
 
   // --- conflicts -------------------------------------------------------------------------------------------------
 
@@ -588,7 +591,7 @@ class FreyaProgression {
     do {
       final undone = {
         for (final b in _data.blocks)
-          for (final c in b.block.changes)
+          for (final c in b.changes)
             if (c.undone) c.id,
       };
       final half = _data.blocks.map((b) => _standing(b)?.id).firstWhereOrNull(undone.contains);
@@ -616,31 +619,36 @@ class FreyaProgression {
       }
     }
     for (final e in plan.values) {
-      final server = ProgressionBlock.read(e.config, e.exerciseId);
-      final phone = data.blockOf(e.id, e.exerciseId);
-      // An entry with something waiting is joined when it is sent
-      if (_tooNew(e) || data.jobsOf(e.id).isNotEmpty || (server == null && phone == null)) {
-        continue;
-      }
-      final joined = server == null || phone == null
-          ? (server ?? phone!)
-          : ProgressionBlock.merge(server, phone);
-      if (!joined.sameAs(phone)) {
-        data = data.withBlock(e.id, routineId, joined);
-      }
-      // Reps edited outside Freya are only stored after a fresh look: this load can be older than what was just sent
-      final repsEdited = !freyaSameNumber(joined.historyFor(e).startReps, joined.startReps);
-      if (joined.sameAs(server) && !repsEdited) {
-        _repaired.remove(e.id);
-      } else if (_writable(e.config) && _repaired.add(e.id)) {
-        data = data.withJobs([
-          ...data.jobs,
-          ProgressionJob(
-            entryId: e.id,
-            exerciseId: e.exerciseId,
-            routineId: routineId,
-          ),
-        ]);
+      try {
+        final server = ProgressionBlock.read(e.config, e.exerciseId);
+        final phone = data.blockOf(e.id, e.exerciseId);
+        // An entry with something waiting is joined when it is sent
+        if (_tooNew(e) || data.jobsOf(e.id).isNotEmpty || (server == null && phone == null)) {
+          continue;
+        }
+        final joined = server == null || phone == null
+            ? (server ?? phone!)
+            : ProgressionBlock.merge(server, phone);
+        if (!joined.sameAs(phone)) {
+          data = data.withBlock(e.id, routineId, joined);
+        }
+        // Reps edited outside Freya are only stored after a fresh look: this load can be older than what was just sent
+        final repsEdited = !freyaSameNumber(joined.historyFor(e).startReps, joined.startReps);
+        if (joined.sameAs(server) && !repsEdited) {
+          _repaired.remove(e.id);
+        } else if (_writable(e.config) && _repaired.add(e.id)) {
+          data = data.withJobs([
+            ...data.jobs,
+            ProgressionJob(
+              entryId: e.id,
+              exerciseId: e.exerciseId,
+              routineId: routineId,
+            ),
+          ]);
+        }
+      } catch (e) {
+        // One broken block doesn't stop the others
+        _logger.warning('stored block not joined (${e.runtimeType})');
       }
     }
     if (!identical(data, _data)) {
@@ -808,17 +816,9 @@ class FreyaProgression {
     final server = ProgressionBlock.read(entry.config, entry.exerciseId);
     if (phone != null && _writable(entry.config)) {
       var block = server == null ? phone : ProgressionBlock.merge(server, phone);
-      if (!job.rows.any((r) => r.state == RowState.sent)) {
-        // The plan as it was before what is waiting: does it show reps edited outside Freya?
-        // An undo still on its way needs no care: the plan then matches what it takes back.
-        final applying = {
-          for (final j in _data.jobsOf(job.entryId))
-            if (!j.undo) ?j.changeId,
-        };
-        final start = block.without(applying).historyFor(entry).startReps;
-        if (!freyaSameNumber(start, block.startReps)) {
-          block = block.withValue('start_reps', start);
-        }
+      final start = block.historyFor(entry).startReps;
+      if (!freyaSameNumber(start, block.startReps)) {
+        block = block.withValue('start_reps', start);
       }
       if (!block.sameAs(phone)) {
         await _set(_data.withBlock(job.entryId, job.routineId, block));

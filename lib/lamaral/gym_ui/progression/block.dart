@@ -78,14 +78,21 @@ String _later(Object? old) {
 class ProgressionChange {
   const ProgressionChange(this.json);
 
-  static ProgressionChange? parse(Object? j) =>
-      j is Map<String, dynamic> &&
-          j['id'] is String &&
-          DateTime.tryParse('${j['at']}') != null &&
-          j['before'] is Map<String, dynamic> &&
-          j['after'] is Map<String, dynamic>
-      ? ProgressionChange(j)
-      : null;
+  /// Null when a field this version reads is missing or of another type.
+  static ProgressionChange? parse(Object? j) {
+    bool numbers(Object? side) =>
+        side is Map<String, dynamic> && side['weight'] is num? && side['reps'] is num?;
+    return j is Map<String, dynamic> &&
+            j['id'] is String &&
+            j['at'] is String &&
+            DateTime.tryParse(j['at'] as String) != null &&
+            j['session'] is String? &&
+            j['routine'] is int? &&
+            numbers(j['before']) &&
+            numbers(j['after'])
+        ? ProgressionChange(j)
+        : null;
+  }
 
   final Map<String, dynamic> json;
 
@@ -224,7 +231,8 @@ class ProgressionBlock {
   /// plan's stored numbers:
   /// - the change's own numbers: it counts;
   /// - the ones it replaced: it never arrived, so it is left out;
-  /// - neither: the plan was edited later. The history stands, and reps edited outside Freya are the new start.
+  /// - neither: the plan was edited later. The history stands. Reps that no change of the history knows were edited
+  ///   outside Freya and are the new start; an edit back to one of its numbers can't be told apart.
   ///
   /// Changes of another routine (a copied one) are left out, the start reps stay. Not for an entry with a change still
   /// waiting to be sent: pass [settled] false.
@@ -239,21 +247,19 @@ class ProgressionBlock {
     final newest = own.lastOrNull;
     bool matches(({num? weight, num? reps}) n) =>
         freyaSameNumber(n.weight, plan.weight) && freyaSameNumber(n.reps, plan.reps);
-    // Several can be undone one after the other: the plan is then back at any of their old numbers
-    final now = newest != null && newest.undone
-        ? [for (final c in own.reversed.takeWhile((c) => c.undone)) c.now]
-        : [?newest?.now];
-    if (!settled || newest == null || now.any(matches)) {
+    if (!settled || newest == null || matches(newest.now)) {
       return (changes: own, startReps: startReps);
     }
     if (matches(newest.replaced)) {
       return (changes: own.sublist(0, own.length - 1), startReps: startReps);
     }
-    // After a wrong clock the order isn't known, so the newest one can't tell
+    // Any number of its history can be Freya's own: a change half sent, undone or of a second phone
     final repsEdited =
         plan.reps != null &&
-        own.every((c) => _Rank(c.json['at']).credible) &&
-        !now.any((n) => freyaSameNumber(n.reps, plan.reps));
+        !own.any(
+          (c) =>
+              freyaSameNumber(c.now.reps, plan.reps) || freyaSameNumber(c.replaced.reps, plan.reps),
+        );
     return (changes: own, startReps: repsEdited ? plan.shownReps : startReps);
   }
 }

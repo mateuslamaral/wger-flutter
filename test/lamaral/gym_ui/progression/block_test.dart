@@ -93,6 +93,12 @@ void main() {
         'exercise': 4,
         'changes': [
           const {'id': 'x'},
+          {...change('b', 1).json, 'routine': '7'},
+          {...change('c', 1).json, 'at': 5},
+          {
+            ...change('d', 1).json,
+            'after': const {'weight': '37.5', 'reps': 8},
+          },
           change('a', 1).json,
           7,
         ],
@@ -398,18 +404,17 @@ void main() {
       expect(reps.startReps, 9);
     });
 
-    test('reps edited back to what they were are an edit too', () {
-      expect(b.historyFor(plan(weight: 45)).startReps, 12);
+    test('reps of any change in the history are no edit', () {
+      expect(b.historyFor(plan(weight: 50)).startReps, 8);
+      // Undone after the load was edited on the web, or only half of it sent
+      final undone = block([change('a', 1, reps: 14, weight: 40, undone: true)]);
+      expect(undone.historyFor(plan(reps: 14, weight: 50)).startReps, 8);
+      expect(undone.historyFor(plan(reps: 13, weight: 50)).startReps, 13);
     });
 
-    test('a plan without reps is no edit, nor is anything while a wrong clock hides the order', () {
+    test('a plan without reps is no edit', () {
       final none = PlanEntry.of(SlotEntry.fromJson(entryJson()..['repetitions_configs'] = []), 7);
       expect(b.historyFor(none).startReps, 8);
-      final wrong = block([change('b', 2, reps: 9, weight: 45), change('a', 1, reps: 10)]);
-      withClock(Clock.fixed(DateTime.utc(2026, 3, 20)), () {
-        expect(wrong.historyFor(plan(reps: 9, weight: 45)).startReps, 8);
-      });
-      expect(wrong.historyFor(plan(reps: 9, weight: 45)).startReps, 9);
     });
 
     test('an undone change: before and after swap roles', () {

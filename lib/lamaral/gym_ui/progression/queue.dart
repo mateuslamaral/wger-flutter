@@ -181,7 +181,13 @@ class StoredBlock {
   final int routineId;
   final ProgressionBlock block;
 
-  int get exerciseId => block.json['exercise'] as int;
+  int get exerciseId => (block.json['exercise'] as num).toInt();
+
+  /// This routine's own changes. A copied routine carries the original's too, with the same ids.
+  List<ProgressionChange> get changes => [
+    for (final c in block.changes)
+      if (c.routine == routineId) c,
+  ];
 }
 
 /// Everything the phone keeps for one account.

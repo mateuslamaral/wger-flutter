@@ -34,6 +34,7 @@ import 'package:wger/features/routines/models/log.dart';
 import 'package:wger/features/routines/models/routine.dart';
 import 'package:wger/features/routines/providers/routines_notifier.dart';
 import 'package:wger/features/routines/providers/routines_repository.dart';
+import 'package:wger/lamaral/gym_ui/progression/link.dart';
 import 'package:wger/lamaral/gym_ui/progression/progression.dart';
 import 'package:wger/lamaral/gym_ui/progression/queue.dart';
 import 'package:wger/lamaral/gym_ui/progression/rules.dart';
@@ -404,6 +405,12 @@ class ProgressionHarness {
 
   Future<ProgressionOffer?> offer(List<Log> sets) =>
       progression.offerFor(routine: routine, sets: sets);
+
+  /// What the phone has saved for the account.
+  Future<ProgressionData> stored() async => ProgressionStore(SharedPreferencesAsync()).read(_owner);
+  Future<void> store(ProgressionData data) =>
+      ProgressionStore(SharedPreferencesAsync()).write(_owner, data);
+  String get _owner => container.read(freyaProgressionLinkProvider.notifier).owner!;
 
   /// Logs [sets], takes the offer and lets it be sent.
   Future<String> take(List<Log> sets, {String session = 's1'}) async {

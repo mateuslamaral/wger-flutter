@@ -501,6 +501,37 @@ void main() {
       },
     );
 
+    test('in a routine and its copy: only the one it was made in changes', () async {
+      final server = withStart();
+      final h = await start(server);
+      final id = await h.take(heavier);
+      final data = await h.stored();
+      final original = data.blocks.single;
+      // The copy's block, from an earlier load of that routine
+      await h.store(data.withBlock(99, 8, original.block));
+      h.container.dispose();
+      final b = await start(server);
+      expect(await b.progression.undo(id), isTrue);
+      await b.settle();
+      expect((server.repsOf(1), server.weightOf(1)), (12, 40));
+      final after = await b.stored();
+      expect(after.jobs, isEmpty);
+      expect(after.blockOf(99, 4)!.json, original.block.json);
+    });
+
+    test('after the load was edited on the web: the start reps stay', () async {
+      final server = withStart();
+      final h = await start(server);
+      final id = await h.take([set(14, 40)]);
+      server.setValue(1, 'weight_configs', 50);
+      await h.load();
+      expect(await h.progression.undo(id), isTrue);
+      await h.settle();
+      await h.load();
+      expect(server.repsOf(1), 12);
+      expect(server.freya(1)!['start_reps'], 8);
+    });
+
     test('of two sent changes, one after the other', () async {
       final server = withStart();
       final h = await start(server);
@@ -903,6 +934,46 @@ void main() {
       }
     });
 
+    test("a block of a later app does not replace the phone's copy", () async {
+      final server = withStart();
+      final h = await start(server);
+      await h.take(heavier);
+      await h.load();
+      final kept = (await h.stored()).toJson();
+      server.freya(1)!['v'] = 2;
+      server.writes.clear();
+      await h.load();
+      expect((await h.stored()).toJson(), kept);
+      expect(server.writes, isEmpty);
+    });
+
+    test('a broken block does not stop the other exercises', () async {
+      final server = FakeWger([
+        entryJson(
+          config: {
+            'freya': {
+              'v': 1,
+              'exercise': 4,
+              'start_reps': 'x',
+              'edited': 3,
+              'changes': [
+                {'id': 'a', 'at': 7, 'routine': '7', 'before': <String, dynamic>{}, 'after': 1},
+                5,
+              ],
+            },
+          },
+        ),
+        entryJson(id: 2, slot: 2, exercise: 5),
+      ]);
+      final h = await start(server);
+      server.entry(2)['config'] = {
+        'freya': {'v': 1, 'exercise': 5, 'start_reps': 6, 'changes': <Object?>[]},
+      };
+      await h.load();
+      expect((await h.stored()).blockOf(2, 5)!.startReps, 6);
+      expect(await h.offer([set(14, 40)]), isNotNull);
+    });
+
     test('a server that does not keep it is written to once, not after every load', () async {
       final server = withStart();
       final h = await start(server);
@@ -943,11 +1014,13 @@ void main() {
         server
           ..entry(1)['config'] = {'freya': later}
           ..writes.clear();
+        final kept = (await h.stored()).toJson();
         h.online(true);
         await h.settle();
         await h.load();
         expect(server.writes, isEmpty, reason: 'the queued numbers wait too');
         expect(server.freya(1), later);
+        expect((await h.stored()).toJson(), kept);
         expect(await h.progression.unsentCount(), 1);
         expect(h.progression.conflicts, isEmpty);
         expect(await h.offer([set(9, 50, session: 's3')]), isNull);
