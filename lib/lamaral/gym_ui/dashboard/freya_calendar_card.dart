@@ -17,7 +17,7 @@
  */
 
 // The Dashboard's calendar in Freya's look. Upstream's widget keeps the state and gathers the entries (weight,
-// measurements, workouts, food); this only draws them (hooks lamaral:gym_ui:cal-* in calendar.dart).
+// measurements, workouts, food); this only draws them (gym_ui hooks `cal-*` in calendar.dart).
 
 import 'package:clock/clock.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
