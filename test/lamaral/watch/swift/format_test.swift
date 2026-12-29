@@ -238,6 +238,7 @@ struct FormatTests {
       check(SetFormat.minutesClock(3599) == "59:59", "last second before an hour")
       check(SetFormat.minutesClock(3780) == "63:00", "past an hour: 63:00, not 1:03:00")
       check(SetFormat.minutesClock(-5) == "0:00", "never negative")
+      check(SetFormat.minutesClock(.nan) == "0:00" && SetFormat.minutesClock(.infinity) == "0:00", "not finite: no trap")
     }
 
     finish()

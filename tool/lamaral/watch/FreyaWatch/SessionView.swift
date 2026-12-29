@@ -334,16 +334,22 @@ struct RestView: View {
         // system clock out of the band on 40 mm.
         .toolbar {
           ToolbarItem(placement: .topBarLeading) {
-            Text(SetFormat.minutesClock(SessionEngine.elapsed(s, now: now)))
+            let e = SessionEngine.elapsed(s, now: now)
+            // Always On redraws this tick about once a minute: whole minutes there, so no frozen seconds.
+            Text(dim ? m.L.t("%lld min", Int(e / 60)) : SetFormat.minutesClock(e))
               .font(.system(size: 14, weight: .semibold))
               .monospacedDigit()
               .foregroundStyle(Theme.secondaryText)
+              .accessibilityLabel(m.L.t("%lld minutos", Int(e / 60)))
           }
-          // Design review fix 0: the same ⋯ as a set page, so the workout can end from the rest.
-          ToolbarItem(placement: .topBarTrailing) {
-            Button { menu = true } label: { Image(systemName: "ellipsis").foregroundStyle(.white) }
-              .tint(Theme.fill)
-              .accessibilityLabel(m.L.t("Mais opções"))
+          // Design review fix 0: the same ⋯ as a set page, so the workout can end from the rest. Not in Always On
+          // (a tap wakes the screen first): there it would push the system clock out of the band on 40 mm.
+          if !dim {
+            ToolbarItem(placement: .topBarTrailing) {
+              Button { menu = true } label: { Image(systemName: "ellipsis").foregroundStyle(.white) }
+                .tint(Theme.fill)
+                .accessibilityLabel(m.L.t("Mais opções"))
+            }
           }
         }
       }

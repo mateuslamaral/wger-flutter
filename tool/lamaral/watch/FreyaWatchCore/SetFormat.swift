@@ -66,7 +66,7 @@ public enum SetFormat {
   /// Elapsed time as total minutes and seconds (`63:00`, never `1:03:00`): the rest page's header shares the top band
   /// with the ⋯ button, and on 40 mm an hour field leaves no room for the system clock.
   public static func minutesClock(_ t: TimeInterval) -> String {
-    let s = max(0, Int(t))
+    let s = t.isFinite ? max(0, Int(t)) : 0
     return String(format: "%d:%02d", s / 60, s % 60)
   }
 
