@@ -409,11 +409,11 @@ class Fill(Tmp):
         self.assertFalse(trash.exists())
         self.assertEqual((self.target / "asc-key-id").read_text(), "fake-asc-key-id-v3")
 
-    def stop_on_mv(self, pattern: str, when: str) -> None:
+    def stop_on_mv(self, pattern: str, when: str, sig: str = "TERM") -> None:
         """A stand-in mv that sends the fill a stop signal right before or right after the move matching pattern."""
         real = shutil.which("mv")
         run = f'{real} "$@" || exit $?'
-        stop = 'kill -TERM "$PPID"; sleep 1'
+        stop = f'kill -{sig} "$PPID"; sleep 1'
         body = (f'case "$*" in {pattern}) ' + (f"{stop}; exit 1" if when == "before" else f"{run}; {stop}; exit 0")
                 + " ;; esac")
         self.wrap("mv", body)
@@ -437,6 +437,17 @@ class Fill(Tmp):
                 self.assertEqual(tree_hash(self.target), before)
                 self.assertEqual(signing.check_dir(self.target, BUNDLES, UID), [])
                 self.assertEqual(sorted(p.name for p in self.target.parent.iterdir()), ["release-signing"])
+
+    def test_hangup_after_moving_new_in_puts_old_back(self):
+        """The terminal or session closing (SIGHUP) is a stop like any other: the old folder comes back."""
+        self.assertEqual(self.run_fill(str(self.target)).returncode, 0)
+        before = tree_hash(self.target)
+        self.stop_on_mv('*release-signing.new\\ *', "after", sig="HUP")
+        r = self.run_fill(str(self.target), FAKE_OP_TAG="-v2")
+        self.assertEqual(r.returncode, 129)
+        self.assertIn("the old folder is back in place", r.stderr)
+        self.assertEqual(tree_hash(self.target), before)
+        self.assertEqual(sorted(p.name for p in self.target.parent.iterdir()), ["release-signing"])
 
     def test_stop_right_after_commit_keeps_new(self):
         self.assertEqual(self.run_fill(str(self.target)).returncode, 0)
@@ -548,6 +559,8 @@ STUBS = {
     "flutter": 'echo "Flutter 3.47.9 • channel stable"',
     # pmset: also keeps a copy of status-last.txt as it is mid-run (the STARTED line)
     "pmset": '[ -z "${SNAP:-}" ] || cp build/lamaral/status-last.txt "$SNAP"; '
+             # FAKE_HUP: the session running release.sh closes now (SIGHUP to release.sh, the parent of $(...))
+             '[ -z "${FAKE_HUP:-}" ] || { kill -HUP "$(ps -o ppid= -p "$PPID" | tr -d " ")"; sleep 2; }; '
              'echo "Now drawing from \'${FAKE_POWER:-AC Power}\'"',
     "ioreg": 'echo "  \\"AppleClamshellState\\" = ${FAKE_LID:-No}"',
     "xcodebuild": '[ "$1" != -checkFirstLaunchStatus ] || exit "${FAKE_FIRST_LAUNCH:-0}"; echo "Xcode 27.3"',
@@ -665,6 +678,26 @@ class Release(Tmp):
         self.assertTrue(snap.read_text().startswith("STARTED "), snap.read_text())
         self.assertIn("if this stays, the run was stopped", snap.read_text())
         self.assertIn("FAILED at step 'unattended-checks'", self.status())
+
+    def test_hangup_is_a_failure(self):
+        """Reviewer's case: the terminal or session closes mid-run. The last line and status-last.txt must say FAILED,
+        never OK, and the exit status must not be 0."""
+        r = self.release("--unattended", FAKE_HUP="1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("FAILED at step 'unattended-checks' (exit 129)", self.status())
+        self.assertEqual(r.stdout.strip().splitlines()[-1], self.status())
+        self.assertNotIn(" OK", self.status())
+
+    def test_exit_zero_without_final_status_is_a_failure(self):
+        """on_exit: status 0 with no STATUS_OK (a run cut short) is reported as a failure, with a non-zero status."""
+        src = (self.repo / "tool" / "lamaral" / "release.sh").read_text()
+        cut = src.replace('if [ "$MODE" = check ]; then\n  STEP=signing-check', 'exit 0\nif [ "$MODE" = check ]; then\n  STEP=signing-check', 1)
+        self.assertNotEqual(cut, src)
+        (self.repo / "tool" / "lamaral" / "release.sh").write_text(cut)
+        r = self.release("--unattended")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("ended early, no final step reached", self.status())
+        self.assertIn("FAILED", self.status())
 
     def test_head_ahead_refused(self):
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "unreviewed")

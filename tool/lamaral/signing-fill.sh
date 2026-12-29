@@ -127,6 +127,7 @@ on_exit() {
 }
 trap on_exit EXIT
 trap 'exit 130' INT TERM
+trap 'exit 129' HUP           # the terminal or session that runs this closed: undo as for any other stop
 
 new_private_dir "$NEW"
 read_item "$NEW"

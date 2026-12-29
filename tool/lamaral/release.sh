@@ -77,15 +77,20 @@ on_exit() {
     fi
   fi
   signing_cleanup
-  if [ "$rc" = 0 ]; then line=${STATUS_OK:-"$LABEL${B:+ $B} OK"}
+  # Every successful end sets STATUS_OK. Exit 0 without it means the run was cut short (e.g. a signal that left
+  # the shell with status 0): a failure, never an OK.
+  [ "$rc" != 0 ] || [ -n "$STATUS_OK" ] || { rc=1; STEP="$STEP (ended early, no final step reached)"; }
+  if [ "$rc" = 0 ]; then line=$STATUS_OK
   else line="$LABEL${B:+ $B} FAILED at step '$STEP' (exit $rc): see the lines above and build/lamaral/"
   fi
   echo "$line" >build/lamaral/status-last.txt 2>/dev/null || true
   [ -z "$B" ] || echo "$line" >"build/lamaral/status-$B.txt" 2>/dev/null || true
   echo "$line"
+  exit "$rc"                   # the script's exit status matches its status line
 }
 trap on_exit EXIT
 trap 'exit 130' INT TERM
+trap 'exit 129' HUP           # the terminal or session that runs this closed
 
 [ $# -ge 1 ] || usage
 UNATTENDED=0
