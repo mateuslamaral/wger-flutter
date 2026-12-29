@@ -34,6 +34,8 @@ import 'package:wger/core/network/network_provider.dart';
 import 'package:wger/core/snackbar.dart';
 import 'package:wger/core/widgets/async_value_widget.dart';
 import 'package:wger/core/widgets/datetime_input.dart';
+import 'package:wger/core/widgets/error.dart';
+import 'package:wger/core/widgets/progress_indicator.dart';
 import 'package:wger/features/exercises/models/exercise.dart';
 import 'package:wger/features/routines/models/log.dart';
 import 'package:wger/features/routines/models/session.dart';
@@ -57,6 +59,9 @@ import 'freya_rest_page.dart';
 /// The server works a record out when the last set reaches it, which can be after this page opened: ask again once.
 const _recordsRetry = Duration(seconds: 4);
 
+/// Below this height (an iPhone with the keyboard open) the title and the buttons scroll with the page.
+const _lowHeight = 520.0;
+
 /// More records than this are counted, not listed (the exercises below mark every one).
 const _maxRecords = 3;
 
@@ -64,13 +69,110 @@ const _maxRecords = 3;
 /// one of the same calendar day (a workout can cross midnight), else a new one from the start of the workout.
 WorkoutSession freyaSessionToSave(List<WorkoutSession> sessions, GymModeState gym, DateTime now) {
   final ours = sessions.where((s) => s.routineId == gym.routine.id);
-  final found =
-      ours.firstWhereOrNull(
+  return ours.firstWhereOrNull(
         (s) => s.datetimeEnd == null && now.difference(s.datetimeStart) <= sessionMaxDuration,
       ) ??
       ours.firstWhereOrNull((s) => s.datetimeStart.isSameDayAs(now)) ??
       WorkoutSession(dayId: gym.dayId, datetimeStart: gym.workoutStart, routineId: gym.routine.id);
-  return found.copyWith(datetimeEnd: found.datetimeEnd ?? now);
+}
+
+/// What was changed on the page, apart from the session itself: the session can arrive or change while the page is
+/// open. Null = untouched.
+@immutable
+class FreyaEndEdits {
+  const FreyaEndEdits({
+    this.impression,
+    this.notes,
+    this.start,
+    this.end,
+    this.endCleared = false,
+  });
+
+  final WorkoutImpression? impression;
+  final String? notes;
+
+  /// As picked; [applyTo] puts them on the session's day.
+  final TimeOfDay? start;
+  final TimeOfDay? end;
+  final bool endCleared;
+
+  FreyaEndEdits withImpression(WorkoutImpression v) => FreyaEndEdits(
+    impression: v,
+    notes: notes,
+    start: start,
+    end: end,
+    endCleared: endCleared,
+  );
+
+  FreyaEndEdits withNotes(String v) => FreyaEndEdits(
+    impression: impression,
+    notes: v,
+    start: start,
+    end: end,
+    endCleared: endCleared,
+  );
+
+  FreyaEndEdits withStart(TimeOfDay v) => FreyaEndEdits(
+    impression: impression,
+    notes: notes,
+    start: v,
+    end: end,
+    endCleared: endCleared,
+  );
+
+  /// Null clears the end time.
+  FreyaEndEdits withEnd(TimeOfDay? v) => FreyaEndEdits(
+    impression: impression,
+    notes: notes,
+    start: start,
+    end: v,
+    endCleared: v == null,
+  );
+
+  FreyaEndEdits withoutTimes() => FreyaEndEdits(impression: impression, notes: notes);
+
+  /// [session] with the edits; without an end time of its own or a picked one it ends at [now].
+  WorkoutSession applyTo(WorkoutSession session, DateTime now) {
+    // In the device zone the pickers show (as SessionForm).
+    final day = session.datetimeStart.toLocal();
+    DateTime at(TimeOfDay t, {int plus = 0}) =>
+        DateTime(day.year, day.month, day.day + plus, t.hour, t.minute);
+
+    final begin = start == null ? session.datetimeStart : at(start!);
+    var finish = session.datetimeEnd ?? now;
+    if (end != null) {
+      finish = at(end!);
+      if (finish.isBefore(begin)) {
+        // The picker has no seconds: the start's own minute is the start. Earlier than that is past midnight.
+        finish = begin.difference(finish) < const Duration(minutes: 1) ? begin : at(end!, plus: 1);
+      }
+    }
+    return session.copyWith(
+      impression: impression ?? session.impression,
+      notes: notes ?? session.notes,
+      datetimeStart: begin,
+      datetimeEnd: endCleared ? null : finish,
+    );
+  }
+}
+
+/// The edits of the running workout. They outlive the page, so going back to the sets or closing gym mode loses
+/// nothing; they belong to one workout (by its start) and go when it ends.
+final freyaEndEditsProvider =
+    NotifierProvider<FreyaEndEditsNotifier, ({DateTime workout, FreyaEndEdits edits})?>(
+      FreyaEndEditsNotifier.new,
+    );
+
+class FreyaEndEditsNotifier extends Notifier<({DateTime workout, FreyaEndEdits edits})?> {
+  @override
+  ({DateTime workout, FreyaEndEdits edits})? build() => null;
+
+  FreyaEndEdits of(DateTime workout) =>
+      state != null && state!.workout == workout ? state!.edits : const FreyaEndEdits();
+
+  void set(DateTime workout, FreyaEndEdits edits) => state = (workout: workout, edits: edits);
+
+  void clear() => state = null;
 }
 
 class FreyaEndPage extends ConsumerStatefulWidget {
@@ -83,8 +185,16 @@ class FreyaEndPage extends ConsumerStatefulWidget {
 class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
   final _logger = Logger('FreyaEndPage');
 
-  /// Editable copy, seeded once and owned by the page (as SessionForm): a re-emitted stream never drops an edit.
-  WorkoutSession? _draft;
+  /// The session the page saves to, as stored (no id: none yet), and the same with the edits.
+  WorkoutSession? _session;
+  late WorkoutSession _draft;
+
+  /// The end time offered: when the page was last arrived at.
+  late DateTime _arrived = clock.now();
+  bool _shown = true;
+
+  /// New whenever the stored comment changes under an untouched field, which then shows the new one.
+  int _notesSeed = 0;
   bool _detailsOpen = false;
   bool _saving = false;
 
@@ -122,21 +232,35 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
     super.dispose();
   }
 
-  void _edit(WorkoutSession Function(WorkoutSession d) change) =>
-      setState(() => _draft = change(_draft!));
+  FreyaEndEdits get _edits =>
+      ref.read(freyaEndEditsProvider.notifier).of(ref.read(gymStateProvider).workoutStart);
 
-  /// A picked time on the session's day, in the device zone the picker shows (as SessionForm).
-  DateTime _onSessionDay(TimeOfDay time) {
-    final start = _draft!.datetimeStart.toLocal();
-    return DateTime(start.year, start.month, start.day, time.hour, time.minute);
-  }
+  void _edit(FreyaEndEdits Function(FreyaEndEdits e) change) => ref
+      .read(freyaEndEditsProvider.notifier)
+      .set(ref.read(gymStateProvider).workoutStart, change(_edits));
 
-  /// Same; an end before the start means the workout ran past midnight.
-  DateTime _endOnSessionDay(TimeOfDay time) {
-    final end = _onSessionDay(time);
-    return end.isBefore(_draft!.datetimeStart)
-        ? DateTime(end.year, end.month, end.day + 1, end.hour, end.minute)
-        : end;
+  /// Which of [sessions] the page saves to. One it has is kept, with its latest stored values, unless it was an
+  /// earlier, finished one of the day and this workout's own running one turns up.
+  void _pickSession(List<WorkoutSession> sessions, GymModeState gym) {
+    final old = _session;
+    final found = freyaSessionToSave(sessions, gym, clock.now());
+    final same = old?.id == null ? null : sessions.firstWhereOrNull((s) => s.id == old!.id);
+    final running = found.id != null && found.datetimeEnd == null;
+    final next = same == null || (same.datetimeEnd != null && running) ? found : same;
+    if (old != null && next.notes != old.notes && _edits.notes == null) {
+      _notesSeed++;
+    }
+    _session = next;
+    if (old?.id != null && next.id != old!.id) {
+      // Times picked for another workout's session are not this one's. The feeling and the comment are.
+      // Not during the build.
+      scheduleMicrotask(() {
+        if (mounted) {
+          _edit((e) => e.withoutTimes());
+        }
+      });
+    }
+    _draft = _edits.applyTo(next, _arrived);
   }
 
   void _readSets(GymModeState gym) {
@@ -152,11 +276,13 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
   }
 
   Future<void> _save() async {
-    final draft = _draft;
+    final session = _session;
     // A second tap before the rebuild that disables the button must not save twice.
-    if (_saving || draft == null) {
+    if (_saving || session == null) {
       return;
     }
+    // Not the last build's copy: an edit can be newer.
+    final draft = _edits.applyTo(session, _arrived);
     final error = validateWorkoutSessionTimes(
       datetimeStart: draft.datetimeStart,
       datetimeEnd: draft.datetimeEnd,
@@ -172,6 +298,12 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
             ? 'O término não pode ser antes do início.'
             : 'O treino ficou com mais de ${sessionMaxDuration.inHours} horas. Confira os horários.',
       );
+      return;
+    }
+
+    if ((draft.notes?.length ?? 0) > WorkoutSession.maxNotesChars) {
+      setState(() => _detailsOpen = true);
+      showSnackbar(context, 'O comentário é longo demais. Encurte um pouco para salvar.');
       return;
     }
 
@@ -203,7 +335,10 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
     if (!mounted) {
       return;
     }
+    // The page keeps what it shows while it slides away.
+    setState(() => _saving = true);
     ref.read(gymStateProvider.notifier).clear();
+    ref.read(freyaEndEditsProvider.notifier).clear();
     Navigator.of(context).pop();
   }
 
@@ -214,37 +349,72 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
     _readSets(gym);
     final allDone = _sets.total > 0 && _sets.done == _sets.total;
 
+    final header = _Header(
+      title: allDone ? 'Treino concluído' : 'Fim do treino',
+      subtitle: [
+        ?gym.routine.dayData.firstWhereOrNull((d) => d.day?.id == gym.dayId)?.day?.name,
+        gym.routine.name,
+      ].where((e) => e.isNotEmpty).join(' · '),
+    );
+    ref.watch(freyaEndEditsProvider);
+    if (gym.isInitialized) {
+      // A page with the focus in it stays alive behind the others: back on it, the workout ends now.
+      final shown = gym.currentPage == freyaGymEndPageIndex(gym);
+      if (shown && !_shown) {
+        _arrived = clock.now();
+      }
+      _shown = shown;
+    }
+
     return ColoredBox(
       color: c.groupedBackground,
-      child: Column(
-        children: [
-          _Header(
-            title: allDone ? 'Treino concluído' : 'Fim do treino',
-            subtitle: [
-              ?gym.routine.dayData.firstWhereOrNull((d) => d.day?.id == gym.dayId)?.day?.name,
-              gym.routine.name,
-            ].where((e) => e.isNotEmpty).join(' · '),
+      child: AsyncValueWidget<List<WorkoutSession>>(
+        value: ref.watch(workoutSessionProvider),
+        loggerName: 'FreyaEndPage',
+        loading: Column(
+          children: [
+            header,
+            const Expanded(child: BoxedProgressIndicator()),
+          ],
+        ),
+        errorBuilder: (e, st) => SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              header,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    StreamErrorIndicator(e, stacktrace: st),
+                    const SizedBox(height: 12),
+                    FreyaPrimaryButton(
+                      onPressed: () => ref.invalidate(workoutSessionProvider),
+                      icon: Icons.refresh_rounded,
+                      label: 'Tentar de novo',
+                    ),
+                    TextButton(
+                      onPressed: _saving ? null : _finish,
+                      child: const Text('Terminar sem salvar'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-          Expanded(
-            child: AsyncValueWidget<List<WorkoutSession>>(
-              value: ref.watch(workoutSessionProvider),
-              loggerName: 'FreyaEndPage',
-              data: (sessions) {
-                final found = _saving ? null : freyaSessionToSave(sessions, gym, clock.now());
-                // Seeded once; adopted anew only when another saved session turns up (as SessionForm).
-                if (_draft == null || (found?.id != null && _draft!.id == null)) {
-                  _draft = found;
-                }
-                return _content(context, _draft!);
-              },
-            ),
-          ),
-        ],
+        ),
+        data: (sessions) {
+          if (!_saving || _session == null) {
+            _pickSession(sessions, gym);
+          }
+          return _content(context, _draft, header);
+        },
       ),
     );
   }
 
-  Widget _content(BuildContext context, WorkoutSession draft) {
+  Widget _content(BuildContext context, WorkoutSession draft, Widget header) {
     final theme = Theme.of(context);
     // The routine's copy of the session: its logs carry their exercises, the session provider's don't.
     final routineId = ref.read(gymStateProvider).routine.id;
@@ -268,88 +438,98 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
         .toList();
     final nothingDone = _sets.done == 0 && logs.isEmpty;
 
-    return Column(
-      children: [
-        Expanded(
-          child: LayoutBuilder(
-            builder: (context, box) => SingleChildScrollView(
-              key: const ValueKey('freya-end-scroll'),
+    final content = Padding(
+      key: const ValueKey('freya-end-content'),
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_sets.firstOpen case final open?) ...[
+            Center(
+              child: TextButton(
+                onPressed: _saving ? null : () => ref.read(gymStateProvider.notifier).goTo(open),
+                child: const FreyaLinkLabel('Voltar ao treino'),
+              ),
+            ),
+            const SizedBox(height: 4),
+          ],
+          _Numbers(session: session),
+          if (records.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _Records(records: records, logs: logs),
+          ],
+          const SizedBox(height: 12),
+          _Feeling(
+            value: draft.impression,
+            onChanged: (v) => _edit((e) => e.withImpression(v)),
+            details: _details(context, draft),
+          ),
+          if (known.isNotEmpty) ...[
+            const SizedBox(height: 24),
+            Theme(
+              // As wide as the page's own cards.
+              data: theme.copyWith(
+                cardTheme: theme.cardTheme.copyWith(margin: EdgeInsets.zero),
+              ),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _Hero(done: _sets.done, total: _sets.total, width: box.maxWidth),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (_sets.firstOpen case final open?) ...[
-                          Center(
-                            child: TextButton(
-                              onPressed: _saving
-                                  ? null
-                                  : () => ref.read(gymStateProvider.notifier).goTo(open),
-                              child: const FreyaLinkLabel('Voltar ao treino'),
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                        ],
-                        _Numbers(session: session),
-                        if (records.isNotEmpty) ...[
-                          const SizedBox(height: 12),
-                          _Records(records: records, logs: logs),
-                        ],
-                        const SizedBox(height: 12),
-                        _Feeling(
-                          value: draft.impression,
-                          onChanged: (v) => _edit((d) => d.copyWith(impression: v)),
-                          details: _details(context, draft),
-                        ),
-                        if (known.isNotEmpty) ...[
-                          const SizedBox(height: 24),
-                          Theme(
-                            // As wide as the page's own cards.
-                            data: theme.copyWith(
-                              cardTheme: theme.cardTheme.copyWith(margin: EdgeInsets.zero),
-                            ),
-                            child: Column(
-                              children: [
-                                MuscleGroupsCard(known),
-                                const SizedBox(height: 12),
-                                ExercisesCard(draft.copyWith(logs: known), records),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
+                  MuscleGroupsCard(known),
+                  const SizedBox(height: 12),
+                  ExercisesCard(draft.copyWith(logs: known), records),
                 ],
               ),
             ),
+          ],
+        ],
+      ),
+    );
+    final buttons = Padding(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          FreyaPrimaryButton(
+            key: const ValueKey('save-button'),
+            onPressed: _saving ? null : _save,
+            icon: Icons.check_rounded,
+            label: 'Salvar treino',
           ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              FreyaPrimaryButton(
-                key: const ValueKey('save-button'),
-                onPressed: _saving ? null : _save,
-                icon: Icons.check_rounded,
-                label: 'Salvar treino',
-              ),
-              // With sets logged the session exists already and has to get its end time.
-              if (nothingDone)
-                TextButton(
-                  onPressed: _saving ? null : _finish,
-                  child: const Text('Terminar sem salvar'),
+          // With sets logged the session exists already and has to get its end time.
+          if (nothingDone)
+            TextButton(
+              onPressed: _saving ? null : _finish,
+              child: const Text('Terminar sem salvar'),
+            ),
+        ],
+      ),
+    );
+
+    return LayoutBuilder(
+      builder: (context, box) {
+        // Little height left (the keyboard is open): the title and the buttons scroll along, so the comment has room.
+        final low = box.maxHeight < _lowHeight;
+        return Column(
+          children: [
+            if (!low) header,
+            Expanded(
+              key: const ValueKey('freya-end-body'),
+              child: SingleChildScrollView(
+                key: const ValueKey('freya-end-scroll'),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (low) header,
+                    _Hero(done: _sets.done, total: _sets.total, width: box.maxWidth),
+                    content,
+                    if (low) buttons,
+                  ],
                 ),
-            ],
-          ),
-        ),
-      ],
+              ),
+            ),
+            if (!low) buttons,
+          ],
+        );
+      },
     );
   }
 
@@ -372,14 +552,14 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
       key: const ValueKey('time-start'),
       value: TimeOfDay.fromDateTime(draft.datetimeStart.toLocal()),
       labelText: i18n.timeStart,
-      onChanged: (t) => _edit((d) => d.copyWith(datetimeStart: _onSessionDay(t))),
+      onChanged: (t) => _edit((e) => e.withStart(t)),
     );
     final finish = TimeInputWidget(
       key: const ValueKey('time-end'),
       value: end == null ? null : TimeOfDay.fromDateTime(end.toLocal()),
       labelText: 'Hora de término',
-      onCleared: () => _edit((d) => d.copyWith(datetimeEnd: null)),
-      onChanged: (t) => _edit((d) => d.copyWith(datetimeEnd: _endOnSessionDay(t))),
+      onCleared: () => _edit((e) => e.withEnd(null)),
+      onChanged: (t) => _edit((e) => e.withEnd(t)),
     );
 
     return Column(
@@ -462,17 +642,20 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
                       ],
                     ),
                   const SizedBox(height: 12),
-                  TextFormField(
-                    key: const ValueKey('end-notes'),
-                    initialValue: draft.notes,
-                    decoration: const InputDecoration(labelText: 'Comentário'),
-                    minLines: 2,
-                    maxLines: 5,
-                    // Also stops the typing there, so nothing longer can be saved.
-                    maxLength: WorkoutSession.maxNotesChars,
-                    keyboardType: TextInputType.multiline,
-                    textCapitalization: TextCapitalization.sentences,
-                    onChanged: (v) => _draft = _draft!.copyWith(notes: v),
+                  KeyedSubtree(
+                    key: ValueKey(_notesSeed),
+                    child: TextFormField(
+                      key: const ValueKey('end-notes'),
+                      initialValue: draft.notes,
+                      decoration: const InputDecoration(labelText: 'Comentário'),
+                      minLines: 2,
+                      maxLines: 5,
+                      // Counts what is seen, so one emoji is 1; _save checks the length the server counts.
+                      maxLength: WorkoutSession.maxNotesChars,
+                      keyboardType: TextInputType.multiline,
+                      textCapitalization: TextCapitalization.sentences,
+                      onChanged: (v) => _edit((e) => e.withNotes(v)),
+                    ),
                   ),
                 ],
               ),

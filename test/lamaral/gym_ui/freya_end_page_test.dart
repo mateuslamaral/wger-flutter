@@ -56,6 +56,9 @@ void main() {
   late riverpod.ProviderContainer container;
   late DateTime now;
 
+  /// The running gym mode's session stream: add to it to have a session arrive late, or an error.
+  late MultiStreamController<List<WorkoutSession>> stream;
+
   GymStateNotifier gym() => container.read(gymStateProvider.notifier);
 
   /// The test routine with [session] (default: running since 18:02, with the test routine's logs) as its only one.
@@ -107,7 +110,12 @@ void main() {
     when(profileRepo.watchDrift()).thenAnswer((_) => Stream.value(null));
     when(
       sessionRepo.watchAllDrift(),
-    ).thenAnswer((_) => Stream<List<WorkoutSession>>.multi((c) => c.add(r.sessions)));
+    ).thenAnswer(
+      (_) => Stream<List<WorkoutSession>>.multi((c) {
+        stream = c;
+        c.add(r.sessions);
+      }),
+    );
     when(sessionRepo.editLocalDrift(any)).thenAnswer((_) async {});
     when(
       sessionRepo.addLocalDrift(any),
@@ -320,6 +328,204 @@ void main() {
       expect(saved.datetimeEnd!.isAtSameMomentAs(DateTime(2021, 5, 5, 0, 20)), isTrue);
     });
 
+    WorkoutSession session(String id, DateTime start, {DateTime? end, String? notes}) =>
+        WorkoutSession(
+          id: id,
+          routineId: 1,
+          dayId: 1,
+          datetimeStart: start,
+          datetimeEnd: end,
+          notes: notes,
+        );
+
+    at("second workout of the day: the running session arrives late and wins over the morning's", (
+      tester,
+    ) async {
+      final morning = session(
+        'morning',
+        DateTime(2021, 5, 4, 8),
+        end: DateTime(2021, 5, 4, 9),
+        notes: 'De manhã',
+      );
+      await openGym(tester, routine: routineWith(session: morning));
+      await goToEnd(tester);
+      await tapVisible(tester, find.text('Bom'));
+      await tapVisible(tester, find.text('Horário e comentário'));
+      expect(find.widgetWithText(TextFormField, 'De manhã'), findsOneWidget);
+      stream.add([morning, session('evening', DateTime(2021, 5, 4, 18, 2))]);
+      await tester.pumpAndSettle();
+      expect(find.text('52 min'), findsOneWidget);
+      expect(find.widgetWithText(TextFormField, 'De manhã'), findsNothing);
+      await save(tester);
+
+      final saved = edited();
+      expect(saved.id, 'evening');
+      expect(saved.impression, WorkoutImpression.good);
+      expect(saved.notes, isNull);
+      expect(saved.datetimeStart.isAtSameMomentAs(DateTime(2021, 5, 4, 18, 2)), isTrue);
+      expect(saved.datetimeEnd!.isAtSameMomentAs(DateTime(2021, 5, 4, 18, 54)), isTrue);
+    });
+
+    at("this workout's session is kept when it ends elsewhere: the morning's is not picked up", (
+      tester,
+    ) async {
+      final morning = session('morning', DateTime(2021, 5, 4, 8), end: DateTime(2021, 5, 4, 9));
+      final evening = session('evening', DateTime(2021, 5, 4, 18, 2));
+      await openGym(tester, routine: routineWith().copyWith(sessions: [morning, evening]));
+      await goToEnd(tester);
+      // Ended on the watch while the page is open.
+      stream.add([morning, evening.copyWith(datetimeEnd: DateTime(2021, 5, 4, 18, 50))]);
+      await tester.pumpAndSettle();
+      await save(tester);
+      final saved = edited();
+      expect(saved.id, 'evening');
+      expect(saved.datetimeEnd!.isAtSameMomentAs(DateTime(2021, 5, 4, 18, 50)), isTrue);
+    });
+
+    at('ended elsewhere after midnight: still the same session, not a second one', (tester) async {
+      now = DateTime(2021, 5, 5, 0, 20);
+      final late = session('s1', DateTime(2021, 5, 4, 23, 30));
+      await openGym(tester, routine: routineWith(session: late));
+      await goToEnd(tester);
+      stream.add([late.copyWith(datetimeEnd: DateTime(2021, 5, 5, 0, 15))]);
+      await tester.pumpAndSettle();
+      await save(tester);
+      verifyNever(sessionRepo.addLocalDrift(any));
+      expect(edited().datetimeEnd!.isAtSameMomentAs(DateTime(2021, 5, 5, 0, 15)), isTrue);
+    });
+
+    at('times picked for the morning session do not move to the evening one', (tester) async {
+      final morning = session('morning', DateTime(2021, 5, 4, 8), end: DateTime(2021, 5, 4, 9));
+      await openGym(tester, routine: routineWith(session: morning));
+      await goToEnd(tester);
+      await tapVisible(tester, find.text('Horário e comentário'));
+      tester
+          .widget<TimeInputWidget>(find.byKey(const ValueKey('time-start')))
+          .onChanged(const TimeOfDay(hour: 7, minute: 50));
+      await tester.pumpAndSettle();
+      stream.add([morning, session('evening', DateTime(2021, 5, 4, 18, 2))]);
+      await tester.pumpAndSettle();
+      await save(tester);
+      final saved = edited();
+      expect(saved.id, 'evening');
+      expect(saved.datetimeStart.isAtSameMomentAs(DateTime(2021, 5, 4, 18, 2)), isTrue);
+    });
+
+    at('a session that arrives late takes over what was already filled in', (tester) async {
+      await openGym(tester, routine: routineWith(noSession: true));
+      await goToEnd(tester);
+      await tapVisible(tester, find.text('Bom'));
+      await tapVisible(tester, find.text('Horário e comentário'));
+      await tester.enterText(find.byKey(const ValueKey('end-notes')), 'Ombro ok');
+      tester
+          .widget<TimeInputWidget>(find.byKey(const ValueKey('time-end')))
+          .onChanged(const TimeOfDay(hour: 18, minute: 40));
+      await tester.pumpAndSettle();
+      stream.add([session('s9', DateTime(2021, 5, 4, 18, 2))]);
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(TextFormField, 'Ombro ok'), findsOneWidget);
+      await save(tester);
+
+      final saved = edited();
+      expect(saved.id, 's9');
+      expect(saved.notes, 'Ombro ok');
+      expect(saved.impression, WorkoutImpression.good);
+      expect(saved.datetimeStart.isAtSameMomentAs(DateTime(2021, 5, 4, 18, 2)), isTrue);
+      expect(saved.datetimeEnd!.isAtSameMomentAs(DateTime(2021, 5, 4, 18, 40)), isTrue);
+    });
+
+    at('back to the sets and here again: the edits are kept, the end time is the new one', (
+      tester,
+    ) async {
+      await openGym(tester, done: 1);
+      await goToEnd(tester);
+      await tapVisible(tester, find.text('Bom'));
+      await tapVisible(tester, find.text('Horário e comentário'));
+      await tester.enterText(find.byKey(const ValueKey('end-notes')), 'Ombro ok');
+      await tapVisible(tester, find.text('Voltar ao treino'));
+      now = DateTime(2021, 5, 4, 19, 30);
+      await goToEnd(tester);
+      expect(find.text('1h 28min'), findsOneWidget);
+      await save(tester);
+
+      final saved = edited();
+      expect(saved.notes, 'Ombro ok');
+      expect(saved.impression, WorkoutImpression.good);
+      expect(saved.datetimeEnd!.isAtSameMomentAs(DateTime(2021, 5, 4, 19, 30)), isTrue);
+    });
+
+    at('closed and opened again: the edits are still there; the next workout starts clean', (
+      tester,
+    ) async {
+      await openGym(tester);
+      await goToEnd(tester);
+      await tapVisible(tester, find.text('Bom'));
+      await tester.tap(find.byIcon(Icons.close_rounded));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('abrir'));
+      await tester.pumpAndSettle();
+      await goToEnd(tester);
+      await save(tester);
+      expect(edited().impression, WorkoutImpression.good);
+
+      now = DateTime(2021, 5, 4, 20);
+      await tester.tap(find.text('abrir'));
+      await tester.pumpAndSettle();
+      await goToEnd(tester);
+      await save(tester);
+      expect(edited().impression, WorkoutImpression.neutral);
+    });
+
+    at('a picked end before the start is the next day; in the same minute it is the start', (
+      tester,
+    ) async {
+      now = DateTime(2021, 5, 5, 0, 20);
+      final start = DateTime(2021, 5, 4, 23, 30, 40);
+      await openGym(tester, routine: routineWith(session: session('s1', start)));
+      await goToEnd(tester);
+      await tapVisible(tester, find.text('Horário e comentário'));
+      void pick(int h, int m) => tester
+          .widget<TimeInputWidget>(find.byKey(const ValueKey('time-end')))
+          .onChanged(TimeOfDay(hour: h, minute: m));
+      pick(23, 30);
+      await tester.pumpAndSettle();
+      expect(find.text('0 min'), findsOneWidget);
+      pick(0, 10);
+      await tester.pumpAndSettle();
+      await save(tester);
+      expect(edited().datetimeEnd!.isAtSameMomentAs(DateTime(2021, 5, 5, 0, 10)), isTrue);
+    });
+
+    at('a comment longer than the server takes is not saved', (tester) async {
+      await openGym(tester);
+      await goToEnd(tester);
+      await tapVisible(tester, find.text('Horário e comentário'));
+      // One visible character each, so the field itself lets them through.
+      await tester.enterText(find.byKey(const ValueKey('end-notes')), '👨‍👩‍👧‍👦' * 900);
+      await save(tester);
+      verifyNever(sessionRepo.editLocalDrift(any));
+      expect(find.textContaining('comentário é longo demais'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    at('sessions that fail to load: try again, or end the workout', (tester) async {
+      await openGym(tester);
+      await goToEnd(tester);
+      stream.addError(StateError('db'));
+      await tester.pumpAndSettle();
+      expect(find.text('Salvar treino'), findsNothing);
+      await tester.tap(find.text('Tentar de novo'));
+      await tester.pumpAndSettle();
+      expect(find.text('Salvar treino'), findsOneWidget);
+
+      stream.addError(StateError('db'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Terminar sem salvar'));
+      await tester.pumpAndSettle();
+      expect(find.byType(GymModeScreen), findsNothing);
+      expect(gym().state.isInitialized, isFalse);
+    });
+
     at('times that cannot be right are not saved and the workout stays open', (tester) async {
       await openGym(tester);
       await goToEnd(tester);
@@ -517,6 +723,29 @@ void main() {
     });
 
     for (final scale in [1.0, 2.0, 3.0]) {
+      at('the comment can be typed with the keyboard open at ${scale}x text', (tester) async {
+        await openGym(
+          tester,
+          routine: routineWith(name: _longName),
+          done: 1,
+          textScale: scale,
+        );
+        await goToEnd(tester);
+        await tapVisible(tester, find.text('Horário e comentário'));
+        await tapVisible(tester, find.byKey(const ValueKey('end-notes')));
+        tester.view.viewInsets = const FakeViewPadding(bottom: 336 * 3);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        tester.testTextInput.enterText('Ombro ok');
+        await tester.pumpAndSettle();
+        final field = tester.getRect(find.byType(EditableText).last);
+        expect(field.top, greaterThanOrEqualTo(0));
+        expect(field.top + 24 * scale, lessThanOrEqualTo(844 - 336));
+        expect(tester.testTextInput.isVisible, isTrue, reason: 'the field kept its focus');
+        await tapVisible(tester, find.text('Salvar treino'));
+        expect(edited().notes, 'Ombro ok');
+      });
+
       at('no overflow at ${scale}x text: long name, record, stopped early, details open', (
         tester,
       ) async {
