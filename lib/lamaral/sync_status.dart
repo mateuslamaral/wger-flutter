@@ -37,7 +37,8 @@ final _logger = Logger('Freya.syncStatus');
 /// An error is outlived when, still the same error object, it is seen while connected with a newer `lastSyncedAt`
 /// than when it first appeared. Such a full sync can only be applied with the upload queue empty, so the work
 /// behind the error is done. A failure after that is a new error object and shows again (PowerSync emits a fresh
-/// one on every failed attempt). Upload and download errors are tracked on their own.
+/// one on every failed attempt). Once hidden, an error stays hidden until PowerSync reports a different one, so a
+/// reconnect does not bring the old message back. Upload and download errors are tracked on their own.
 Stream<SyncStatus> freyaHideOutlivedSyncErrors(Stream<SyncStatus> statuses) {
   final upload = _ErrorTracker('upload');
   final download = _ErrorTracker('download');
@@ -72,28 +73,33 @@ class _ErrorTracker {
   final String kind;
   Object? _error;
   DateTime? _syncedAtFirstSeen;
-  bool _logged = false;
+  bool _hidden = false;
 
   /// Whether [error] (the status's current upload or download error) has been outlived by a completed sync.
+  ///
+  /// Once outlived, the same error object stays hidden, also while the stream reconnects (connected goes false for
+  /// a moment): it is the old error, not a new failure. A new failure is a new object and is tracked afresh.
   bool outlived(Object? error, SyncStatus status) {
     if (error == null) {
       _error = null;
+      _hidden = false;
       return false;
     }
     if (!identical(error, _error)) {
       _error = error;
       _syncedAtFirstSeen = status.lastSyncedAt;
-      _logged = false;
+      _hidden = false;
       return false;
+    }
+    if (_hidden) {
+      return true;
     }
     final syncedAt = status.lastSyncedAt;
     final first = _syncedAtFirstSeen;
-    final outlived =
-        status.connected && syncedAt != null && (first == null || syncedAt.isAfter(first));
-    if (outlived && !_logged) {
-      _logged = true;
+    _hidden = status.connected && syncedAt != null && (first == null || syncedAt.isAfter(first));
+    if (_hidden) {
       _logger.info('Hiding the $kind error a later sync outlived: $error');
     }
-    return outlived;
+    return _hidden;
   }
 }

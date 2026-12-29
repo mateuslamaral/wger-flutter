@@ -22,6 +22,9 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:powersync/powersync.dart' show SyncStatus;
+// The merge PowerSync itself applies to each status update (identity of a kept error).
+// ignore: implementation_imports, invalid_use_of_internal_member
+import 'package:powersync/src/sync/status_update.dart' show SyncStatusUpdate;
 import 'package:wger/lamaral/sync_status.dart';
 
 import '../../helpers/sync_status.dart';
@@ -127,4 +130,59 @@ void main() {
     final status = buildSyncStatus(connected: true, uploading: true, lastSyncedAt: _t0);
     expect(await send(status), same(status));
   });
+
+  test('a hidden error stays hidden while the stream reconnects', () async {
+    await send(buildSyncStatus(connected: true, lastSyncedAt: _t0, uploadError: _jwtExpired));
+    expect(
+      (await send(
+        buildSyncStatus(connected: true, lastSyncedAt: _t1, uploadError: _jwtExpired),
+      )).anyError,
+      isNull,
+    );
+
+    // Reconnect: PowerSync keeps the same stale object while connected drops and comes back.
+    var s = await send(
+      buildSyncStatus(connecting: true, lastSyncedAt: _t1, uploadError: _jwtExpired),
+    );
+    expect(s.anyError, isNull);
+    s = await send(buildSyncStatus(connected: true, lastSyncedAt: _t1, uploadError: _jwtExpired));
+    expect(s.anyError, isNull);
+
+    // A failure during the reconnect is a new object and shows.
+    final refused = Exception('SyncResponseException: 401 [PSYNC_S2101] JWT signature invalid');
+    s = await send(
+      buildSyncStatus(
+        connecting: true,
+        lastSyncedAt: _t1,
+        downloadError: refused,
+        uploadError: _jwtExpired,
+      ),
+    );
+    expect(s.anyError, same(refused));
+  });
+
+  test(
+    "built through PowerSync's own status merge: the stale error is the same object, and clears",
+    () async {
+      // ignore: invalid_use_of_internal_member
+      var raw = const SyncStatus.uninitialized();
+      Future<SyncStatus> apply(SyncStatusUpdate u) {
+        raw = u.applyTo(raw);
+        return send(raw);
+      }
+
+      raw = buildSyncStatus(connected: true, lastSyncedAt: _t0);
+      await send(raw);
+      // The write-checkpoint request is refused: PowerSync stores the error.
+      var s = await apply(SyncStatusUpdate(uploadError: _jwtExpired));
+      expect(s.anyError, same(_jwtExpired));
+      // Later updates without an error keep the stored one (that is the bug) ...
+      await apply(SyncStatusUpdate(uploading: false));
+      expect(raw.uploadError, same(_jwtExpired));
+      // ... and once a newer checkpoint is applied, the app no longer shows it.
+      raw = buildSyncStatus(connected: true, lastSyncedAt: _t1, uploadError: raw.uploadError);
+      s = await send(raw);
+      expect(s.anyError, isNull);
+    },
+  );
 }
