@@ -1,4 +1,4 @@
-# Freya watch ↔ phone protocol v1 (health runbooks/freya-watch-complications-PLAN.md v5 §3)
+# Freya watch ↔ phone protocol v1 + v2 link (health runbooks/freya-watch-complications-PLAN.md v5 §3; §8: runbooks/freya-phone-watch-interaction-REVIEW.md §4.2, §4.7)
 
 Binding for `tool/lamaral/watch/**` (watch, Swift), `tool/lamaral/swift/watch/**` (phone native) and
 `lib/lamaral/watch/**` (phone Dart). Golden files: `test/lamaral/watch/fixtures/*.json` (read by the Dart tests and the
@@ -119,3 +119,55 @@ activated by hook H8 before the engine starts). Dart = `lib/lamaral/watch/channe
 
 ## 7. Logging (W-F9)
 Neither side logs payloads, names, reps or weights: only ids, kinds, counts and fixed reason codes.
+
+## 8. The live link, protocol v2 (Together and Watch-led)
+Formats and parsers only (step 2 of the interaction review); no app sends or handles these yet. Code:
+`tool/lamaral/watch/FreyaWatchCore/Link.swift` (watch) and `lib/lamaral/watch/link.dart` (phone). Golden files:
+`test/lamaral/watch/fixtures/link_*.json`, read by both `link_test` files. v1 (§1–§7) is unchanged: the copy, wipe, ack
+and the events stay `"v": 1`.
+
+**Stricter than v1:** every listed key is present, `null` when empty (no absent keys). `"v": 2`.
+
+**Who receives what.** Each side parses exactly the kinds it receives and rejects the rest:
+
+| Kind | Together (phone leads) | Watch-led (watch leads) | Parsed by |
+|---|---|---|---|
+| `live` | phone → watch; watch's reply to `cmd`/`status` | watch's reply to `status`/`cmd` | both |
+| `cmd` | watch → phone: `log`, `skipRest`, `addRest`, `select`, `pause` | phone → watch: `log`, `skipRest`, `addRest`, `pause`, `end` | phone: Together ops only; watch: Watch-led ops only |
+| `status` | watch → phone | phone → watch | both |
+| `idle` | watch's reply | watch's reply | phone only |
+| `end` | phone → watch | (Watch-led ends with `cmd end`) | watch only |
+
+**Wire.** `sendMessage` and its reply: one string under `freya` (`["freya": "<json>"]`). Context backup (Together):
+`freya_live`, `freya_end` next to the copy's `freya`, all three sent together. Queued commands (Together):
+`transferUserInfo(["freya_cmd": "<json>"])`. Each string ≤ 16 KiB.
+
+```
+live   { "v": 2, "kind": "live", "owner": "7@3f2a9c1e", "sessionId": "<uuid>", "routineId": 3, "dayId": 11,
+         "iteration": 2, "setKey": "102:2" | null, "draft": Values | null, "canLog": true,
+         "rest": { "endsAt": <int ms>, "total": <int s, 0–3600> } | null, "paused": false,
+         "phase": "active" | "endPrompt" | "ended", "done": ["101:1", …], "lastSeq": 4 }
+cmd    { "v": 2, "kind": "cmd", "op": "log"|"skipRest"|"addRest"|"select"|"pause"|"end", "sessionId": "<uuid>",
+         "seq": 5, "setKey": "102:2" | null, "values": Values | null, "rest": <int ms> | null,
+         "paused": bool | null, "saveToHealth": bool | null }
+end    { "v": 2, "kind": "end", "sessionId": "<uuid>", "save": true, "endedAt": "<iso>" }
+status { "v": 2, "kind": "status" }
+idle   { "v": 2, "kind": "idle" }
+Values { "reps": num | null, "weight": num | null, "rir": num | null }      // each 0–100000, finite
+```
+- `sessionId`: any lowercase UUID (a phone-led session may not be v7). `setKey` = `<slotEntryId>:<n>`, the copy's page
+  key; the phone's gym-mode page key `log:<slotEntryId>:<n>` drops `log:` (`watchLinkSetKey`).
+- `done`: at most 500 set keys, no duplicates. `seq` 1–1000000, `lastSeq` 0–1000000.
+- **Each `cmd` op carries exactly its fields, the others `null`:** `log` → `setKey` + `values`; `skipRest`/`addRest` →
+  `rest` (the `endsAt` of the rest the sender saw); `select` → `setKey`; `pause` → `paused` (the target state);
+  `end` → `saveToHealth`.
+- **Rest ends** travel as whole milliseconds since 1970 on the sender's clock (2020-09-13 … 2100-01-01). The watch
+  turns its `Date` into them with one function, `RestClock.millis` (rounded to the nearest), both when it builds `live`
+  and when it checks a command's `rest` (`RestClock.matches`), so a `skipRest` applies only to the rest it names.
+- A newer `v` is reported as `version` by the phone (it waits for an update), as in v1.
+
+**The rest rule** (both apps, every mode): `RestRule.seconds` (Swift, `Session.swift`) = `watchRestRule` (Dart,
+`link.dart`), tested against `fixtures/rest_rule.json`: planned > 0 → that rest; planned 0 → no rest; nothing planned
+→ the default countdown when it is on, else no rest; never between the members of one superset round. The watch has no
+default countdown of its own (the phone will resolve it into the copy's `restSeconds`), so on the watch today the rule
+gives what `restsAfter` gave before.

@@ -1,0 +1,10 @@
+{"cases":[
+ {"name":"planned rest","planned":90,"defaultSeconds":120,"insideSupersetRound":false,"rest":90},
+ {"name":"planned rest, countdown off","planned":90,"defaultSeconds":null,"insideSupersetRound":false,"rest":90},
+ {"name":"0 means no rest (drop sets)","planned":0,"defaultSeconds":120,"insideSupersetRound":false,"rest":null},
+ {"name":"no rest set, countdown on","planned":null,"defaultSeconds":120,"insideSupersetRound":false,"rest":120},
+ {"name":"no rest set, countdown off","planned":null,"defaultSeconds":null,"insideSupersetRound":false,"rest":null},
+ {"name":"no rest set, countdown of 0","planned":null,"defaultSeconds":0,"insideSupersetRound":false,"rest":null},
+ {"name":"inside a superset round","planned":90,"defaultSeconds":120,"insideSupersetRound":true,"rest":null},
+ {"name":"inside a superset round, no rest set","planned":null,"defaultSeconds":120,"insideSupersetRound":true,"rest":null}
+]}

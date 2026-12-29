@@ -1,0 +1,169 @@
+// sources: test/lamaral/watch/swift/harness.swift tool/lamaral/watch/FreyaWatchCore/Protocol.swift tool/lamaral/watch/FreyaWatchCore/Link.swift tool/lamaral/watch/FreyaWatchCore/Localizer.swift tool/lamaral/watch/FreyaWatchCore/SetFormat.swift tool/lamaral/watch/FreyaWatchCore/Session.swift tool/lamaral/watch/FreyaWatchCore/Queue.swift tool/lamaral/watch/FreyaWatchCore/Home.swift tool/lamaral/watch/FreyaWatchCore/Complication.swift
+// Freya watch: protocol v2, the live link (tool/lamaral/watch/PROTOCOL.md §8; health review §4.2, §4.7). The watch
+// parses exactly the kinds it receives (live and end in Together, status and cmd in Watch-led) and encodes the
+// ones it sends; the phone's Dart tests read the same fixtures (test/lamaral/watch/link_test.dart). Also the shared
+// rest rule (fixtures/rest_rule.json). Prints PASS <name> per case; exit 1 on failure.
+import Foundation
+
+let sid = "0193f1a2-7b00-7c3d-8e4f-1a2b3c4d5e6f"
+
+/// Mutates a fixture's JSON and returns whether the watch's parser rejects it.
+func linkRejects(_ name: String, _ mutate: (NSMutableDictionary) -> Void) -> Bool {
+  let m = try! JSONSerialization.jsonObject(with: Data(fixture(name).utf8), options: [.mutableContainers]) as! NSMutableDictionary
+  mutate(m)
+  let s = String(decoding: try! JSONSerialization.data(withJSONObject: m), as: UTF8.self)
+  return (try? LinkMessage.parse(s)) == nil
+}
+
+func encoded(_ m: LinkMessage) throws -> NSDictionary { jsonObject(try m.json()) }
+
+@main
+struct LinkTests {
+  static func main() {
+    run("watch parses the kinds it receives: live, end, status and the Watch-led commands") {
+      guard case .live(let l) = try LinkMessage.parse(fixture("link_live_active")) else { return check(false, "live") }
+      check(l.owner == "7@3f2a9c1e" && l.sessionId == sid && l.routineId == 3 && l.dayId == 11 && l.iteration == 2, "ids")
+      check(l.setKey == "102:2" && l.draft == LinkValues(reps: 10, weight: 62.5, rir: 2) && l.canLog, "set")
+      check(l.rest == LinkRest(endsAt: 1_797_509_250_123, total: 90) && !l.paused && l.phase == .active, "rest")
+      check(l.done == ["101:1", "102:1"] && l.lastSeq == 4, "done/lastSeq")
+      guard case .live(let e) = try LinkMessage.parse(fixture("link_live_ended")) else { return check(false, "ended") }
+      check(e.phase == .ended && e.setKey == nil && e.draft == nil && e.rest == nil && !e.canLog, "ended")
+      guard case .end(let end) = try LinkMessage.parse(fixture("link_end")) else { return check(false, "end") }
+      check(end == LinkEnd(sessionId: sid, save: true, endedAt: iso("2026-12-17T12:48:00.000Z")), "end")
+      check(try LinkMessage.parse(fixture("link_status")) == .status, "status")
+      guard case .cmd(let c) = try LinkMessage.parse(fixture("link_cmd_log")) else { return check(false, "log") }
+      check(c.op == .log && c.sessionId == sid && c.seq == 5 && c.setKey == "102:2", "log")
+      check(c.values == LinkValues(reps: 10, weight: 62.5, rir: nil) && c.rest == nil && c.paused == nil, "log values")
+      for (name, op) in [("link_cmd_skip_rest", LinkOp.skipRest), ("link_cmd_add_rest", .addRest),
+                         ("link_cmd_pause", .pause), ("link_cmd_end", .end)] {
+        guard case .cmd(let c) = try LinkMessage.parse(fixture(name)) else { check(false, name); continue }
+        check(c.op == op, name)
+      }
+      guard case .cmd(let skip) = try LinkMessage.parse(fixture("link_cmd_skip_rest")) else { return }
+      check(skip.rest == 1_797_509_250_123, "skipRest names its rest")
+      guard case .cmd(let pause) = try LinkMessage.parse(fixture("link_cmd_pause")) else { return }
+      check(pause.paused == true, "pause names its target")
+      guard case .cmd(let endCmd) = try LinkMessage.parse(fixture("link_cmd_end")) else { return }
+      check(endCmd.saveToHealth == true, "end carries the Health choice")
+    }
+
+    run("watch rejects the kinds it never receives: idle, and the Together-only select") {
+      check((try? LinkMessage.parse(fixture("link_idle"))) == nil, "idle")
+      check((try? LinkMessage.parse(fixture("link_cmd_select"))) == nil, "select")
+    }
+
+    run("watch encodes what it sends equal to the shared fixtures") {
+      let live = LinkLive(owner: "7@3f2a9c1e", sessionId: sid, routineId: 3, dayId: 11, iteration: 2, setKey: "102:2",
+                          draft: LinkValues(reps: 10, weight: 62.5, rir: 2), canLog: true,
+                          rest: LinkRest(endsAt: 1_797_509_250_123, total: 90), paused: false, phase: .active,
+                          done: ["101:1", "102:1"], lastSeq: 4)
+      check(try encoded(.live(live)) == jsonObject(fixture("link_live_active")), "live active")
+      let ended = LinkLive(owner: "7@3f2a9c1e", sessionId: sid, routineId: 3, dayId: 11, iteration: 2, setKey: nil,
+                           draft: nil, canLog: false, rest: nil, paused: false, phase: .ended,
+                           done: ["101:1", "102:1", "102:2"], lastSeq: 5)
+      check(try encoded(.live(ended)) == jsonObject(fixture("link_live_ended")), "live ended")
+      check(try encoded(.idle) == jsonObject(fixture("link_idle")), "idle")
+      check(try encoded(.status) == jsonObject(fixture("link_status")), "status")
+      let cmds: [(String, LinkCommand)] = [
+        ("link_cmd_log", LinkCommand(op: .log, sessionId: sid, seq: 5, setKey: "102:2",
+                                     values: LinkValues(reps: 10, weight: 62.5, rir: nil))),
+        ("link_cmd_skip_rest", LinkCommand(op: .skipRest, sessionId: sid, seq: 6, rest: 1_797_509_250_123)),
+        ("link_cmd_add_rest", LinkCommand(op: .addRest, sessionId: sid, seq: 7, rest: 1_797_509_250_123)),
+        ("link_cmd_select", LinkCommand(op: .select, sessionId: sid, seq: 8, setKey: "103:1")),
+        ("link_cmd_pause", LinkCommand(op: .pause, sessionId: sid, seq: 9, paused: true)),
+      ]
+      for (name, c) in cmds { check(try encoded(.cmd(c)) == jsonObject(fixture(name)), name) }
+      check(try LinkMessage.live(live).message.keys.sorted() == ["freya"], "one string under the freya key")
+    }
+
+    run("watch rejects every malformed v2 message (W-F2: exact keys and types at every level)") {
+      check(linkRejects("link_live_active") { $0["extra"] = 1 }, "extra key")
+      check(linkRejects("link_live_active") { $0.removeObject(forKey: "lastSeq") }, "missing key")
+      check(linkRejects("link_live_active") { $0.removeObject(forKey: "draft") }, "missing optional key (null must be sent)")
+      check(linkRejects("link_live_active") { ($0["draft"] as! NSMutableDictionary)["sets"] = 1 }, "extra nested key")
+      check(linkRejects("link_live_active") { ($0["rest"] as! NSMutableDictionary)["endsAt"] = 1.5 }, "endsAt not whole ms")
+      check(linkRejects("link_live_active") { ($0["rest"] as! NSMutableDictionary)["endsAt"] = "1797509250123" }, "endsAt string")
+      check(linkRejects("link_live_active") { ($0["rest"] as! NSMutableDictionary)["total"] = 4000 }, "rest over 1 h")
+      check(linkRejects("link_live_active") { $0["v"] = 1 }, "v1")
+      check(linkRejects("link_live_active") { $0["v"] = 3 }, "v3")
+      check(linkRejects("link_live_active") { $0["kind"] = "copy" }, "a v1 kind")
+      check(linkRejects("link_live_active") { $0["phase"] = "paused" }, "unknown phase")
+      check(linkRejects("link_live_active") { $0["setKey"] = "log:102:2" }, "phone page key")
+      check(linkRejects("link_live_active") { $0["done"] = ["101:1", "101:1"] }, "duplicate done")
+      check(linkRejects("link_live_active") { $0["lastSeq"] = -1 }, "negative lastSeq")
+      check(linkRejects("link_live_active") { $0["canLog"] = 1 }, "canLog not a bool")
+      check(linkRejects("link_live_active") { $0["owner"] = "ana" }, "bad owner")
+      check(linkRejects("link_live_active") { $0["sessionId"] = "not-a-uuid" }, "bad sessionId")
+      check(linkRejects("link_live_active") { ($0["draft"] as! NSMutableDictionary)["reps"] = -1 }, "negative reps")
+      check(linkRejects("link_cmd_log") { $0["seq"] = 0 }, "seq 0")
+      check(linkRejects("link_cmd_log") { $0["op"] = "delete" }, "unknown op")
+      check(linkRejects("link_cmd_log") { $0["values"] = NSNull() }, "log without values")
+      check(linkRejects("link_cmd_log") { $0["setKey"] = NSNull() }, "log without setKey")
+      check(linkRejects("link_cmd_log") { $0["rest"] = 1_797_509_250_123 }, "log with a rest")
+      check(linkRejects("link_cmd_skip_rest") { $0["rest"] = NSNull() }, "skipRest without its rest")
+      check(linkRejects("link_cmd_skip_rest") { $0["setKey"] = "102:2" }, "skipRest with a setKey")
+      check(linkRejects("link_cmd_pause") { $0["paused"] = NSNull() }, "pause without its target")
+      check(linkRejects("link_cmd_end") { $0["saveToHealth"] = NSNull() }, "end without the Health choice")
+      check(linkRejects("link_cmd_end") { $0["paused"] = false }, "end with a pause target")
+      check(linkRejects("link_end") { $0["endedAt"] = "2026-12-17T12:48:00Z" }, "end date without ms")
+      check(linkRejects("link_end") { $0.removeObject(forKey: "save") }, "end without save")
+      check(linkRejects("link_status") { $0["sessionId"] = sid }, "status with a key")
+      check((try? LinkMessage.parse("not json")) == nil, "not JSON")
+      let big = fixture("link_status").trimmingCharacters(in: .whitespacesAndNewlines)
+      let atCap = big + String(repeating: " ", count: LinkMessage.maxBytes - big.utf8.count)
+      check((try? LinkMessage.parse(atCap)) != nil, "exactly 16 KiB accepted")
+      check((try? LinkMessage.parse(atCap + " ")) == nil, "16 KiB + 1 byte rejected")
+    }
+
+    run("watch reads a link message only as one string under the freya key") {
+      let s = fixture("link_status")
+      check((try? LinkMessage.parse(message: ["freya": s])) == .status, "freya key")
+      check((try? LinkMessage.parse(message: ["freya": s, "x": 1])) == nil, "two keys")
+      check((try? LinkMessage.parse(message: ["freya_live": s])) == nil, "other key")
+      check((try? LinkMessage.parse(message: ["freya": 1])) == nil, "not a string")
+    }
+
+    run("rest ends are named in whole milliseconds, rounded to the nearest") {
+      check(RestClock.millis(Date(timeIntervalSince1970: 1_797_509_250.1234)) == 1_797_509_250_123, "down")
+      check(RestClock.millis(Date(timeIntervalSince1970: 1_797_509_250.1236)) == 1_797_509_250_124, "up")
+      let d = Date(timeIntervalSince1970: 1_797_509_250.123)
+      check(RestClock.millis(d) == 1_797_509_250_123, "exact")
+      check(RestClock.matches(1_797_509_250_123, d), "a command names the rest it saw")
+      check(!RestClock.matches(1_797_509_250_122, d), "1 ms off is another rest")
+    }
+
+    run("rest rule: the shared cases (fixtures/rest_rule.json)") {
+      let cases = (jsonObject(fixture("rest_rule"))["cases"] as! [NSDictionary])
+      check(cases.count == 8, "eight cases")
+      for c in cases {
+        let got = RestRule.seconds(planned: c["planned"] as? Int, defaultSeconds: c["defaultSeconds"] as? Int,
+                                   insideSupersetRound: c["insideSupersetRound"] as! Bool)
+        check(got == c["rest"] as? Int, c["name"] as! String, "got \(String(describing: got))")
+      }
+    }
+
+    run("rest rule drives the engine: superset round, 0 and no rest set give no rest on the watch") {
+      var c = basicCopy()
+      var pages = c.days[0].pages
+      // a superset round (same slot, same set number), then a 0 rest, then no rest set
+      pages[1].isSuperset = true; pages[2].isSuperset = true; pages[2].slotIndex = pages[1].slotIndex
+      pages[2].setNr = pages[1].setNr; pages[1].restSeconds = 90
+      pages[3].restSeconds = 0; pages[4].restSeconds = nil
+      c.days[0].pages = pages
+      let ids = FakeIDs()
+      var (s, _) = try SessionEngine.start(copy: c, dayId: 11, now: iso("2026-12-17T12:00:00.000Z"), ids: ids.next)
+      let v = SetValues(reps: 8, weight: 60, rir: 2)
+      SessionEngine.select(&s, index: 1)
+      SessionEngine.log(&s, values: v, now: iso("2026-12-17T12:01:00.000Z"), ids: ids.next)
+      check(s.rest == nil && s.index == 2, "no rest inside the round")
+      SessionEngine.select(&s, index: 3)
+      SessionEngine.log(&s, values: v, now: iso("2026-12-17T12:02:00.000Z"), ids: ids.next)
+      check(s.rest == nil, "0 → no rest")
+      SessionEngine.select(&s, index: 4)
+      SessionEngine.log(&s, values: v, now: iso("2026-12-17T12:03:00.000Z"), ids: ids.next)
+      check(s.rest == nil, "no rest set → no rest on the watch (the phone resolves its default into the copy)")
+    }
+
+    finish()
+  }
+}

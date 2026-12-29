@@ -132,9 +132,15 @@ public enum SessionEngine {
 
   /// Superset: no rest between members of a round (next page is the same slot and the same set number).
   public static func restsAfter(_ s: SessionState, page i: Int, next j: Int) -> Bool {
+    restSeconds(s, page: i, next: j) != nil
+  }
+
+  /// The shared rest rule (`RestRule`) for page i followed by page j. The watch has no default countdown: the phone
+  /// resolves "no rest set" into the copy's seconds.
+  static func restSeconds(_ s: SessionState, page i: Int, next j: Int) -> Int? {
     let p = s.pages[i], n = s.pages[j]
-    if p.isSuperset && j == i + 1 && n.slotIndex == p.slotIndex && n.setNr == p.setNr { return false }
-    return (p.restSeconds ?? 0) > 0
+    let inRound = p.isSuperset && j == i + 1 && n.slotIndex == p.slotIndex && n.setNr == p.setNr
+    return RestRule.seconds(planned: p.restSeconds, defaultSeconds: nil, insideSupersetRound: inRound)
   }
 
   static func advance(_ s: inout SessionState, from i: Int, now: Date) {
@@ -143,7 +149,7 @@ public enum SessionEngine {
       s.phase = .endPrompt
       return
     }
-    if restsAfter(s, page: i, next: j), let secs = s.pages[i].restSeconds {
+    if let secs = restSeconds(s, page: i, next: j) {
       s.rest = RestState(endsAt: now.addingTimeInterval(TimeInterval(secs)), total: secs, nextIndex: j,
                          lastKey: s.pages[i].key)
     } else {
@@ -408,4 +414,18 @@ public enum RestAlertPlan {
   /// After the in-app tap: on screen, the backup is removed (nothing more to say); off screen it stays, so the alert
   /// is still there when the wrist comes up.
   public static func removeBackupAfterTap(appActive: Bool) -> Bool { appActive }
+}
+
+/// One rest rule for both apps and every mode (health review §4.2); the phone's copy is `watchRestRule` in
+/// lib/lamaral/watch/link.dart, and both are tested against test/lamaral/watch/fixtures/rest_rule.json.
+public enum RestRule {
+  /// - planned > 0 → that rest; planned 0 → no rest (drop sets);
+  /// - nothing planned → the default countdown when it is on (`defaultSeconds` non-nil and > 0), else no rest;
+  /// - never between members of one superset round, only after the round's last member.
+  public static func seconds(planned: Int?, defaultSeconds: Int?, insideSupersetRound: Bool) -> Int? {
+    if insideSupersetRound { return nil }
+    if let planned { return planned > 0 ? planned : nil }
+    if let d = defaultSeconds, d > 0 { return d }
+    return nil
+  }
 }
