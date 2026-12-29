@@ -72,9 +72,11 @@ Size guard: the encoded string ≤ 64 KiB, else `days` keeps only today's day (a
 - `"unsent"` (optional, 0–100000; any other value is a parse error): sent only by `Desligar relógio`, and only to a
   watch that has reported its queue (§4, `freya_queue`): an older watch rejects the key and would drop the whole
   wipe. It is the count of events the phone showed (0: turn-off waits for nothing pending). A watch whose queue holds
-  more keeps it and its transfers (they were never shown, so never agreed to be lost) and drops only the copy, as a
-  routine wipe would. A routine wipe merged into a full one keeps the full one's `unsent`; the phone persists it with
-  the due wipe. The confirmed logout wipe never carries it.
+  more keeps it, its transfers and a workout in progress (they were never shown, so never agreed to be lost; ending
+  the workout would drop its heart rate) and drops only the copy, as a routine wipe would. A report the phone can't
+  read counts as an unknown count: the wipe still carries `unsent: 0`. A routine wipe merged into a full one keeps the
+  full one's `unsent`; the phone persists both as one value with the due wipe (`all` or `all:0`), so a kill can't
+  separate them. The confirmed logout wipe never carries it.
 
 ## 3. Phone → watch: ack only (`kind: "ack"`)
 `{ "v": 1, "kind": "ack", "acked": [ { "id", "rev" } ], "lastAckAt": "<iso>" | null, "review": 0 }` (null when no row
@@ -101,7 +103,8 @@ Log: `{ "id", "sessionId", "pageKey": "123:2", "slotEntryId": int, "exerciseId":
   (n 0–100000: events waiting for the server's confirmation, including those not yet delivered), updated when the
   count changes and after activation. WatchConnectivity keeps the latest across launches; an older phone ignores it.
   The phone's `Desligar relógio` counts the larger of its own unconfirmed items and `count`, so it waits for sets
-  still on the watch. A stale report (the watch out of reach since) only makes the phone wait longer; the watch
+  still on the watch. The logout warning (W-D11) adds a line with `count`, or says the count is unknown when the
+  report can't be read; the logout wipe itself is unchanged. A stale report (the watch out of reach since) only makes the phone wait longer; the watch
   checks its real queue against the wipe's `unsent` (§2).
 
 ## 5. Phone checks (import, §3.3)

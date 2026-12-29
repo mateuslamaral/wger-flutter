@@ -35,16 +35,27 @@ import '../../helpers/pump_app.dart';
 
 /// A sync whose logout-relevant calls are scripted (no DB, no channel).
 class _ScriptedSync extends WatchSync {
-  _ScriptedSync(super.ref, this.unsynced, {this.sessionOpen = false})
-    : super(listenSources: false, platformSupported: true);
+  _ScriptedSync(
+    super.ref,
+    this.unsynced, {
+    this.sessionOpen = false,
+    this.watchUnsent = 0,
+    this.watchUnknown = false,
+  }) : super(listenSources: false, platformSupported: true);
 
   final int unsynced;
   final bool sessionOpen;
+  final int watchUnsent;
+  final bool watchUnknown;
   final wipes = <bool>[];
 
   @override
-  Future<WatchLogoutCount> logoutCount() async =>
-      WatchLogoutCount(sets: unsynced, sessionOpen: sessionOpen);
+  Future<WatchLogoutCount> logoutCount() async => WatchLogoutCount(
+    sets: unsynced,
+    sessionOpen: sessionOpen,
+    watchUnsent: watchUnsent,
+    watchUnknown: watchUnknown,
+  );
 
   @override
   Future<void> onLogoutConfirmed({required bool wipeAll}) async => wipes.add(wipeAll);
@@ -70,7 +81,13 @@ void main() {
   group('confirmLogout (W-D11) through the H9 hook', () {
     late _ScriptedSync sync;
 
-    Future<bool?> logout(WidgetTester tester, int unsynced, {String? tap}) async {
+    Future<bool?> logout(
+      WidgetTester tester,
+      int unsynced, {
+      String? tap,
+      int watchUnsent = 0,
+      bool watchUnknown = false,
+    }) async {
       debugFreyaModules = [const WatchModule()];
       bool? result;
       await tester.pumpWidget(
@@ -82,7 +99,14 @@ void main() {
             ),
           ),
           overrides: [
-            freyaWatchSyncProvider.overrideWith((ref) => sync = _ScriptedSync(ref, unsynced)),
+            freyaWatchSyncProvider.overrideWith(
+              (ref) => sync = _ScriptedSync(
+                ref,
+                unsynced,
+                watchUnsent: watchUnsent,
+                watchUnknown: watchUnknown,
+              ),
+            ),
           ],
           locale: const Locale('pt', 'BR'),
         ),
@@ -108,6 +132,22 @@ void main() {
       final r = await logout(tester, 3, tap: 'watch-logout-confirm');
       expect(r, isTrue);
       expect(sync.wipes, [true]);
+    });
+
+    testWidgets('sets only on the watch still warn, with their count; sign-out wipes as before', (
+      tester,
+    ) async {
+      await logout(tester, 0, watchUnsent: 10);
+      expect(find.byKey(const ValueKey('watch-logout-warning')), findsOneWidget);
+      expect(find.text(watchLogoutOnWatch(true, 10)), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('watch-logout-confirm')));
+      await tester.pumpAndSettle();
+      expect(sync.wipes, [true]);
+    });
+
+    testWidgets('an unreadable watch report warns that the count is unknown', (tester) async {
+      await logout(tester, 3, watchUnknown: true);
+      expect(find.text(watchLogoutOnWatchUnknown(true)), findsOneWidget);
     });
 
     testWidgets('Cancelar keeps the account and every file', (tester) async {

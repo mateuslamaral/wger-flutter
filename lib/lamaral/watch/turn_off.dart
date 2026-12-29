@@ -56,6 +56,16 @@ Future<bool> watchConfirmLogout(BuildContext context, WidgetRef ref) async {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (n.sets + n.sessions > 0) Text(watchLogoutWarning(pt, n.sets, sessions: n.sessions)),
+          if (n.watchUnsent > 0 || n.watchUnknown)
+            Padding(
+              padding: EdgeInsets.only(top: n.sets + n.sessions > 0 ? 8 : 0),
+              child: Text(
+                n.watchUnknown
+                    ? watchLogoutOnWatchUnknown(pt)
+                    : watchLogoutOnWatch(pt, n.watchUnsent),
+                key: const ValueKey('watch-logout-on-watch'),
+              ),
+            ),
           if (n.sessionOpen)
             Padding(
               padding: const EdgeInsets.only(top: 8),

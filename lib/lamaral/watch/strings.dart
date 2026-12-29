@@ -202,6 +202,26 @@ String watchNewerVersion(bool pt, int n) => n == 1
         '$n records from a newer watch app. Update Freya.',
       );
 
+/// The logout warning's line for what the watch itself still holds (its queue report, PROTOCOL §4).
+String watchLogoutOnWatch(bool pt, int n) => n == 1
+    ? _t(
+        pt,
+        'O relógio ainda guarda 1 item não confirmado, que também será apagado',
+        'The watch still holds 1 unconfirmed item, which will be deleted too',
+      )
+    : _t(
+        pt,
+        'O relógio ainda guarda $n itens não confirmados, que também serão apagados',
+        'The watch still holds $n unconfirmed items, which will be deleted too',
+      );
+
+/// The logout warning's line when the watch's report can't be read.
+String watchLogoutOnWatchUnknown(bool pt) => _t(
+  pt,
+  'Não dá para saber quantos itens o relógio ainda guarda; eles também serão apagados',
+  "Can't tell how many items the watch still holds; they will be deleted too",
+);
+
 String watchLogoutConfirm(bool pt) => _t(pt, 'Sair e apagar', 'Log out and delete');
 
 String watchNotMedical(bool pt) => _t(
