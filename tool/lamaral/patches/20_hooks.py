@@ -245,3 +245,35 @@ insert_after(SETTINGS_NOTIFIER,
              "    await _prefs.setString(PREFS_DASHBOARD_CONFIG, jsonEncode(serializable));\n",
              "    await _prefs.setBool(freyaDashboardOrderAppliedKey, true); // lamaral:hooks:h12-manual\n",
              'lamaral:hooks:h12-manual')
+
+# H13 — gym mode closed and opened again during a workout: upstream keeps the pages but takes the freshly loaded plan, so
+# the next recalculation (a changed setting, an added exercise) undid a swapped exercise. The swaps are remembered and
+# applied to that plan; an edit of the routine made in between still arrives.
+# In memory only: when iOS ends the app, swapped and added exercises are still lost (the stored progress lacks them).
+GYM_STATE = 'lib/features/routines/providers/gym_state_notifier.dart'
+insert_after(GYM_STATE, "  final _logger = Logger('GymStateNotifier');\n",
+             "\n"
+             "  // lamaral:hooks:h13-field the exercises swapped in this workout, in order\n"
+             "  final _swaps = <({int from, Exercise to})>[];\n",
+             'lamaral:hooks:h13-field')
+replace(GYM_STATE,
+        "    // set dayId and initial page\n"
+        "    state = state.copyWith(\n"
+        "      isInitialized: true,\n"
+        "      dayId: dayId,\n"
+        "      routine: routine,\n",
+        "    // lamaral:hooks:h13-resume a resumed workout keeps its swapped exercises in the freshly loaded routine\n"
+        "    if (shouldReset) {\n"
+        "      _swaps.clear();\n"
+        "    }\n\n"
+        "    // set dayId and initial page\n"
+        "    state = state.copyWith(\n"
+        "      isInitialized: true,\n"
+        "      dayId: dayId,\n"
+        "      routine: _swaps.fold<Routine>(routine, (r, s) => r.replaceExercise(s.from, s.to)),\n",
+        'lamaral:hooks:h13-resume')
+insert_before(GYM_STATE,
+              "    state = state.copyWith(\n"
+              "      routine: state.routine.replaceExercise(originalExerciseId, newExercise),\n",
+              "    _swaps.add((from: originalExerciseId, to: newExercise)); // lamaral:hooks:h13-swap\n",
+              'lamaral:hooks:h13-swap')
