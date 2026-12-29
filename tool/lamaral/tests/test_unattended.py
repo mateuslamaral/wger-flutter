@@ -699,6 +699,25 @@ class Release(Tmp):
         self.assertIn("ended early, no final step reached", self.status())
         self.assertIn("FAILED", self.status())
 
+    def test_dry_run_ok_line_in_both_modes(self):
+        """Reviewer's case: the dry run's OK line itself must not stop the run under set -e in account mode. The
+        release's own lines (from the dry-run OK block to its exit) run under set -euo pipefail with the end of a
+        dry run as context; on_exit must then report DRY RUN OK with exit 0."""
+        src = (self.repo / "tool" / "lamaral" / "release.sh").read_text()
+        start = src.index('  echo "dry run OK: local tag $TAG removed')
+        block = src[start:src.index("  exit 0\n", start)]
+        on_exit = src[src.index("on_exit() {"):src.index("\n}\n", src.index("on_exit() {")) + 3]
+        for signing, want in (("account", "built, signed, nothing uploaded"),
+                              ("key", "built, signed and validated, nothing uploaded")):
+            with self.subTest(signing=signing):
+                script = ("set -euo pipefail\nsigning_cleanup() { :; }\n" + on_exit +
+                          "\nmkdir -p build/lamaral\ntrap on_exit EXIT\nLABEL='FREYA RELEASE' B=2026123001 "
+                          f"TAG=lamaral-2026123001 SIGNING={signing} TAG_SET=0 TAG_KEEP=0 STEP=validate "
+                          "STATUS_OK=''\n" + block + "  exit 0\n")
+                r = subprocess.run(["bash", "-c", script], cwd=self.repo, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertEqual(self.status(), f"FREYA RELEASE 2026123001 DRY RUN OK: {want}")
+
     def test_head_ahead_refused(self):
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "unreviewed")
         r = self.release("--unattended")

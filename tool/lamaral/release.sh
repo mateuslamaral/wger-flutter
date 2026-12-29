@@ -476,7 +476,9 @@ if [ "$MODE" = dry ]; then
   git tag -d "$TAG" >/dev/null
   TAG_SET=0
   echo "dry run OK: local tag $TAG removed, nothing uploaded or pushed"
-  STATUS_OK="FREYA RELEASE $B DRY RUN OK: built, signed$([ "$SIGNING" = key ] && echo ' and validated'), nothing uploaded"
+  validated=''                 # not $([ … ] && echo …): that returns 1 in account mode, and set -e stops the run
+  [ "$SIGNING" != key ] || validated=' and validated'
+  STATUS_OK="FREYA RELEASE $B DRY RUN OK: built, signed$validated, nothing uploaded"
   exit 0
 fi
 
