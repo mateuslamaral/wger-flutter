@@ -110,7 +110,7 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
         Row(
           children: [
             for (final p in logPages) ...[
-              _SetDot(
+              FreyaSetDot(
                 done: gymState.progressOf(p.key).done,
                 current: p.key == slotPage.key,
               ),
@@ -497,8 +497,8 @@ String _logText(BuildContext context, Log l) {
   return l.rir == null ? set : '$set (${freyaNum(context, l.rir!)}\u00A0RiR)';
 }
 
-class _SetDot extends StatelessWidget {
-  const _SetDot({required this.done, required this.current});
+class FreyaSetDot extends StatelessWidget {
+  const FreyaSetDot({super.key, required this.done, this.current = false});
 
   final bool done;
   final bool current;

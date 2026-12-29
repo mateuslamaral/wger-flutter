@@ -156,3 +156,52 @@ replace(SETS,
 insert_after('lib/core/widgets/datetime_input.dart', "            ? IconButton(\n",
              "                tooltip: MaterialLocalizations.of(context).clearButtonTooltip, // lamaral:gym_ui:clear-name\n",
              'lamaral:gym_ui:clear-name', count=2)
+
+# U7 — the page before the workout: Freya's start page inside upstream's StartPage (so every way there stays), and
+# upstream's settings can be shown already open, for Freya's settings sheet.
+START = 'lib/features/routines/widgets/gym_mode/start_page.dart'
+insert_after(START, "import 'package:wger/l10n/generated/app_localizations.dart';\n",
+             "import 'package:wger/lamaral/gym_ui/freya_gym.dart'; // lamaral:gym_ui:start-import\n"
+             "import 'package:wger/lamaral/gym_ui/freya_start_page.dart';\n",
+             'lamaral:gym_ui:start-import')
+replace(START,
+        "  const GymModeOptions({super.key, this.maxHeight = double.infinity});\n",
+        "  // lamaral:gym_ui:options-open — shown open, without the row that folds them\n"
+        "  final bool open;\n\n"
+        "  const GymModeOptions({super.key, this.maxHeight = double.infinity, this.open = false});\n",
+        'lamaral:gym_ui:options-open')
+replace(START, "  bool _showOptions = false;\n",
+        "  late bool _showOptions = widget.open; // lamaral:gym_ui:options-init\n",
+        'lamaral:gym_ui:options-init')
+insert_before(START, "          ListTile(\n            key: const ValueKey('gym-mode-options-tile'),\n",
+              "          if (!widget.open) // lamaral:gym_ui:options-tile\n",
+              'lamaral:gym_ui:options-tile')
+replace(START, "                  constraints: const BoxConstraints(maxHeight: 400),\n",
+        "                  // lamaral:gym_ui:options-height — the sheet scrolls as a whole\n"
+        "                  constraints: BoxConstraints(maxHeight: widget.open ? double.infinity : 400),\n",
+        'lamaral:gym_ui:options-height')
+insert_before(START, "    final dayDataDisplay = ref.watch(gymStateProvider).dayDataDisplay;\n",
+              "    // lamaral:gym_ui:start Freya's page (lib/lamaral/gym_ui/freya_start_page.dart)\n"
+              "    final freyaStart = freyaGymStartPage();\n"
+              "    if (freyaStart != null) {\n"
+              "      return freyaStart;\n"
+              "    }\n\n",
+              'lamaral:gym_ui:start')
+
+# The two dropdowns go below their label in the sheet: beside it they took the whole row at 2x/3x text (a layout error).
+replace(START,
+        "                          ListTile(\n"
+        "                            key: const ValueKey('gym-mode-timer-type'),\n",
+        "                          // lamaral:gym_ui:timer-type\n"
+        "                          FreyaOptionTile(\n"
+        "                            below: widget.open,\n"
+        "                            key: const ValueKey('gym-mode-timer-type'),\n",
+        'lamaral:gym_ui:timer-type')
+replace(START,
+        "                          ListTile(\n"
+        "                            key: const ValueKey('gym-mode-log-scope'),\n",
+        "                          // lamaral:gym_ui:log-scope\n"
+        "                          FreyaOptionTile(\n"
+        "                            below: widget.open,\n"
+        "                            key: const ValueKey('gym-mode-log-scope'),\n",
+        'lamaral:gym_ui:log-scope')
