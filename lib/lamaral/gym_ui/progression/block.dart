@@ -137,17 +137,6 @@ class ProgressionBlock {
   ProgressionBlock without(Set<String> ids) =>
       _with(changes.where((c) => !ids.contains(c.id)), startReps);
 
-  /// The block as the plan still shows it while changes wait: without the [applying] ones, and with the [undoing] ones
-  /// still standing.
-  ProgressionBlock beforeWaiting({required Set<String> applying, required Set<String> undoing}) =>
-      _with([
-        for (final c in changes)
-          if (undoing.contains(c.id))
-            ProgressionChange({...c.json, 'undone': false})
-          else if (!applying.contains(c.id))
-            c,
-      ], startReps);
-
   bool sameAs(ProgressionBlock? other) =>
       other != null && const DeepCollectionEquality().equals(json, other.json);
 

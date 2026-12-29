@@ -776,20 +776,12 @@ class FreyaProgression {
       var block = server == null ? phone : ProgressionBlock.merge(server, phone);
       if (server != null && !job.rows.any((r) => r.state == RowState.sent)) {
         // The plan as it was before what is waiting: does it show reps edited outside Freya?
-        final waiting = _data.jobsOf(job.entryId);
-        final start = block
-            .beforeWaiting(
-              applying: {
-                for (final j in waiting)
-                  if (!j.undo) ?j.changeId,
-              },
-              undoing: {
-                for (final j in waiting)
-                  if (j.undo) ?j.changeId,
-              },
-            )
-            .historyFor(entry)
-            .startReps;
+        // An undo still on its way needs no care: the plan then matches what it takes back.
+        final applying = {
+          for (final j in _data.jobsOf(job.entryId))
+            if (!j.undo) ?j.changeId,
+        };
+        final start = block.without(applying).historyFor(entry).startReps;
         block = ProgressionBlock.merge(server, phone, startReps: start);
       }
       if (!block.sameAs(phone)) {
