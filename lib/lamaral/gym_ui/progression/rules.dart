@@ -169,6 +169,10 @@ List<PlanEntry> freyaPlanEntriesFor(
               e.exerciseId == own.exerciseId &&
               e.type == own.type &&
               e.weightUnitId == own.weightUnitId &&
+              e.repsRange == own.repsRange &&
+              e.weightRange == own.weightRange &&
+              freyaSameNumber(e.weightRounding, own.weightRounding) &&
+              freyaSameNumber(e.repsRounding, own.repsRounding) &&
               freyaSameNumber(e.weight, own.weight) &&
               freyaSameNumber(e.reps, own.reps))
             e,
@@ -219,12 +223,14 @@ ProgressionOffer? freyaProgressionOffer({
   final plan = entries.first;
   final last = sets.last;
   final reps = last.repetitions;
+  // The server shows a planned 0 as no load
+  final loaded = (plan.shownWeight ?? 0) != 0;
   if (reps == null ||
       entries.any(
         (e) => !e.plain || e.weightRange || e.repUnitId != REP_UNIT_REPETITIONS_ID,
       ) ||
       last.repetitionsUnitId != REP_UNIT_REPETITIONS_ID ||
-      (plan.weight != null && last.weightUnitId != plan.weightUnitId)) {
+      (loaded && last.weightUnitId != plan.weightUnitId)) {
     return null;
   }
 
@@ -249,7 +255,7 @@ ProgressionOffer? freyaProgressionOffer({
         : null;
   }
 
-  if (plan.weight == null) {
+  if (!loaded) {
     // Bodyweight: only the reps have a target
     final r = moreReps(_lowestReps(sets, planned: planned, done: sets.length));
     return r == null ? null : offer(newReps: r);

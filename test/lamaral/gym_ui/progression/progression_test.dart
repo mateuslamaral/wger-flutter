@@ -21,6 +21,7 @@
 import 'dart:async';
 
 import 'package:clock/clock.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -123,7 +124,7 @@ void main() {
       h.online(false);
       await h.take(heavier);
       expect(h.shown(1), (10, 42.5));
-      expect(h.words(1), '3 Sets, 10 × 42.5 kg');
+      expect(h.words(1), '3 Sets, 10 × 42.5 kg @ 2 RiR 120s rest');
       expect((h.plan(1).reps, h.plan(1).weight), (10, 42.5));
       expect(await h.progression.unsentCount(), 1);
     });
@@ -226,6 +227,18 @@ void main() {
       expect(h.shown(1), (12, 42.5));
     });
 
+    test('days that are older than the structure are loaded again', () async {
+      final server = withStart();
+      final h = await start(server);
+      h.online(false);
+      await h.take([set(12, 42.5)]);
+      server.oldDays = true;
+      h.online(true);
+      await h.settle();
+      expect(h.plan(1).weight, 42.5);
+      expect(h.shown(1), (12, 42.5));
+    });
+
     test('split in two entries: both change, under one id, counted once', () async {
       final h = await start(FakeWger([entryJson(sets: 1), entryJson(id: 2, sets: 2)]));
       h.online(false);
@@ -292,6 +305,9 @@ void main() {
         expect(await b.offer(later), isNull);
         expect(await b.offer([set(9, 45, session: 's2')]), isNull, reason: 'same day');
         await withClock(Clock.fixed(DateTime.now().add(const Duration(days: 2))), () async {
+          expect(await b.offer([set(9, 45)]), isNull, reason: 'the same workout, past midnight');
+        });
+        await withClock(Clock.fixed(DateTime.now().add(const Duration(days: 2))), () async {
           expect((await b.offer([set(9, 45, session: 's2')]))!.weight, 45);
         });
       },
@@ -337,12 +353,13 @@ void main() {
       expect(await h.progression.undo(id), isTrue);
       await h.settle();
       expect(h.shown(1), (12, 40));
-      expect(h.words(1), '3 Sets, 12 × 40 kg');
+      expect(h.words(1), '3 Sets, 12 × 40 kg @ 2 RiR 120s rest');
       expect(await h.progression.unsentCount(), 0);
       h.online(true);
       await h.settle();
-      expect(paths(h.server), isNot(contains(_load)));
+      expect(h.server.writes, isEmpty);
       expect(h.shown(1), (12, 40));
+      expect((await h.offer(heavier))!.weight, 42.5, reason: 'as if never tapped');
     });
 
     test('an old undo does not touch the same number set on the web later', () async {
@@ -386,10 +403,39 @@ void main() {
       expect((h.server.repsOf(1), h.server.weightOf(1)), (12, 40));
       expect(h.server.changes(1).single['undone'], isTrue);
       expect(await h.progression.undo(id), isFalse);
+      expect((await h.offer(heavier))!.weight, 42.5, reason: 'the tap was taken back');
       // An old copy written back by the website doesn't bring it back
       h.server.changes(1).single['undone'] = false;
       await h.load();
       expect(h.server.changes(1).single['undone'], isTrue);
+    });
+
+    test("puts back the plan's stored number, not the rounded one on the screen", () async {
+      final h = await start(FakeWger([entryJson(weight: 41)]));
+      expect(h.shown(1), (12, 40));
+      final id = await h.take([set(12, 42.5)]);
+      expect(h.server.weightOf(1), 42.5);
+      await h.progression.undo(id);
+      await h.settle();
+      expect(h.server.weightOf(1), 41);
+    });
+
+    test('sending and undoing keep the keys of a later version on the server', () async {
+      final server = withStart();
+      server.freya(1)!['pushes'] = [
+        {'id': 'p', 'rir_est': 2},
+      ];
+      final h = await start(server);
+      final id = await h.take(heavier);
+      server.changes(1).single['later'] = 1;
+      await h.load();
+      await h.progression.undo(id);
+      await h.settle();
+      expect(server.freya(1)!['pushes'], [
+        {'id': 'p', 'rir_est': 2},
+      ]);
+      expect(server.changes(1).single['later'], 1);
+      expect(server.changes(1).single['undone'], isTrue);
     });
 
     test('of a change whose sending was tried: the server is checked and put back', () async {
@@ -464,6 +510,66 @@ void main() {
       expect(h.shown(1), (12, 50));
     });
 
+    test('dismissed after one number was written: it is put back', () async {
+      final server = withStart();
+      final h = await start(server);
+      server.beforeWrite = (p, _) => p == _load ? throw http.ClientException('gone') : null;
+      final id = await h.take(heavier);
+      server
+        ..beforeWrite = null
+        ..setValue(1, 'weight_configs', 50);
+      await h.progression.send();
+      await h.settle();
+      expect((server.repsOf(1), h.progression.conflicts.length), (10, 1));
+      await h.progression.dismissConflict(id);
+      await h.settle();
+      expect((server.repsOf(1), server.weightOf(1)), (12, 50));
+    });
+
+    test('in one of two entries: dismissing puts the other back too', () async {
+      final server = FakeWger([entryJson(sets: 1), entryJson(id: 2, sets: 2)]);
+      final h = await start(server);
+      h.online(false);
+      final id = await h.take([set(12, 42.5)]);
+      server.setValue(1, 'weight_configs', 50);
+      h.online(true);
+      await h.settle();
+      expect((server.weightOf(1), server.weightOf(2)), (50, 42.5));
+      await h.progression.dismissConflict(id);
+      await h.settle();
+      expect((server.weightOf(1), server.weightOf(2)), (50, 40));
+      expect(await h.progression.undo(id), isFalse);
+    });
+
+    test(
+      'a recreated number can be used anyway; one with progression rules only dismissed',
+      () async {
+        final (h, id) = await conflict();
+        ((h.server.entry(1)['weight_configs'] as List).single as Json)['id'] = 555;
+        expect(await h.progression.overwriteConflict(id), isTrue);
+        await h.settle();
+        expect(h.progression.conflicts.single.canOverwrite, isTrue, reason: 'asks again, new row');
+        expect(await h.progression.overwriteConflict(id), isTrue);
+        await h.settle();
+        expect((h.server.repsOf(1), h.server.weightOf(1)), (10, 42.5));
+
+        SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty();
+        final server = withStart();
+        final b = await start(server);
+        b.online(false);
+        final second = await b.take(heavier);
+        final rows = server.entry(1)['weight_configs'] as List;
+        rows.add({...rows.single as Json, 'id': 777, 'iteration': 2, 'operation': '+'});
+        b.online(true);
+        await b.settle();
+        expect(b.progression.conflicts.single.canOverwrite, isFalse);
+        expect(await b.progression.overwriteConflict(second), isFalse);
+        await b.progression.dismissConflict(second);
+        await b.settle();
+        expect(b.progression.conflicts, isEmpty);
+      },
+    );
+
     test('used anyway: written, and an undo goes back to the other number', () async {
       final (h, id) = await conflict();
       await h.progression.overwriteConflict(id);
@@ -484,6 +590,58 @@ void main() {
       h.emitAuth(const AuthState());
       await h.settle();
       expect(await SharedPreferencesAsync().getKeys(), isEmpty);
+    });
+
+    test('a load that began under another account is not stored under this one', () async {
+      final server = withStart();
+      server.freya(1)!['changes'] = [
+        {
+          'id': 'a',
+          'at': '2026-04-01T18:00:00.000-03:00',
+          'routine': 7,
+          'before': {'weight': 37.5, 'reps': 12},
+          'after': {'weight': 40, 'reps': 12},
+        },
+      ];
+      final h = ProgressionHarness(server);
+      await h.settle();
+      final gate = Completer<void>();
+      server.duringRead = () => gate.future;
+      final slow = h.container.read(routinesRiverpodProvider.notifier).fetchAndSetRoutineFull(7);
+      await h.settle();
+      h.emitAuth(signedIn(user: 2));
+      await h.settle();
+      gate.complete();
+      await slow;
+      await h.settle();
+      expect(await SharedPreferencesAsync().getKeys(), isEmpty);
+    });
+
+    test('a queue that could not be read is not written over', () async {
+      final server = withStart();
+      final a = await start(server);
+      a.online(false);
+      await a.take(heavier);
+      a.container.dispose();
+      server.offline = false;
+      final b = ProgressionHarness(server, online: false, unreadable: true);
+      await b.settle();
+      await b.load();
+      expect(await b.offer([set(10, 45)]), isNull);
+      b.container.dispose();
+      final c = await start(server, online: false);
+      expect(await c.progression.unsentCount(), 1);
+    });
+
+    test('answering a conflict after the session ended does nothing', () async {
+      final h = await start(withStart());
+      h.online(false);
+      final id = await h.take(heavier);
+      h.emitAuth(const AuthState(sessionExpired: true));
+      await h.settle();
+      expect(await h.progression.overwriteConflict(id), isFalse);
+      await h.progression.dismissConflict(id);
+      expect(await h.progression.undo(id), isFalse);
     });
 
     test('a session that expires after a cancelled logout still keeps them', () async {
@@ -566,6 +724,147 @@ void main() {
         reason: 'deleted at the logout itself',
       );
     });
+  });
+
+  group('the history on the server', () {
+    test('an old copy written back by the website is repaired, and the start reps stay', () async {
+      final server = withStart();
+      final h = await start(server);
+      await h.take(heavier);
+      final old = Map<String, dynamic>.of(server.freya(1)!);
+      await withClock(Clock.fixed(DateTime.now().add(const Duration(days: 2))), () async {
+        await h.take([set(9, 45, session: 's2')], session: 's2');
+      });
+      expect((server.repsOf(1), server.weightOf(1)), (9, 45));
+      server.entry(1)['config'] = {'freya': old};
+      await h.load();
+      expect(server.changes(1), hasLength(2));
+      expect(server.freya(1)!['start_reps'], 8);
+    });
+
+    test('reps edited on the web are stored as the start with the next change', () async {
+      final server = withStart();
+      final h = await start(server);
+      await h.take(heavier);
+      server.setValue(1, 'repetitions_configs', 6);
+      await h.load();
+      await withClock(Clock.fixed(DateTime.now().add(const Duration(days: 2))), () async {
+        await h.take([set(5, 45, session: 's2')], session: 's2');
+      });
+      expect(server.freya(1)!['start_reps'], 6);
+    });
+
+    test('a server that does not keep it is written to once, not after every load', () async {
+      final server = withStart();
+      final h = await start(server);
+      await h.take(heavier);
+      server
+        ..writes.clear()
+        ..entry(1)['config'] = null
+        ..afterWrite = (_) => server.entry(1)['config'] = null;
+      for (var i = 0; i < 4; i++) {
+        await h.load();
+      }
+      expect(paths(server), ['slot-entry/1']);
+    });
+
+    test('a newer version, or something else in config: the numbers go, config stays', () async {
+      for (final config in <Object>[
+        'text',
+        {
+          'freya': {'v': 2, 'exercise': 4, 'start_reps': 8},
+        },
+      ]) {
+        SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty();
+        final server = FakeWger([entryJson()]);
+        final h = await start(server);
+        h.online(false);
+        await h.take([set(12, 42.5)]);
+        server.entry(1)['config'] = config;
+        h.online(true);
+        await h.settle();
+        await h.load();
+        expect(paths(server), [_load]);
+        expect(server.entry(1)['config'], config);
+      }
+    });
+  });
+
+  test('a failed change is tried again after two minutes, and a later one waits for it', () {
+    fakeAsync((time) {
+      void run() => time.elapse(const Duration(seconds: 1));
+      final server = withStart();
+      final h = ProgressionHarness(server);
+      run();
+      unawaited(h.load());
+      run();
+      server.beforeWrite = (p, _) => p == _load ? throw http.ClientException('gone') : null;
+      unawaited(h.take(heavier));
+      run();
+      time.elapse(const Duration(days: 1));
+      server
+        ..writes.clear()
+        ..beforeWrite = (_, b) => b['value'] == 42.5 ? throw http.ClientException('gone') : null;
+      unawaited(h.take([set(10, 45, session: 's2')], session: 's2'));
+      run();
+      expect(paths(server), isNot(contains(_load)), reason: '45 stands on 42.5');
+      server
+        ..beforeWrite = null
+        ..writes.clear();
+      time.elapse(const Duration(seconds: 100));
+      expect(server.weightOf(1), 40);
+      time.elapse(const Duration(seconds: 30));
+      expect(
+        [
+          for (final (p, b) in server.writes)
+            if (p == _load) b['value'],
+        ],
+        [42.5, 45],
+      );
+      h.container.dispose();
+      time.flushTimers();
+    });
+  });
+
+  test(
+    'a routine deleted meanwhile: its queue goes; a 404 while it still exists keeps it',
+    () async {
+      for (final deleted in [true, false]) {
+        SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty();
+        final server = withStart();
+        final a = await start(server);
+        a.online(false);
+        await a.take(heavier);
+        a.container.dispose();
+        server
+          ..offline = false
+          ..readStatus = deleted ? 404 : null;
+        final b = ProgressionHarness(server, online: false);
+        await b.settle();
+        b.container.listen(routinesRiverpodProvider, (_, _) {});
+        if (!deleted) {
+          await b.load();
+          server.readStatus = 404;
+        }
+        await b.settle();
+        b.online(true);
+        await b.settle();
+        expect(await b.progression.unsentCount(), deleted ? 0 : 1);
+      }
+    },
+  );
+
+  test('gym_ui off: a stored queue is neither shown nor sent', () async {
+    final server = withStart();
+    final a = await start(server);
+    a.online(false);
+    await a.take(heavier);
+    a.container.dispose();
+    server.offline = false;
+    final b = ProgressionHarness(server, started: false);
+    await b.load();
+    expect(b.shown(1), (12, 40));
+    expect(server.writes, isEmpty);
   });
 
   test('the routine editor leaves config out when it saves an exercise', () async {

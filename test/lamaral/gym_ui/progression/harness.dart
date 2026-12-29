@@ -24,6 +24,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wger/core/network/auth_notifier.dart';
 import 'package:wger/core/network/auth_state.dart';
 import 'package:wger/core/network/base_provider.dart';
@@ -34,6 +35,7 @@ import 'package:wger/features/routines/models/routine.dart';
 import 'package:wger/features/routines/providers/routines_notifier.dart';
 import 'package:wger/features/routines/providers/routines_repository.dart';
 import 'package:wger/lamaral/gym_ui/progression/progression.dart';
+import 'package:wger/lamaral/gym_ui/progression/queue.dart';
 import 'package:wger/lamaral/gym_ui/progression/rules.dart';
 
 import '../../../../test_data/routines.dart';
@@ -105,6 +107,9 @@ class FakeWger {
   List<Json> entries;
   bool offline = false;
 
+  /// Server 2.7 doesn't send `text_repr_short` yet.
+  bool shortText = false;
+
   /// Called before a PATCH is stored; may throw.
   void Function(String path, Json body)? beforeWrite;
 
@@ -114,6 +119,10 @@ class FakeWger {
   /// Runs while a GET of the structure is being answered, after its content is fixed.
   Future<void> Function()? duringRead;
   int? readStatus;
+
+  /// The next load's days are from before the last write, its structure is not.
+  bool oldDays = false;
+  Json? _oldDayData;
 
   /// "path body" of every PATCH that was stored.
   final writes = <(String, Json)>[];
@@ -140,7 +149,7 @@ class FakeWger {
         return http.Response('{}', status);
       }
       final body = jsonEncode(
-        path.endsWith('structure') ? _structure() : [_dayData()],
+        path.endsWith('structure') ? _structure() : [_days(path)],
       );
       if (path.endsWith('structure')) {
         await duringRead?.call();
@@ -152,6 +161,9 @@ class FakeWger {
     }
     final body = jsonDecode(r.body) as Json;
     beforeWrite?.call(path, body);
+    if (oldDays) {
+      _oldDayData ??= _dayData();
+    }
     final [kind, id] = path.split('/');
     if (kind == 'slot-entry') {
       entry(int.parse(id)).addAll(body);
@@ -166,6 +178,18 @@ class FakeWger {
     afterWrite?.call(path);
     return http.Response('{}', 200);
   });
+
+  Json _days(String path) {
+    final old = _oldDayData;
+    if (old == null) {
+      return _dayData();
+    }
+    if (path.endsWith('gym')) {
+      _oldDayData = null;
+      oldDays = false;
+    }
+    return old;
+  }
 
   Json get _day => {
     'id': 1,
@@ -260,8 +284,8 @@ class FakeWger {
       'rest': null,
       'max_rest': null,
       'type': e['type'],
-      'text_repr': '3 Sets, $short',
-      'text_repr_short': short,
+      'text_repr': '3 Sets, $short @ 2 RiR 120s rest',
+      if (shortText) 'text_repr_short': short,
       'comment': '',
     };
   }
@@ -299,15 +323,23 @@ AuthState signedIn({int user = 1}) => AuthState(
 
 /// The app's real routine and progression code over [FakeWger]; a second one over the same preferences is a restart.
 class ProgressionHarness {
-  ProgressionHarness(this.server, {bool online = true, AuthState? auth})
-    : _auth = _Auth(auth ?? signedIn()),
-      _network = _Network(online) {
+  ProgressionHarness(
+    this.server, {
+    bool online = true,
+    AuthState? auth,
+    bool started = true,
+    this.unreadable = false,
+  }) : _auth = _Auth(auth ?? signedIn()),
+       _network = _Network(online) {
     container = ProviderContainer.test(overrides: overrides);
     container.listen(networkStatusProvider, (_, _) {});
-    progression = container.read(freyaProgressionProvider);
+    if (started) {
+      progression = container.read(freyaProgressionProvider);
+    }
   }
 
   final FakeWger server;
+  final bool unreadable;
   final _Auth _auth;
   final _Network _network;
   late final ProviderContainer container;
@@ -322,6 +354,8 @@ class ProgressionHarness {
       networkStatusProvider.overrideWith(() => _network),
       wgerBaseProvider.overrideWithValue(_base),
       routinesRepositoryProvider.overrideWithValue(_Repo(_base, db)),
+      if (unreadable)
+        freyaProgressionStoreProvider.overrideWithValue(_Unreadable(SharedPreferencesAsync())),
       ...routineFormAmbientOverrides(
         repetitionUnits: testRepetitionUnits,
         weightUnits: testWeightUnits,
@@ -378,6 +412,13 @@ class ProgressionHarness {
     await settle();
     return id!;
   }
+}
+
+class _Unreadable extends ProgressionStore {
+  _Unreadable(super._prefs);
+
+  @override
+  Future<ProgressionData> read(String owner) async => throw StateError('locked');
 }
 
 class _Repo extends RoutinesRepository {

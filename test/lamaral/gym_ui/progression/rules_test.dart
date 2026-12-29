@@ -124,6 +124,10 @@ void main() {
     expect(offer(plan, [set(14, null)]), (14, null));
     expect(offer(plan, [set(14, 10)]), (14, null));
     expect(offer(plan, [set(12, 10)]), isNull);
+    expect(offer(entryJson(weight: 0), [set(14, 10)]), (
+      14,
+      null,
+    ), reason: 'the server shows 0 as no load');
   });
 
   test('a rep range: only the load, start at the bottom of the range', () {
@@ -162,6 +166,15 @@ void main() {
       expect(ids(plan, set(12, 25)), [1], reason: 'warm-up alone');
       expect(ids(plan, set(12, 35, entry: 4)), [4], reason: 'one load of a drop-set');
       expect(ids(plan, set(12, 42.5, entry: 5, exercise: 6)), [5], reason: 'superset');
+    });
+
+    test('a range, or another rounding step, is another target', () {
+      final plan = [
+        entryJson(reps: 8),
+        entryJson(id: 2, reps: 8, maxReps: 12),
+        entryJson(id: 3, reps: 8, weightRounding: 5),
+      ];
+      expect(ids(plan, set(10, 40)), [1]);
     });
 
     test('swapped, added or unknown: none', () {

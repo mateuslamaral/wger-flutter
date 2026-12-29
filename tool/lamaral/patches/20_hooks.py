@@ -292,8 +292,13 @@ insert_before(ROUTINES, "    hydrateSetConfigs(routine.dayData);\n",
               "    // lamaral:hooks:h14-overlay targets changed on the phone and not on the server yet\n"
               "    ref.read(freyaProgressionLinkProvider.notifier).layOver(routine);\n",
               'lamaral:hooks:h14-overlay')
+insert_before(ROUTINES, "    final routine = await repo.fetchAndSetRoutineFullServer(routineId);\n",
+              "    final freyaOwner = ref.read(freyaProgressionLinkProvider.notifier).owner; // lamaral:hooks:h14-owner\n",
+              'lamaral:hooks:h14-owner')
 insert_after(ROUTINES, "    final routine = await repo.fetchAndSetRoutineFullServer(routineId);\n",
-             "    ref.read(freyaProgressionLinkProvider.notifier).routineLoaded(routine); // lamaral:hooks:h14-loaded\n",
+             "    ref\n"
+             "        .read(freyaProgressionLinkProvider.notifier)\n"
+             "        .routineLoaded(routine, freyaOwner); // lamaral:hooks:h14-loaded\n",
              'lamaral:hooks:h14-loaded')
 # The routine editor sent back the `config` it had loaded, which could wipe a newer one. It never edits it, so it leaves
 # it out.

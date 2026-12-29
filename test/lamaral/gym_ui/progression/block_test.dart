@@ -106,18 +106,94 @@ void main() {
       expect(ProgressionBlock.merge(block([], start: null), phone).startReps, 8);
     });
 
-    test('undone on either side stays undone, also for a change still being sent', () {
+    test(
+      'keys this version does not know stay, from either side, in the block and in a change',
+      () {
+        ProgressionChange with_(Json extra) =>
+            ProgressionChange({...change('a', 1).json, ...extra});
+        final server = block(
+          [
+            with_({
+              'x': 1,
+              'both': 1,
+              'plan': {'a': 1},
+            }),
+          ],
+          extra: {
+            'pushes': [
+              {
+                'id': 'p',
+                'rir_est': 2,
+                'plan': {'a': 1},
+              },
+              {'id': 'q'},
+            ],
+            'both': 1,
+          },
+        );
+        final phone = block(
+          [
+            with_({
+              'y': 2,
+              'both': 2,
+              'plan': {'b': 2},
+            }),
+          ],
+          extra: {
+            'pushes': [
+              {
+                'id': 'p',
+                'rir_est': 3,
+                'plan': {'b': 2},
+              },
+              {'id': 'r'},
+            ],
+            'saved': {'id': 's', 'why': 'w'},
+            'both': 2,
+          },
+        );
+        final m = ProgressionBlock.merge(server, phone);
+        expect(m.json['pushes'], [
+          {'id': 'r'},
+          {
+            'id': 'p',
+            'rir_est': 2,
+            'plan': {'a': 1, 'b': 2},
+          },
+          {'id': 'q'},
+        ]);
+        expect(m.json['saved'], phone.json['saved']);
+        expect(m.json['both'], 1);
+        final c = m.changes.single.json;
+        expect((c['x'], c['y'], c['both']), (1, 2, 2), reason: "in a change the phone's wins");
+        expect(c['plan'], {'a': 1, 'b': 2});
+        // Every other write path keeps them too
+        final written = m.replace(m.changes.single.undo()).add(change('b', 2), startReps: 8);
+        expect(
+          (written.json['pushes'], written.json['saved']),
+          (m.json['pushes'], m.json['saved']),
+        );
+        expect((written.changes.first.json['x'], written.changes.first.json['y']), (1, 2));
+      },
+    );
+
+    test('undone on either side stays undone', () {
       final open = block([change('a', 1)]);
       final undone = block([change('a', 1, undone: true)]);
       for (final (server, phone) in [(open, undone), (undone, open)]) {
-        for (final mine in [
-          <String>{},
-          {'a'},
-        ]) {
-          final m = ProgressionBlock.merge(server, phone, mine: mine);
-          expect(m.changes.single.undone, isTrue);
-        }
+        expect(ProgressionBlock.merge(server, phone).changes.single.undone, isTrue);
       }
+    });
+
+    test("an older copy on the server does not bring back a change's old numbers", () {
+      final old = change('a', 1);
+      final m = ProgressionBlock.merge(
+        block([old]),
+        block([
+          old.withBefore({'weight': 50}),
+        ]),
+      );
+      expect(m.changes.single.replaced, (weight: 50, reps: 12));
     });
   });
 
@@ -140,6 +216,10 @@ void main() {
       final reps = b.historyFor(plan(reps: 9, weight: 45));
       expect(ids(reps.changes), ['a', 'b']);
       expect(reps.startReps, 9);
+    });
+
+    test('reps edited back to what they were are an edit too', () {
+      expect(b.historyFor(plan(weight: 45)).startReps, 12);
     });
 
     test('an undone change: before and after swap roles', () {

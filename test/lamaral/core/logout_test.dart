@@ -43,6 +43,11 @@ class _Asks extends RecordingModule {
 void main() {
   tearDown(() => debugFreyaModules = null);
 
+  test('the roster asks gym_ui before the watch', () {
+    final names = [for (final m in freyaModules) m.name];
+    expect(names.indexOf('watch'), lessThan(names.indexOf('gym_ui')));
+  });
+
   // The watch is before gym_ui in the roster and wipes on its yes: it must not be asked before gym_ui can say no.
   testWidgets('asks the last module first, and a no stops before the others', (tester) async {
     late BuildContext context;

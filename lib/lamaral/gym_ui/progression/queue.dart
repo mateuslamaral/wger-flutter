@@ -64,17 +64,18 @@ class ProgressionRow {
   /// A write was started: the server may have it even without a reply.
   final bool tried;
 
-  /// The server's number, when it was changed elsewhere.
+  /// The server's number, when it was changed elsewhere. Null in a conflict: there is no single number to write over.
   final num? found;
 
   ProgressionRow copyWith({
+    int? configId,
     num? oldValue,
     RowState? state,
     bool? tried,
     num? found,
   }) => ProgressionRow(
     field: field,
-    configId: configId,
+    configId: configId ?? this.configId,
     oldValue: oldValue ?? this.oldValue,
     newValue: newValue,
     state: state ?? this.state,
@@ -139,6 +140,9 @@ class ProgressionJob {
 
   bool get tried => blockTried || rows.any((r) => r.tried);
   bool get inConflict => rows.any((r) => r.state == RowState.conflict);
+
+  /// False: the plan's number is gone or has progression rules now, so the change can only be dismissed.
+  bool get canOverwrite => rows.every((r) => r.state != RowState.conflict || r.found != null);
 
   bool sameWork(ProgressionJob o) =>
       entryId == o.entryId && changeId == o.changeId && undo == o.undo;
@@ -231,6 +235,9 @@ class ProgressionData {
     ],
   );
 
+  ProgressionData withoutBlock(int entryId) =>
+      ProgressionData(jobs: jobs, blocks: [...blocks.where((b) => b.entryId != entryId)]);
+
   ProgressionData withJobs(Iterable<ProgressionJob> jobs) =>
       ProgressionData(jobs: List.unmodifiable(jobs), blocks: blocks);
 
@@ -260,9 +267,10 @@ class ProgressionStore {
 
   static String keyOf(String owner) => 'freya_progression_$owner';
 
+  /// Throws when the preferences can't be read: what is stored may still be fine and must not be written over.
   Future<ProgressionData> read(String owner) async {
+    final s = await _prefs.getString(keyOf(owner));
     try {
-      final s = await _prefs.getString(keyOf(owner));
       return s == null
           ? const ProgressionData()
           : ProgressionData.fromJson(jsonDecode(s) as Map<String, dynamic>);

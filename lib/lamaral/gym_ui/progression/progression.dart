@@ -83,6 +83,15 @@ class FreyaProgression {
   bool _disposed = false;
   bool _watchingNetwork = false;
 
+  /// False until the stored queue was read: nothing may be saved over it.
+  bool _readable = false;
+
+  /// Entries whose history was already written back once. Without a limit, a server that doesn't keep it would be
+  /// written to after every load.
+  final _repaired = <int>{};
+
+  bool get _active => _owner != null && _readable && !_disposed;
+
   FreyaProgressionLink get _link => _ref.read(freyaProgressionLinkProvider.notifier);
   ProgressionStore get _store => _ref.read(freyaProgressionStoreProvider);
 
@@ -118,6 +127,9 @@ class FreyaProgression {
     }
     final before = _owner;
     _owner = owner;
+    _link.owner = owner;
+    _readable = false;
+    _repaired.clear();
     _data = const ProgressionData();
     _reverts.clear();
     _retry?.cancel();
@@ -141,6 +153,7 @@ class FreyaProgression {
       final data = owner == null ? const ProgressionData() : await _store.read(owner);
       if (_owner == owner && !_disposed) {
         _data = data;
+        _readable = true;
       }
     } catch (e) {
       _logger.warning('stored targets not switched (${e.runtimeType})');
@@ -209,7 +222,7 @@ class FreyaProgression {
     bool added = false,
   }) async {
     await _loaded;
-    if (_owner == null || sets.isEmpty) {
+    if (!_active || sets.isEmpty) {
       return null;
     }
     final done = sets.last;
@@ -247,15 +260,16 @@ class FreyaProgression {
   bool _takenToday(ProgressionChange c, Log done) {
     final at = c.at.toLocal();
     final now = clock.now();
-    return (c.session != null && c.session == done.sessionId) ||
-        (at.year == now.year && at.month == now.month && at.day == now.day);
+    return !c.undone &&
+        ((c.session != null && c.session == done.sessionId) ||
+            (at.year == now.year && at.month == now.month && at.day == now.day));
   }
 
   /// "Usar … daqui pra frente". Returns the change's id for [undo]. Works offline: the new target shows at once and is
   /// sent later.
   Future<String?> accept(ProgressionOffer offer, {String? sessionId}) async {
     await _loaded;
-    if (_owner == null || offer.weight == null && offer.reps == null) {
+    if (!_active || offer.weight == null && offer.reps == null) {
       return null;
     }
     // A second tap on the same card
@@ -337,19 +351,18 @@ class FreyaProgression {
         clock.now().difference(last.at) < const Duration(hours: 12);
   }
 
-  /// "Desfazer", in every entry the change touched. Only the newest change of an entry can be undone; false when a
-  /// later one stands on it, or it is unknown or already undone.
+  /// "Desfazer", in every entry the change touched and where it still stands. Only an entry's newest change can be
+  /// undone; false when a later one stands on it, or it is unknown or already undone.
   Future<bool> undo(String changeId) async {
     await _loaded;
+    if (!_active) {
+      return false;
+    }
     final touched = [
       for (final b in _data.blocks)
-        if (b.block.changes.any((c) => c.id == changeId)) b,
+        if (b.block.changes.any((c) => c.id == changeId && !c.undone)) b,
     ];
-    if (_owner == null ||
-        touched.isEmpty ||
-        touched.any(
-          (b) => b.block.changes.last.id != changeId || b.block.changes.last.undone,
-        )) {
+    if (touched.isEmpty || touched.any((b) => b.block.changes.last.id != changeId)) {
       return false;
     }
     var data = _data;
@@ -359,11 +372,20 @@ class FreyaProgression {
       final apply = data.jobs.firstWhereOrNull(
         (j) => j.entryId == b.entryId && j.changeId == changeId,
       );
-      data = data.withBlock(
-        b.entryId,
-        b.routineId,
-        b.block.replace(change.undo()),
-      );
+      if (apply != null && !apply.tried) {
+        // Nothing of it ever left the phone: as if it never happened
+        final block = b.block.without({changeId});
+        data =
+            (block.changes.isEmpty
+                    ? data.withoutBlock(b.entryId)
+                    : data.withBlock(b.entryId, b.routineId, block))
+                .withJobs(data.jobs.where((j) => !identical(j, apply)));
+        reverts.add(
+          _undoJob(b, changeId, [for (final r in apply.rows.reversed) r.reversed()]),
+        );
+        continue;
+      }
+      data = data.withBlock(b.entryId, b.routineId, b.block.replace(change.undo()));
       if (apply == null) {
         // Sent: the rows are gone, the plan has the config rows' ids
         final plan = _planEntry(b.routineId, b.entryId);
@@ -374,18 +396,11 @@ class FreyaProgression {
         data = data.withJobs([...data.jobs, _undoJob(b, changeId, rows)]);
         continue;
       }
-      final back = _undoJob(b, changeId, [
-        for (final r in apply.rows.reversed) r.reversed(),
+      final back = _undoJob(b, changeId, [for (final r in apply.rows.reversed) r.reversed()]);
+      data = data.withJobs([
+        for (final j in data.jobs)
+          if (identical(j, apply)) back else j,
       ]);
-      if (apply.tried) {
-        data = data.withJobs([
-          for (final j in data.jobs)
-            if (identical(j, apply)) back else j,
-        ]);
-      } else {
-        data = data.withJobs(data.jobs.where((j) => !identical(j, apply)));
-        reverts.add(back);
-      }
     }
     _reverts.addAll(reverts);
     await _set(data);
@@ -448,13 +463,16 @@ class FreyaProgression {
 
   // --- conflicts -------------------------------------------------------------------------------------------------
 
-  /// "Usar … mesmo assim": writes over the number found on the server, which becomes what an undo goes back to.
-  Future<void> overwriteConflict(String changeId) async {
+  /// "Usar … mesmo assim": writes over the number found on the server, which becomes what an undo goes back to. False
+  /// when there is nothing to write over ([ProgressionJob.canOverwrite]).
+  Future<bool> overwriteConflict(String changeId) async {
     await _loaded;
+    final jobs = [..._data.jobs.where((j) => j.changeId == changeId && j.inConflict)];
+    if (!_active || jobs.isEmpty || jobs.any((j) => !j.canOverwrite)) {
+      return false;
+    }
     var data = _data;
-    for (final job in _data.jobs.where(
-      (j) => j.changeId == changeId && j.inConflict,
-    )) {
+    for (final job in jobs) {
       final block = data.blockOf(job.entryId, job.exerciseId);
       final change = block?.changes.firstWhereOrNull((c) => c.id == changeId);
       final found = {
@@ -482,11 +500,16 @@ class FreyaProgression {
     }
     await _set(data);
     unawaited(send());
+    return true;
   }
 
-  /// Leaves the number found on the server. What this change had already written is put back.
+  /// Leaves the number found on the server. What this change had already written is put back, also in the other entry of
+  /// an exercise the plan splits in two.
   Future<void> dismissConflict(String changeId) async {
     await _loaded;
+    if (!_active) {
+      return;
+    }
     var data = _data;
     for (final job in _data.jobs.where(
       (j) => j.changeId == changeId && j.inConflict,
@@ -520,6 +543,7 @@ class FreyaProgression {
       ]);
     }
     await _set(data);
+    await undo(changeId);
     unawaited(send());
   }
 
@@ -530,8 +554,9 @@ class FreyaProgression {
   Future<void> _onLoaded(int routineId, Map<int, PlanEntry> plan) async {
     // Before the first await: these must not touch the fresh plan
     _reverts.removeWhere((j) => j.routineId == routineId);
+    final owner = _owner;
     await _loaded;
-    if (_owner == null || _disposed) {
+    if (!_active || _owner != owner) {
       return;
     }
     var data = _data;
@@ -553,7 +578,7 @@ class FreyaProgression {
       if (!joined.sameAs(phone)) {
         data = data.withBlock(e.id, routineId, joined);
       }
-      if (!joined.sameAs(server) && _writable(e.config)) {
+      if (!joined.sameAs(server) && _writable(e.config) && _repaired.add(e.id)) {
         data = data.withJobs([
           ...data.jobs,
           ProgressionJob(
@@ -594,7 +619,7 @@ class FreyaProgression {
   Future<void> _sendAll() async {
     await _loaded;
     final owner = _owner;
-    if (_disposed || owner == null || _data.jobs.isEmpty || !_ref.read(networkStatusProvider)) {
+    if (!_active || owner == null || _data.jobs.isEmpty || !_ref.read(networkStatusProvider)) {
       return;
     }
     _retry?.cancel();
@@ -644,31 +669,44 @@ class FreyaProgression {
       try {
         // The first can be a load that started before the write and still shows the old number
         final routines = _ref.read(routinesRiverpodProvider.notifier);
-        if (_showsOld(await routines.fetchAndSetRoutineFull(id), before) && !_disposed) {
+        if (_showsOld(await routines.fetchAndSetRoutineFull(id), before) &&
+            !_disposed &&
+            _owner == owner) {
           await routines.fetchAndSetRoutineFull(id);
         }
       } catch (e) {
         _logger.fine('routine not reloaded (${e.runtimeType})');
       }
-      if (_disposed) {
+      if (_disposed || _owner != owner) {
         return;
       }
     }
   }
 
-  /// Whether [routine] still has a number that a finished one of [jobs] replaced.
+  /// Whether [routine] still has a number that a finished one of [jobs] replaced. The structure and the days are separate
+  /// requests, so one can be older than the other.
   bool _showsOld(Routine routine, List<ProgressionJob> jobs) {
     final plan = freyaPlanOf(routine);
+    final sets = [
+      for (final day in [...routine.dayData, ...routine.dayDataGym])
+        for (final slot in day.slots) ...slot.setConfigs,
+    ];
     return jobs.any((j) {
       final entry = plan[j.entryId];
       return entry != null &&
           _data.jobsOf(j.entryId).isEmpty &&
-          j.rows.any(
-            (r) => freyaSameNumber(
-              r.field == ProgressionField.weight ? entry.weight : entry.reps,
-              r.oldValue,
-            ),
-          );
+          j.rows.any((r) {
+            final weight = r.field == ProgressionField.weight;
+            final rounding = weight ? entry.weightRounding : entry.repsRounding;
+            final old = freyaServerRound(r.oldValue, rounding);
+            return freyaSameNumber(weight ? entry.weight : entry.reps, r.oldValue) ||
+                !freyaSameNumber(old, freyaServerRound(r.newValue, rounding)) &&
+                    sets.any(
+                      (s) =>
+                          s.slotEntryId == j.entryId &&
+                          freyaSameNumber(weight ? s.weight : s.repetitions, old),
+                    );
+          });
     });
   }
 
@@ -709,19 +747,13 @@ class FreyaProgression {
     final phone = _data.blockOf(job.entryId, job.exerciseId);
     final server = ProgressionBlock.read(entry.config, entry.exerciseId);
     if (phone != null && !(server?.newer ?? false) && _writable(entry.config)) {
-      final mine = {for (final j in _data.jobsOf(job.entryId)) ?j.changeId};
-      // Before this change arrived, the plan still shows an edit made outside Freya
-      final arrived = server?.changes.any((c) => mine.contains(c.id)) ?? false;
-      final block = server == null
-          ? phone
-          : ProgressionBlock.merge(
-              server,
-              phone,
-              mine: mine,
-              startReps: arrived || job.rows.any((r) => r.state == RowState.sent)
-                  ? null
-                  : server.historyFor(entry).startReps,
-            );
+      var block = server == null ? phone : ProgressionBlock.merge(server, phone);
+      if (server != null && !job.rows.any((r) => r.state == RowState.sent)) {
+        // The plan as it was before what is waiting: does it show reps edited outside Freya?
+        final waiting = {for (final j in _data.jobsOf(job.entryId)) ?j.changeId};
+        final start = block.without(waiting).historyFor(entry).startReps;
+        block = ProgressionBlock.merge(server, phone, startReps: start);
+      }
       if (!block.sameAs(phone)) {
         await _set(_data.withBlock(job.entryId, job.routineId, block));
       }
@@ -781,6 +813,10 @@ class FreyaProgression {
     }
     return e.plain && sameConfig && freyaSameNumber(now, r.oldValue)
         ? r.copyWith(state: RowState.waiting)
-        : r.copyWith(state: RowState.conflict, found: now);
+        : r.copyWith(
+            state: RowState.conflict,
+            configId: weight ? e.weightConfigId : e.repsConfigId,
+            found: e.plain ? now : null,
+          );
   }
 }

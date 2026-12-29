@@ -134,29 +134,26 @@ class ProgressionBlock {
       if (c.id == change.id) change else c,
   ], startReps);
 
+  ProgressionBlock without(Set<String> ids) =>
+      _with(changes.where((c) => !ids.contains(c.id)), startReps);
+
   bool sameAs(ProgressionBlock? other) =>
       other != null && const DeepCollectionEquality().equals(json, other.json);
 
-  /// Joins the server's block and the phone's copy by change id. The server's other keys win, an undo on either side
-  /// stays, and [mine] (ids still being sent) are taken from the phone. [startReps] replaces the server's when the
-  /// plan's reps were edited outside Freya.
-  static ProgressionBlock merge(
-    ProgressionBlock server,
-    ProgressionBlock phone, {
-    Set<String> mine = const {},
-    num? startReps,
-  }) {
+  /// Joins the server's block and the phone's copy. Changes are joined by id: the phone's version wins, because the
+  /// server can hold an older copy, and an undo on either side stays. For everything else the server wins, and what only
+  /// one side has is kept at every level (keys of a later version too). [startReps] replaces the server's when the plan's
+  /// reps were edited outside Freya.
+  static ProgressionBlock merge(ProgressionBlock server, ProgressionBlock phone, {num? startReps}) {
     final byId = {for (final c in server.changes) c.id: c};
     for (final c in phone.changes) {
       final other = byId[c.id];
-      byId[c.id] = other == null || mine.contains(c.id)
-          ? (other?.undone ?? false ? c.undo() : c)
-          : (c.undone && !other.undone ? other.undo() : other);
+      final joined = other == null ? c : ProgressionChange(_join(c.json, other.json));
+      byId[c.id] = other != null && other.undone ? joined.undo() : joined;
     }
-    return server._with(
-      byId.values,
-      startReps ?? server.startReps ?? phone.startReps,
-    );
+    return ProgressionBlock(
+      _join(server.json, phone.json),
+    )._with(byId.values, startReps ?? server.startReps ?? phone.startReps);
   }
 
   /// The history that counts for [plan], and its start reps. Compares only the newest change of this routine with the
@@ -184,9 +181,32 @@ class ProgressionBlock {
     if (matches(newest.replaced)) {
       return (changes: own.sublist(0, own.length - 1), startReps: startReps);
     }
-    final repsEdited =
-        !freyaSameNumber(plan.reps, newest.now.reps) &&
-        !freyaSameNumber(plan.reps, newest.replaced.reps);
+    final repsEdited = !freyaSameNumber(plan.reps, newest.now.reps);
     return (changes: own, startReps: repsEdited ? plan.shownReps : startReps);
   }
+}
+
+/// Everything of both; where they differ, [first] wins. Lists of objects with an `id` are joined by it.
+Map<String, dynamic> _join(Map<String, dynamic> first, Map<String, dynamic> second) => {
+  ...second,
+  for (final MapEntry(:key, :value) in first.entries) key: _joinValue(value, second[key]),
+};
+
+Object? _joinValue(Object? a, Object? b) {
+  if (a is Map<String, dynamic> && b is Map<String, dynamic>) {
+    return _join(a, b);
+  }
+  bool withIds(Object? l) =>
+      l is List && l.every((x) => x is Map<String, dynamic> && x['id'] != null);
+  if (!withIds(a) || !withIds(b)) {
+    return a;
+  }
+  final mine = (a! as List<dynamic>).cast<Map<String, dynamic>>();
+  final theirs = {for (final x in (b! as List<dynamic>).cast<Map<String, dynamic>>()) x['id']: x};
+  final ids = {for (final x in mine) x['id']};
+  return [
+    for (final x in theirs.values)
+      if (!ids.contains(x['id'])) x,
+    for (final x in mine) _join(x, theirs[x['id']] ?? const {}),
+  ];
 }

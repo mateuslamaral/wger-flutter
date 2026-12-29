@@ -20,12 +20,15 @@
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:logging/logging.dart';
 import 'package:wger/features/routines/models/day_data.dart';
 import 'package:wger/features/routines/models/routine.dart';
 import 'package:wger/features/routines/models/slot_entry.dart';
 import 'package:wger/lamaral/gym_ui/progression/queue.dart';
 import 'package:wger/lamaral/gym_ui/progression/repository.dart' show freyaPlanOf;
 import 'package:wger/lamaral/gym_ui/progression/rules.dart';
+
+final _logger = Logger('Freya.progression');
 
 /// The targets the server doesn't have yet, laid over every routine the app loads (hook H14 in routines_notifier.dart),
 /// so gym mode, a refetch, a restart and the watch's copy all see the same target. Empty while gym_ui is off: only
@@ -44,16 +47,19 @@ class FreyaProgressionLink extends Notifier<ProgressionOverlay> {
   /// FreyaProgression's listener for a full, successful load, before anything is laid over it.
   void Function(int routineId, Map<int, PlanEntry> plan)? onLoaded;
 
+  /// The signed-in account's tag; a load that began under another one is not reported.
+  String? owner;
+
   @override
   ProgressionOverlay build() => const ProgressionOverlay();
 
   void publish(ProgressionOverlay overlay) => state = overlay;
 
-  /// Hook H14: the server's answer, untouched.
-  void routineLoaded(Routine routine) {
+  /// Hook H14: the server's answer, untouched. [startedBy] is [owner] from before the request.
+  void routineLoaded(Routine routine, String? startedBy) => _guarded(() {
     final id = routine.id;
     final listener = onLoaded;
-    if (id == null || listener == null) {
+    if (id == null || listener == null || startedBy != owner) {
       return;
     }
     if (state.reverts.any((j) => j.routineId == id)) {
@@ -63,15 +69,24 @@ class FreyaProgressionLink extends Notifier<ProgressionOverlay> {
       );
     }
     listener(id, freyaPlanOf(routine));
-  }
+  });
 
   /// Hook H14: lays the waiting targets over [routine]. Safe to repeat: a number is only replaced where the plan still
   /// has the old one. A change that met another number on the server waits for his answer: the server's plan shows.
-  void layOver(Routine routine) {
+  void layOver(Routine routine) => _guarded(() {
     for (final job in [...state.reverts, ...state.jobs]) {
       if (job.routineId == routine.id && !job.inConflict) {
         _layOver(routine, job);
       }
+    }
+  });
+
+  /// A fault here must never keep the app from loading a routine.
+  void _guarded(void Function() run) {
+    try {
+      run();
+    } catch (e) {
+      _logger.warning('targets not laid over the routine (${e.runtimeType})');
     }
   }
 }
@@ -120,20 +135,20 @@ void _showIn(DayData data, int entryId, bool weight, num value) {
       } else {
         set.repetitions = freyaServerRound(value, set.repetitionsRounding);
       }
-      // The server's words for the set ("8 × 60 kg"), shown where the app has no numbers of its own
-      final short = set.textReprShort;
-      if (short == null) {
-        continue;
-      }
-      final parts = short.split(' × ');
-      final i = weight ? parts.length - 1 : 0;
-      parts[i] = parts[i].replaceFirst(
-        _number,
-        '${weight ? set.weight : set.repetitions}',
-      );
-      final text = parts.join(' × ');
-      set.textRepr = set.textRepr.replaceFirst(short, text);
-      set.textReprShort = text;
+      final shown = weight ? set.weight! : set.repetitions!;
+      set.textRepr = _reword(set.textRepr, weight, shown);
+      set.textReprShort = set.textReprShort == null
+          ? null
+          : _reword(set.textReprShort!, weight, shown);
     }
   }
+}
+
+/// The server's words for a set with another number: "3 Sets, 8 × 60 kg @ 2 RiR 120s rest". The app shows them where it
+/// has no numbers of its own.
+String _reword(String text, bool weight, num value) {
+  final start = RegExp(r'^\d[\d-]* [^,×]+, ').firstMatch(text)?.end ?? 0;
+  final times = text.indexOf(' × ', start);
+  final from = weight && times >= 0 ? times + 3 : start;
+  return text.substring(0, from) + text.substring(from).replaceFirst(_number, '$value');
 }
