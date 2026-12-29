@@ -10,6 +10,11 @@ GYM=lib/features/routines/widgets/gym_mode/gym_mode.dart
 START=lib/features/routines/widgets/gym_mode/start_page.dart
 NAV=lib/features/routines/widgets/gym_mode/navigation.dart
 
+DASH=lib/core/dashboard.dart
+CAL=lib/core/widgets/dashboard/calendar.dart
+BAR=lib/core/widgets/app_bar.dart
+TABS=lib/core/home_tabs_screen.dart
+
 state=$(grep -E '^gym_ui=' tool/lamaral/features.conf | cut -d= -f2 || true)
 case "$state" in
   on)
@@ -21,9 +26,14 @@ case "$state" in
     grep -q '_showOptions = widget.open' "$START" || fail "U7 the settings sheet would open folded"
     [ "$(grep -c 'lamaral:gym_ui:nav-' "$NAV")" = 4 ] || fail "U2 expected 4 named gym navigation buttons"
     grep -q 'lamaral:gym_ui:progress' "$NAV" || fail "U2 progress button missing"
+    [ "$(grep -c 'freyaFirstGymPage(ref, widget._args, initialPage)' "$GYM")" = 1 ] || fail "U8 begin hook missing or doubled in $GYM"
+    [ "$(grep -c 'freyaDashboard(visibleWidgets)' "$DASH")" = 1 ] || fail "U9 Dashboard hook missing or doubled in $DASH"
+    [ "$(grep -c 'freyaCalendarShell(body)\|return FreyaCalendarCard(' "$CAL")" = 2 ] || fail "U9 calendar hooks missing or doubled in $CAL"
+    [ "$(grep -c 'tooltip: .*lamaral:gym_ui' "$BAR")" = 2 ] || fail "U9 expected 2 named buttons in $BAR"
+    [ "$(grep -c 'freyaDashboardTitle\|alwaysShow' "$TABS")" = 2 ] || fail "U9 tab names missing in $TABS"
     ;;
   off)
-    ! grep -rq 'lamaral:gym_ui' lib/features || fail "gym_ui=off but upstream files carry gym_ui edits"
+    ! grep -rq 'lamaral:gym_ui' lib/features lib/core || fail "gym_ui=off but upstream files carry gym_ui edits"
     ;;
   *) fail "features.conf has no gym_ui=on|off" ;;
 esac
