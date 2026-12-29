@@ -29,16 +29,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:wger/core/date.dart';
+import 'package:wger/core/consts.dart';
 import 'package:wger/core/network/network_provider.dart';
 import 'package:wger/core/snackbar.dart';
 import 'package:wger/core/widgets/async_value_widget.dart';
 import 'package:wger/core/widgets/datetime_input.dart';
 import 'package:wger/core/widgets/error.dart';
 import 'package:wger/core/widgets/progress_indicator.dart';
-import 'package:wger/features/exercises/models/exercise.dart';
 import 'package:wger/features/routines/models/log.dart';
 import 'package:wger/features/routines/models/session.dart';
+import 'package:wger/features/routines/notifications/workout_notification_controller.dart';
 import 'package:wger/features/routines/providers/gym_state.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/features/routines/providers/routines_notifier.dart';
@@ -48,6 +48,7 @@ import 'package:wger/features/routines/widgets/gym_mode/workout_menu.dart';
 import 'package:wger/features/routines/widgets/logs/exercises_expansion_card.dart';
 import 'package:wger/features/routines/widgets/logs/muscle_groups.dart';
 import 'package:wger/features/trophies/models/user_trophy.dart';
+import 'package:wger/features/trophies/models/user_trophy_context_data.dart';
 import 'package:wger/features/trophies/providers/trophy_notifier.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
@@ -62,17 +63,26 @@ const _recordsRetry = Duration(seconds: 4);
 /// Below this height (an iPhone with the keyboard open) the title and the buttons scroll with the page.
 const _lowHeight = 560.0;
 
-/// More records than this are counted, not listed (the exercises below mark every one).
+/// Records of more exercises than this are counted, not listed (the exercises below mark every one).
 const _maxRecords = 3;
 
-/// The session this workout saves to; the same choice as upstream's SessionPage: a session still running wins over
-/// one of the same calendar day (a workout can cross midnight), else a new one from the start of the workout.
+/// The sessions (ids) this workout's sets are logged in.
+Set<String> _loggedIn(GymModeState gym) =>
+    gym.progress.values.where((p) => p.done).map((p) => p.loggedEntry?.sessionId).nonNulls.toSet();
+
+/// The session this workout saves to: the one its sets are logged in, else one still running (a workout can cross
+/// midnight), else, with sets done, one that ended during this workout, else a new one from the start of the workout.
+/// Unlike upstream's SessionPage never one that was over before: that is the morning's, not this workout.
 WorkoutSession freyaSessionToSave(List<WorkoutSession> sessions, GymModeState gym, DateTime now) {
   final ours = sessions.where((s) => s.routineId == gym.routine.id);
-  return ours.firstWhereOrNull(
+  final loggedIn = _loggedIn(gym);
+  return ours.where((s) => loggedIn.contains(s.id)).sortedBy((s) => s.datetimeStart).lastOrNull ??
+      ours.firstWhereOrNull(
         (s) => s.datetimeEnd == null && now.difference(s.datetimeStart) <= sessionMaxDuration,
       ) ??
-      ours.firstWhereOrNull((s) => s.datetimeStart.isSameDayAs(now)) ??
+      (gym.progress.values.any((p) => p.done)
+          ? ours.firstWhereOrNull((s) => s.datetimeEnd?.isAfter(gym.workoutStart) ?? false)
+          : null) ??
       WorkoutSession(dayId: gym.dayId, datetimeStart: gym.workoutStart, routineId: gym.routine.id);
 }
 
@@ -278,13 +288,16 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
   );
 
   /// Which of [sessions] the page saves to. One it has is kept, with its latest stored values, unless it was an
-  /// earlier, finished one of the day and this workout's own running one turns up.
+  /// earlier one and this workout's own turns up: a running one, or the one its sets are logged in.
   void _pickSession(List<WorkoutSession> sessions, GymModeState gym) {
     final old = _session;
     final found = freyaSessionToSave(sessions, gym, clock.now());
     final same = old?.id == null ? null : sessions.firstWhereOrNull((s) => s.id == old!.id);
     final running = found.id != null && found.datetimeEnd == null;
-    final next = same == null || (same.datetimeEnd != null && running) ? found : same;
+    final next =
+        same == null || (same.datetimeEnd != null && running) || _loggedIn(gym).contains(found.id)
+        ? found
+        : same;
     final edits = _editsFor(next);
     // The comment field owns its text: a new one when what it would save changed under it.
     if (old != null &&
@@ -364,9 +377,13 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
   }
 
   /// Ends the workout, as upstream's summary does.
-  void _finish() {
+  void _finish({bool saved = true}) {
     if (!mounted) {
       return;
+    }
+    if (!saved) {
+      // Left, not finished: cleared while gym mode shows, the Live Activity would say "Treino concluído".
+      ref.read(gymModeVisibleProvider.notifier).set(false);
     }
     // The page keeps what it shows while it slides away.
     setState(() => _saving = true);
@@ -428,7 +445,7 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
                       label: 'Tentar de novo',
                     ),
                     TextButton(
-                      onPressed: _saving ? null : _finish,
+                      onPressed: _saving ? null : () => _finish(saved: false),
                       child: const Text('Terminar sem salvar'),
                     ),
                   ],
@@ -530,7 +547,7 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
           // With sets logged the session exists already and has to get its end time.
           if (nothingDone)
             TextButton(
-              onPressed: _saving ? null : _finish,
+              onPressed: _saving ? null : () => _finish(saved: false),
               child: const Text('Terminar sem salvar'),
             ),
         ],
@@ -903,7 +920,7 @@ class _Numbers extends StatelessWidget {
   }
 }
 
-/// This session's personal records, the best one of each exercise.
+/// This session's personal records: all of them counted, one line per exercise with its best first.
 class _Records extends StatelessWidget {
   const _Records({required this.records, required this.logs});
 
@@ -914,20 +931,33 @@ class _Records extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = FreyaColors.of(context);
     final text = Theme.of(context).textTheme;
-    final best = [
+    final groups = [
       for (final group in records.groupListsBy((r) => r.contextData!.exerciseId).values)
-        group.reduce(
-          (a, b) => b.contextData!.oneRepMaxEstimate > a.contextData!.oneRepMaxEstimate ? b : a,
-        ),
+        group.sortedBy((r) => -r.contextData!.oneRepMaxEstimate),
     ];
-    final more = best.length - _maxRecords;
+    final more = groups.skip(_maxRecords).expand((g) => g).length;
 
-    Widget row(UserTrophy record) {
-      final data = record.contextData!;
+    String? setText(ContextData data) {
       final log =
           logs.firstWhereOrNull((l) => l.id == data.logId) ??
-          logs.firstWhereOrNull((l) => l.exerciseId == data.exerciseId);
-      final Exercise? exercise = log?.exerciseObjOrNull;
+          logs.firstWhereOrNull((l) => l.weightUnitId == data.weightUnitId);
+      return freyaSetText(
+        context,
+        data.repetitions,
+        data.weight,
+        log?.weightUnitObj?.name ?? (data.weightUnitId == WEIGHT_UNIT_LB ? 'lb' : null),
+        repUnit: freyaRepUnit(
+          logs
+              .firstWhereOrNull((l) => l.repetitionsUnitId == data.repetitionsUnitId)
+              ?.repetitionsUnitObj,
+        ),
+      );
+    }
+
+    Widget row(List<UserTrophy> group) {
+      final exercise = logs
+          .firstWhereOrNull((l) => l.exerciseId == group.first.contextData!.exerciseId)
+          ?.exerciseObjOrNull;
       return Padding(
         padding: const EdgeInsets.only(top: 4),
         child: Wrap(
@@ -941,13 +971,7 @@ class _Records extends StatelessWidget {
                 style: text.titleMedium,
               ),
             Text(
-              freyaSetText(
-                context,
-                data.repetitions,
-                data.weight,
-                log?.weightUnitObj?.name,
-                repUnit: freyaRepUnit(log?.repetitionsUnitObj),
-              )!,
+              group.map((r) => setText(r.contextData!)).nonNulls.join(' · '),
               style: freyaNumberStyle(17, color: c.label),
             ),
           ],
@@ -967,10 +991,10 @@ class _Records extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    best.length == 1 ? 'Recorde pessoal' : '${best.length} recordes pessoais',
+                    records.length == 1 ? 'Recorde pessoal' : '${records.length} recordes pessoais',
                     style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
                   ),
-                  ...best.take(_maxRecords).map(row),
+                  ...groups.take(_maxRecords).map(row),
                   if (more > 0)
                     Padding(
                       padding: const EdgeInsets.only(top: 4),

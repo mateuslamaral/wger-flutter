@@ -5,6 +5,8 @@
 import 'dart:async';
 
 import 'package:clock/clock.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart' as riverpod;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,6 +22,7 @@ import 'package:wger/features/routines/models/repetition_unit.dart';
 import 'package:wger/features/routines/models/routine.dart';
 import 'package:wger/features/routines/models/session.dart';
 import 'package:wger/features/routines/models/weight_unit.dart';
+import 'package:wger/features/routines/notifications/workout_notification_controller.dart';
 import 'package:wger/features/routines/notifications/workout_notification_service.dart';
 import 'package:wger/features/routines/providers/gym_state.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
@@ -30,10 +33,12 @@ import 'package:wger/features/routines/providers/workout_session_repository.dart
 import 'package:wger/features/routines/screens/gym_mode.dart';
 import 'package:wger/features/routines/screens/routine_screen.dart';
 import 'package:wger/features/trophies/models/user_trophy.dart';
+import 'package:wger/features/trophies/models/user_trophy_context_data.dart';
 import 'package:wger/features/trophies/providers/trophy_repository.dart';
-import 'package:wger/lamaral/feature_roster.dart';
 import 'package:wger/lamaral/gym_ui/freya_log_page.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
+import 'package:wger/lamaral/lamaral.dart';
+import 'package:wger/lamaral/live_activity/live_activity.dart';
 
 import '../../../test_data/exercises.dart';
 import '../../../test_data/routines.dart';
@@ -87,6 +92,7 @@ void main() {
     WidgetTester tester, {
     Routine? routine,
     int done = 0,
+    String? loggedIn,
     bool online = true,
     double textScale = 1,
     List<UserTrophy> Function()? trophies,
@@ -193,7 +199,11 @@ void main() {
         .where((p) => p.type == SlotPageType.log)
         .toList();
     for (final s in sets.take(done)) {
-      gym().markSlotPageAsDone(s.key, isDone: true);
+      gym().markSlotPageAsDone(
+        s.key,
+        isDone: true,
+        log: loggedIn == null ? null : makeLog(id: 'log-${s.key}', sessionId: loggedIn),
+      );
     }
     await tester.pumpAndSettle();
   }
@@ -226,10 +236,11 @@ void main() {
   WorkoutSession edited() =>
       verify(sessionRepo.editLocalDrift(captureAny)).captured.single as WorkoutSession;
 
-  void at(String what, WidgetTesterCallback body) => testWidgets(what, (tester) async {
-    now = DateTime(2021, 5, 4, 18, 54);
-    await withClock(Clock(() => now), () => body(tester));
-  });
+  void at(String what, WidgetTesterCallback body, {bool skip = false}) =>
+      testWidgets(what, (tester) async {
+        now = DateTime(2021, 5, 4, 18, 54);
+        await withClock(Clock(() => now), () => body(tester));
+      }, skip: skip);
 
   group('gym mode end page', () {
     at('one tap on Salvar treino saves the session, clears the workout and closes gym mode', (
@@ -287,7 +298,12 @@ void main() {
         impression: WorkoutImpression.bad,
         notes: 'Antigo',
       );
-      await openGym(tester, routine: routineWith(session: old));
+      await openGym(
+        tester,
+        routine: routineWith(session: old),
+        done: 1,
+        loggedIn: 's1',
+      );
       await goToEnd(tester);
       await tapVisible(tester, find.text('Horário e comentário'));
       expect(find.widgetWithText(TextFormField, 'Antigo'), findsOneWidget);
@@ -342,6 +358,99 @@ void main() {
           notes: notes,
         );
 
+    group("second workout of the day, the morning's session finished", () {
+      final morning = WorkoutSession(
+        id: 'morning',
+        routineId: 1,
+        dayId: 1,
+        datetimeStart: DateTime(2021, 5, 4, 8),
+        datetimeEnd: DateTime(2021, 5, 4, 9),
+        notes: 'De manhã',
+        logs: getTestRoutine().sessions.first.logs,
+      );
+
+      at('nothing logged: it can end without saving, and shows none of the morning', (
+        tester,
+      ) async {
+        await openGym(tester, routine: routineWith(session: morning));
+        await goToEnd(tester);
+        expect(find.text('0 kg'), findsOneWidget);
+        await tapVisible(tester, find.text('Terminar sem salvar'));
+        verifyNever(sessionRepo.addLocalDrift(any));
+        verifyNever(sessionRepo.editLocalDrift(any));
+        expect(gym().state.isInitialized, isFalse);
+      });
+
+      at('nothing logged but saved: a session of its own', (tester) async {
+        await openGym(tester, routine: routineWith(session: morning));
+        await goToEnd(tester);
+        await tapVisible(tester, find.text('Bom'));
+        await save(tester);
+        verifyNever(sessionRepo.editLocalDrift(any));
+        final saved =
+            verify(sessionRepo.addLocalDrift(captureAny)).captured.single as WorkoutSession;
+        expect(saved.impression, WorkoutImpression.good);
+        expect(saved.notes ?? '', isEmpty);
+        expect(saved.datetimeStart.isAtSameMomentAs(DateTime(2021, 5, 4, 18, 54)), isTrue);
+      });
+
+      at('sets done whose session is not here yet: still not the morning', (tester) async {
+        await openGym(tester, routine: routineWith(session: morning), done: 1);
+        await goToEnd(tester);
+        await save(tester);
+        verifyNever(sessionRepo.editLocalDrift(any));
+      });
+
+      at('sets logged into a session that has ended elsewhere: that one', (tester) async {
+        final evening = session(
+          'evening',
+          DateTime(2021, 5, 4, 18, 2),
+          end: DateTime(2021, 5, 4, 18, 50),
+        );
+        await openGym(
+          tester,
+          routine: routineWith().copyWith(sessions: [morning, evening]),
+          done: 1,
+          loggedIn: 'evening',
+        );
+        await goToEnd(tester);
+        expect(find.text('Terminar sem salvar'), findsNothing);
+        await save(tester);
+        expect(edited().id, 'evening');
+      });
+
+      at('nothing logged: not even one that ended during this workout', (tester) async {
+        final other = session(
+          'other',
+          DateTime(2021, 5, 4, 18, 2),
+          end: DateTime(2021, 5, 4, 18, 58),
+        );
+        await openGym(tester, routine: routineWith(session: other));
+        now = DateTime(2021, 5, 4, 19, 10);
+        await goToEnd(tester);
+        await save(tester);
+        verifyNever(sessionRepo.editLocalDrift(any));
+      });
+
+      at('sets logged while an older session was left running: theirs, not that one', (
+        tester,
+      ) async {
+        final forgotten = session('forgotten', DateTime(2021, 5, 4, 14));
+        final evening = session('evening', DateTime(2021, 5, 4, 18, 2));
+        await openGym(
+          tester,
+          routine: routineWith(session: forgotten),
+          done: 1,
+          loggedIn: 'evening',
+        );
+        await goToEnd(tester);
+        stream.add([forgotten, evening]);
+        await tester.pumpAndSettle();
+        await save(tester);
+        expect(edited().id, 'evening');
+      });
+    });
+
     at("second workout of the day: the running session arrives late and wins over the morning's", (
       tester,
     ) async {
@@ -355,7 +464,7 @@ void main() {
       await goToEnd(tester);
       await tapVisible(tester, find.text('Bom'));
       await tapVisible(tester, find.text('Horário e comentário'));
-      expect(find.widgetWithText(TextFormField, 'De manhã'), findsOneWidget);
+      expect(find.widgetWithText(TextFormField, 'De manhã'), findsNothing);
       stream.add([morning, session('evening', DateTime(2021, 5, 4, 18, 2))]);
       await tester.pumpAndSettle();
       expect(find.text('52 min'), findsOneWidget);
@@ -398,16 +507,19 @@ void main() {
       expect(edited().datetimeEnd!.isAtSameMomentAs(DateTime(2021, 5, 5, 0, 15)), isTrue);
     });
 
-    at('times picked for the morning session do not move to the evening one', (tester) async {
-      final morning = session('morning', DateTime(2021, 5, 4, 8), end: DateTime(2021, 5, 4, 9));
-      await openGym(tester, routine: routineWith(session: morning));
+    at('times picked for a session left running do not move to the next one', (tester) async {
+      final noon = session('noon', DateTime(2021, 5, 4, 14));
+      await openGym(tester, routine: routineWith(session: noon));
       await goToEnd(tester);
       await tapVisible(tester, find.text('Horário e comentário'));
       tester
           .widget<TimeInputWidget>(find.byKey(const ValueKey('time-start')))
           .onChanged(const TimeOfDay(hour: 7, minute: 50));
       await tester.pumpAndSettle();
-      stream.add([morning, session('evening', DateTime(2021, 5, 4, 18, 2))]);
+      stream.add([
+        noon.copyWith(datetimeEnd: DateTime(2021, 5, 4, 16)),
+        session('evening', DateTime(2021, 5, 4, 18, 2)),
+      ]);
       await tester.pumpAndSettle();
       await save(tester);
       final saved = edited();
@@ -416,13 +528,16 @@ void main() {
     });
 
     at('nor when the sets were on screen in between', (tester) async {
-      final noon = session('noon', DateTime(2021, 5, 4, 13), end: DateTime(2021, 5, 4, 16));
+      final noon = session('noon', DateTime(2021, 5, 4, 14));
       await openGym(tester, routine: routineWith(session: noon));
       await goToEnd(tester);
       await tapVisible(tester, find.text('Horário e comentário'));
       pickTime(tester, 'time-start', 14, 0);
       await tapVisible(tester, find.text('Voltar ao treino'));
-      stream.add([session('evening', DateTime(2021, 5, 4, 18, 2)), noon]);
+      stream.add([
+        session('evening', DateTime(2021, 5, 4, 18, 2)),
+        noon.copyWith(datetimeEnd: DateTime(2021, 5, 4, 16)),
+      ]);
       await tester.pumpAndSettle();
       await goToEnd(tester);
       await save(tester);
@@ -745,6 +860,135 @@ void main() {
       expect(find.text('Recorde pessoal'), findsOneWidget);
       expect(find.text('5\u00A0×\u00A0100\u00A0kg'), findsOneWidget);
     });
+
+    at('every record of this session counts, by exercise; those of others do not', (tester) async {
+      UserTrophy record(String log, num reps, num weight, {String from = 's1'}) {
+        final base = getTestPrUserTrophy(id: log.hashCode, sessionId: from, logId: log);
+        final data = base.contextData!;
+        return UserTrophy(
+          id: base.id,
+          trophy: base.trophy,
+          earnedAt: base.earnedAt,
+          progress: base.progress,
+          isNotified: true,
+          contextData: ContextData(
+            logId: log,
+            date: data.date,
+            sessionId: from,
+            exerciseId: 1,
+            repetitionsUnitId: 1,
+            repetitions: reps,
+            weightUnitId: 1,
+            weight: weight,
+            oneRepMaxEstimate: weight * (1 + reps / 30),
+          ),
+        );
+      }
+
+      await openGym(
+        tester,
+        trophies: () => [
+          record('1', 10, 80),
+          record('2', 12, 82.5),
+          record('x', 9, 99, from: 'other'),
+        ],
+      );
+      await goToEnd(tester);
+      expect(find.text('2 recordes pessoais'), findsOneWidget);
+      // One line for the exercise, the best first.
+      expect(
+        find.text('12\u00A0×\u00A082,5\u00A0kg · 10\u00A0×\u00A080\u00A0kg'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('99'), findsNothing);
+    });
+
+    for (final withLogs in [true, false]) {
+      at('pounds: the volume and the record say lb (sets here: $withLogs)', (tester) async {
+        final logs = [
+          if (withLogs)
+            for (final l in getTestRoutine().sessions.first.logs)
+              l.copyWith(weightUnitId: 2)..weightUnit = const WeightUnit(id: 2, name: 'lb'),
+        ];
+        final base = getTestPrUserTrophy(sessionId: 's1');
+        await openGym(
+          tester,
+          routine: routineWith(
+            session: session('s1', DateTime(2021, 5, 4, 18, 2)).copyWith(logs: logs),
+          ),
+          trophies: () => [
+            UserTrophy(
+              id: 1,
+              trophy: base.trophy,
+              earnedAt: base.earnedAt,
+              progress: 100,
+              isNotified: true,
+              contextData: ContextData(
+                logId: '1',
+                date: DateTime(2021, 5, 4),
+                sessionId: 's1',
+                exerciseId: 1,
+                repetitionsUnitId: 1,
+                repetitions: 5,
+                weightUnitId: 2,
+                weight: 225,
+                oneRepMaxEstimate: 262.5,
+              ),
+            ),
+          ],
+        );
+        await goToEnd(tester);
+        expect(find.text('5\u00A0×\u00A0225\u00A0lb'), findsOneWidget);
+        if (withLogs) {
+          expect(find.text('220 lb'), findsOneWidget);
+          expect(find.bySemanticsLabel(RegExp('220 libras')), findsOneWidget);
+        }
+      });
+    }
+
+    at('without an end time the duration is a dash', (tester) async {
+      await openGym(tester);
+      await goToEnd(tester);
+      expect(find.text('52 min'), findsOneWidget);
+      await tapVisible(tester, find.text('Horário e comentário'));
+      await tapVisible(tester, find.byTooltip('Limpar texto'));
+      expect(find.text('–'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('sem horário de término')), findsOneWidget);
+    });
+
+    for (final saves in [true, false]) {
+      at('Live Activity: ${saves ? 'saved is Treino concluído' : 'not saved goes at once'}', (
+        tester,
+      ) async {
+        const channel = MethodChannel(kLaChannel);
+        final calls = <MethodCall>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          return call.method == kLaMethodSync ? {'status': 'started'} : null;
+        });
+        debugFreyaModules = [const LiveActivityModule()];
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        try {
+          await openGym(tester, routine: routineWith(noSession: true));
+          container.read(workoutNotificationControllerProvider).update();
+          await goToEnd(tester);
+          expect(calls.where((c) => c.method == kLaMethodSync), isNotEmpty);
+          calls.clear();
+          if (saves) {
+            await save(tester);
+          } else {
+            await tapVisible(tester, find.text('Terminar sem salvar'));
+          }
+          final end = calls.singleWhere((c) => c.method == kLaMethodEnd).arguments as Map;
+          expect(end['reason'], saves ? kLaReasonFinished : kLaReasonAbandoned);
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+          debugFreyaModules = null;
+          FreyaWorkoutSurfaces.debugLastCreated = null;
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+        }
+      }, skip: !FreyaFeatures.liveActivity);
+    }
 
     at('records that fail to load neither block the page nor the save', (tester) async {
       await openGym(tester, trophies: () => throw Exception('server'));
