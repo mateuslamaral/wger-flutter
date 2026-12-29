@@ -387,11 +387,44 @@ Future<void> dropHeldWatchCommand(WatchLedger ledger, WatchPaths paths, WatchHel
   await ledger.dropHeldCommand(h.sessionId, h.seq);
 }
 
-/// The confirmed logout of [owner] (W-D11): its held commands and its link plans go. Returns how many held sets.
+/// The watch's queued Together commands (`cmd_inbox/`), oldest first: each one that parses goes to [route] (gym
+/// mode's handler, or [holdLateWatchCommand]); every file is deleted once handled or unreadable. Returns how many
+/// were routed. Wired in step 3.
+Future<int> drainQueuedWatchCommands(
+  WatchPaths paths,
+  Future<void> Function(WatchLinkCommand c) route,
+) async {
+  var n = 0;
+  for (final f in await watchEventFiles(paths.cmdInbox)) {
+    String? text;
+    try {
+      text = await f.readAsString();
+    } on FileSystemException {
+      text = null;
+    }
+    final c = text == null ? null : parseWatchLink(text).message;
+    if (c is WatchLinkCommand) {
+      await route(c);
+      n++;
+    } else {
+      _logger.warning('watch link: unreadable queued command dropped');
+    }
+    if (f.existsSync()) {
+      await f.delete();
+    }
+  }
+  return n;
+}
+
+/// The confirmed logout of [owner] (W-D11): its held commands and its link plans go, and every queued command not
+/// yet handled (commands carry no owner; only the signed-in account's watch sends them). Returns how many held sets.
 Future<int> wipeWatchLinkFor(WatchLedger ledger, WatchPaths paths, String owner) async {
   final held = await ledger.heldCommands(owner);
   for (final h in held) {
     await dropHeldWatchCommand(ledger, paths, h);
+  }
+  for (final f in await watchEventFiles(paths.cmdInbox)) {
+    await f.delete();
   }
   for (final f in await _planFiles(paths)) {
     final s = await readWatchLinkPlan(paths, p.basename(f.path).replaceAll('.plan.json', ''));

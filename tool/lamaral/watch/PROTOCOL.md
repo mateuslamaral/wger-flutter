@@ -171,3 +171,17 @@ Values { "reps": num | null, "weight": num | null, "rir": num | null }      // e
 → the default countdown when it is on, else no rest; never between the members of one superset round. The watch has no
 default countdown of its own (the phone will resolve it into the copy's `restSeconds`), so on the watch today the rule
 gives what `restsAfter` gave before.
+
+**Transport on the phone** (`freya_watch_plugin.swift`, `channel.dart`; dormant until step 3 wires gym mode):
+- Phone → watch: `sendLink(json)` sends `["freya": json]` by `sendMessage` and returns the watch's one-string reply,
+  or `unreachable` / `timeout` (3 s) / `badReply` / `failed` / `unavailable`. Nothing is queued: the caller resends.
+- Watch → phone, live: a `sendMessage` with exactly one `freya` string (≤ 16 KiB) goes to Dart as `linkMessage`; the
+  handler set with `onLinkMessage` answers with one string, sent back under `freya`. No engine or no handler → an
+  empty reply, which the watch counts as not delivered.
+- Watch → phone, queued: a `transferUserInfo` with exactly one `freya_cmd` string goes to `freya_watch/cmd_inbox/`
+  (same root, same backup exclusion and caps as the inbox, shape gate `v` 2 + `kind: "cmd"`) and fires
+  `commandsChanged`. `drainQueuedWatchCommands` routes each one oldest first and deletes every file. Never the
+  importer's inbox.
+- A late `log` (seq above what the phone applied, workout already ended) is held, never written by itself:
+  Revisar lists it with Manter (one new row in its workout, or that day's) and Descartar. Held sets count in the
+  Revisar number and the logout warning; the confirmed logout deletes them, their plans and the queued commands.

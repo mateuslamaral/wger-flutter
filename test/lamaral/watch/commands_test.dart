@@ -345,4 +345,39 @@ void main() {
     final p = _plan['102:1']!;
     expect(WatchSetPlan.fromJson(jsonDecode(jsonEncode(p.toJson())) as Map<String, Object?>), p);
   });
+
+  group('queued commands (cmd_inbox/, PROTOCOL §8)', () {
+    late Directory dir;
+    late WatchPaths paths;
+
+    setUp(() async {
+      dir = await Directory.systemTemp.createTemp('freya-link-');
+      paths = WatchPaths(Directory('${dir.path}/$watchDirName'));
+      await paths.ensure();
+    });
+
+    tearDown(() => dir.delete(recursive: true));
+
+    void queue(String name, String text) =>
+        File('${paths.cmdInbox.path}/$name').writeAsStringSync(text);
+
+    test('route each command oldest first, drop unreadable ones, leave the folder empty', () async {
+      queue('300-c.json', encodeWatchLink(_pause(3)));
+      queue('100-a.json', encodeWatchLink(_log(1, '102:1')));
+      queue('200-b.json', '{"v":2,"kind":"cmd"}');
+      queue('250-x.json', encodeWatchLink(const WatchLinkStatus()));
+      final routed = <int>[];
+      expect(await drainQueuedWatchCommands(paths, (c) async => routed.add(c.seq)), 2);
+      expect(routed, [1, 3]);
+      expect(paths.cmdInbox.listSync(), isEmpty);
+    });
+
+    test('the logout wipe deletes queued commands too', () async {
+      final ledger = await WatchLedger.memory();
+      queue('100-a.json', encodeWatchLink(_log(1, '102:1')));
+      await wipeWatchLinkFor(ledger, paths, _owner);
+      expect(paths.cmdInbox.listSync(), isEmpty);
+      await ledger.close();
+    });
+  });
 }
