@@ -12,6 +12,18 @@
 #
 # usage: tool/lamaral/release.sh <build-number> [--dry-run]   # build-number = YYYYMMDDnn, e.g. 2026121406
 #        tool/lamaral/release.sh <build-number> --push-only   # resume: push branch + existing tag, nothing else
+#        tool/lamaral/release.sh --unattended [--dry-run]     # nobody at the Mac (below)
+#        tool/lamaral/release.sh --check-signing              # monthly: days left of the certificate and profiles
+#
+# Unattended (plan: unattended-signing-plan.md v2; runbook: health runbooks/freya-release-signing.md §5):
+#   Settings come only from release.conf (FREYA_RELEASE_CONF, default ~/Library/Application Support/Freya/
+#   release.conf, parsed by unattended.py, never sourced): key mode with the local signing folder, and optionally the
+#   internal TestFlight group. The same variables set in the environment are refused. The build number is the next
+#   free YYYYMMDDnn (São Paulo date). Refuses unless HEAD == origin/lamaral (only reviewed code, nothing to push but
+#   the tag), on AC power, lid open, Xcode past its first launch. caffeinate keeps the Mac awake in the background.
+#   After the upload it follows the build until App Store Connect has processed it and an internal group has it.
+#   Every run ends with one status line (also in build/lamaral/status-<build>.txt): OK, or the step that failed.
+#   --check-signing reads the same release.conf and fails when the certificate or a profile has under 30 days left.
 #
 # Test hook: FREYA_RELEASE_FAIL_AT=upload makes step 6 fail before the upload runs (trap check).
 #
@@ -19,7 +31,7 @@
 #   account (default) — Xcode's signed-in Apple ID signs (cloud signing) and uploads, as for builds 02–05.
 #   key — no Xcode account needed: an Apple Distribution certificate and App Store profiles from the password
 #         manager sign an offline export, and a Developer-role App Store Connect key uploads it with altool
-#         (tool/lamaral/signing.sh; needs FREYA_SIGNING_OP_ITEM). No key material is ever kept in the repo
+#         (tool/lamaral/signing.sh; needs FREYA_SIGNING_OP_ITEM, or FREYA_SIGNING_DIR for --unattended). No key material is ever kept in the repo
 #         (release_guard.py no-asc-key + no-signing-files). Rollback = FREYA_SIGNING=account.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
@@ -27,29 +39,65 @@ cd "$(git rev-parse --show-toplevel)"
 usage() {
   echo "usage: tool/lamaral/release.sh <build-number> [--dry-run]   (build-number = YYYYMMDDnn)" >&2
   echo "       tool/lamaral/release.sh <build-number> --push-only" >&2
+  echo "       tool/lamaral/release.sh --unattended [--dry-run]" >&2
+  echo "       tool/lamaral/release.sh --check-signing" >&2
   exit 2
 }
 die() { echo "release: $*" >&2; exit 1; }
 
 [ $# -ge 1 ] || usage
-B=$1; shift
+UNATTENDED=0
 MODE=release
-case "${1:-}" in
-  '') ;;
-  --dry-run) MODE=dry ;;
-  --push-only) MODE=push ;;
-  *) usage ;;
+B=''
+case "$1" in
+  --unattended)
+    UNATTENDED=1; shift
+    case "${1:-}" in '') ;; --dry-run) MODE=dry; shift ;; *) usage ;; esac
+    [ $# -eq 0 ] || usage ;;
+  --check-signing)
+    MODE=check; shift
+    [ $# -eq 0 ] || usage ;;
+  *)
+    B=$1; shift
+    case "${1:-}" in
+      '') ;;
+      --dry-run) MODE=dry ;;
+      --push-only) MODE=push ;;
+      *) usage ;;
+    esac
+    [ $# -le 1 ] || usage
+    [[ "$B" =~ ^20[0-9]{8}$ ]] || usage ;;
 esac
-[ $# -le 1 ] || usage
-[[ "$B" =~ ^20[0-9]{8}$ ]] || usage
+
+# Unattended and the monthly check: settings from release.conf only (parsed, never sourced).
+if [ "$UNATTENDED" = 1 ] || [ "$MODE" = check ]; then
+  for v in FREYA_SIGNING FREYA_SIGNING_DIR FREYA_SIGNING_OP_ITEM FREYA_TESTFLIGHT_GROUP; do
+    [ -z "${!v:-}" ] || die "$v is set in the environment: this mode reads its settings from release.conf only"
+  done
+  CONF=${FREYA_RELEASE_CONF:-"$HOME/Library/Application Support/Freya/release.conf"}
+  conf_out=$(python3 tool/lamaral/unattended.py conf "$CONF") || die "release.conf ($CONF) is not usable (above)"
+  while IFS=$'\t' read -r k v; do
+    case "$k" in FREYA_SIGNING|FREYA_SIGNING_DIR|FREYA_TESTFLIGHT_GROUP) export "$k=$v" ;; esac
+  done <<<"$conf_out"
+fi
+if [ "$UNATTENDED" = 1 ]; then
+  git fetch -q --tags origin || die "git fetch --tags origin failed"
+  # shellcheck disable=SC2046  # one tag per word
+  B=$(python3 tool/lamaral/unattended.py next-build "$(TZ=America/Sao_Paulo date +%Y%m%d)" \
+        $(git tag -l 'lamaral-20*' | sed 's/^lamaral-//')) || die "no build number (above)"
+  echo "unattended: build number $B"
+fi
 TAG="lamaral-$B"
 SIGNING=${FREYA_SIGNING:-account}
 case "$SIGNING" in account|key) ;; *) die "FREYA_SIGNING must be 'account' or 'key', not '$SIGNING'" ;; esac
 FLUTTER=${FLUTTER:-$HOME/sdk/flutter-3.47.9/bin/flutter}
 mkdir -p build/lamaral
+STATUS_FILE="build/lamaral/status-${B:-signing-check}.txt"
+STEP=start                     # the step a failure is reported at (status line)
+STATUS_OK=''                   # the status line of a successful run, set where it ends
 
 branch=$(git rev-parse --abbrev-ref HEAD)
-[ "$branch" = lamaral ] || die "branch is '$branch', not lamaral"
+[ "$MODE" = check ] || [ "$branch" = lamaral ] || die "branch is '$branch', not lamaral"
 
 features_line() { grep -v '^#' tool/lamaral/features.conf | grep -v '^[[:space:]]*$' | paste -sd' ' -; }
 
@@ -77,7 +125,7 @@ push_and_summary() {
 TAG_SET=0
 TAG_KEEP=0
 on_exit() {
-  local rc=$?
+  local rc=$? line
   if [ "$TAG_SET" = 1 ] && [ "$rc" != 0 ]; then
     if [ "$TAG_KEEP" = 0 ]; then
       git tag -d "$TAG" >/dev/null 2>&1 || true
@@ -89,16 +137,37 @@ on_exit() {
     fi
   fi
   signing_cleanup
+  if [ "$rc" = 0 ]; then line=${STATUS_OK:-"FREYA RELEASE ${B:-signing check} OK"}
+  else line="FREYA RELEASE ${B:-signing check} FAILED at step '$STEP' (exit $rc): see the lines above and build/lamaral/"
+  fi
+  echo "$line" >"$STATUS_FILE" 2>/dev/null || true
+  echo "$line"
 }
 trap on_exit EXIT
 trap 'exit 130' INT TERM
+
+if [ "$MODE" = check ]; then
+  STEP=signing-check
+  signing_preflight
+  signing_setup
+  if [ "$SIGN_MIN_DAYS" -lt 30 ]; then
+    STEP="renewal due ($SIGN_MIN_DAYS days left)"
+    die "renew the certificate and profiles now: the soonest expires in $SIGN_MIN_DAYS days (runbook §4)"
+  fi
+  STATUS_OK="FREYA SIGNING CHECK OK: certificate and four profiles have $SIGN_MIN_DAYS or more days left"
+  exit 0
+fi
 
 if [ "$MODE" = push ]; then
   git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || die "tag $TAG does not exist locally (see runbook: confirm the build in App Store Connect, recreate the tag at HEAD, then --push-only)"
   [ "$(git rev-parse "$TAG^{commit}")" = "$(git rev-parse HEAD)" ] || die "tag $TAG does not point at HEAD"
   push_and_summary
+  STATUS_OK="FREYA RELEASE $B OK: branch and tag pushed"
   exit 0
 fi
+
+# Awake for the whole run: in the background, it ends when this script does (-w). -s holds only on AC power.
+if command -v caffeinate >/dev/null; then caffeinate -i -s -w $$ >/dev/null 2>&1 & fi
 
 # --- 1. Preconditions -------------------------------------------------------------------------------------------------
 # Capture first: `cmd | grep -q` under pipefail fails when grep exits early (SIGPIPE to cmd).
@@ -115,7 +184,21 @@ highest=$(git tag -l 'lamaral-20*' | sed 's/^lamaral-//' | grep -E '^[0-9]{10}$'
 [ -z "$highest" ] || [ "$B" -gt "$highest" ] || die "build $B is not greater than the highest tag (lamaral-$highest)"
 git fetch -q origin lamaral || die "git fetch origin lamaral failed"
 git merge-base --is-ancestor origin/lamaral HEAD || die "origin/lamaral is not an ancestor of HEAD (diverged)"
-python3 tool/lamaral/release_guard.py no-asc-key tool/lamaral/*.sh tool/lamaral/signing.py tool/lamaral/watch/*.sh \
+if [ "$UNATTENDED" = 1 ]; then
+  STEP=unattended-checks
+  # Only reviewed code: exactly origin/lamaral, so the push afterwards carries the tag and nothing else.
+  [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/lamaral)" ] \
+    || die "unattended releases build origin/lamaral exactly; HEAD is $(git rev-parse --short HEAD), origin/lamaral is $(git rev-parse --short origin/lamaral)"
+  signing_unattended_ok || die "unattended releases sign from the local folder only (release.conf)"
+  pm=$(pmset -g batt 2>/dev/null || true)
+  python3 tool/lamaral/unattended.py power <<<"$pm" || die "not on AC power (above)"
+  lid=$(ioreg -r -k AppleClamshellState -d 1 2>/dev/null || true)
+  python3 tool/lamaral/unattended.py lid <<<"$lid" || die "lid closed (above)"
+  xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1 \
+    || die "Xcode needs its first launch after an update: Mateus runs 'xcodebuild -runFirstLaunch' (admin password)"
+fi
+STEP=preconditions
+python3 tool/lamaral/release_guard.py no-asc-key tool/lamaral/*.sh tool/lamaral/signing.py tool/lamaral/asc_status.py tool/lamaral/unattended.py tool/lamaral/watch/*.sh \
   tool/lamaral/watch/*.plist || die "literal App Store Connect key material in the release tooling (W-F10)"
 # ITMS-90626 (build 2026122801 was refused after upload): App Intent texts must not name Apple's brands. Our sources
 # first, before anything is built; the compiled metadata again after the archive (step 4).
@@ -135,6 +218,7 @@ xv=$(xcodebuild -version 2>/dev/null || true)
 prev_tag=${highest:+lamaral-$highest}
 if [ -n "$prev_tag" ] && git show "$prev_tag:tool/lamaral/features.conf" 2>/dev/null | grep -qx 'watch=on' \
    && ! grep -qx 'watch=on' tool/lamaral/features.conf; then
+  [ "$UNATTENDED" = 0 ] || die "watch goes on → off versus $prev_tag: that needs Mateus at the Mac (plan §14), not an unattended run"
   echo "WARNING: watch goes on → off versus $prev_tag. Tap 'Desligar relógio' in the installed build first; the watch"
   echo "         must show 0 pending (plan §14). Type 'off' to continue:"
   read -r answer || die "watch on → off needs confirmation (no tty)"
@@ -142,6 +226,7 @@ if [ -n "$prev_tag" ] && git show "$prev_tag:tool/lamaral/features.conf" 2>/dev/
 fi
 
 # --- 2. Apply + tests (includes the leak guard on HEAD), then the strict guard ---------------------------------------
+STEP=tests
 tool/lamaral/test.sh all 2>&1 | tee "build/lamaral/release-$B-tests.log"
 MANIFEST=(ios/Runner.xcodeproj/project.pbxproj ios/Runner/Info.plist ios/fastlane/Appfile
           ios/Runner/Assets.xcassets/AppIcon.appiconset)
@@ -165,8 +250,14 @@ drift_check() { python3 tool/lamaral/manifest.py check "$HASHES" || die "patched
 # account: `flutter build ipa` archives and exports with automatic signing (Xcode account). key: flutter only writes
 # the Xcode config; xcodebuild archives with manual signing (temp keychain identity + App Store profiles, no
 # -allowProvisioningUpdates), and the IPA comes from the offline export in step 4b. Kept bash 3.2 compatible (while-read loops).
-# Signing needs the unlocked screen (Xcode's sign-in, 1Password): stop now rather than after the archive.
-python3 tool/lamaral/release_guard.py screen-lock || die "screen locked before signing (above); nothing was built"
+# Signing needs the unlocked screen for Xcode's sign-in (account) and for 1Password's Touch ID (key from the item):
+# stop now rather than after the archive. Key mode from the local folder needs nobody at the Mac.
+STEP=signing
+if [ "$SIGNING" = key ] && signing_unattended_ok; then
+  echo "signing: local folder; screen at signing: $(python3 tool/lamaral/release_guard.py screen-state)"
+else
+  python3 tool/lamaral/release_guard.py screen-lock || die "screen locked before signing (above); nothing was built"
+fi
 PHONE_SIGN_ARGS=()
 WATCH_SIGN_ARGS=(-allowProvisioningUpdates)
 if [ "$SIGNING" = key ]; then
@@ -176,6 +267,7 @@ if [ "$SIGNING" = key ]; then
   while IFS= read -r l; do WATCH_SIGN_ARGS+=("$l"); done < <(signing_archive_args watch)
 fi
 drift_check "before flutter build ipa"
+STEP=build
 rm -rf build/ios/ipa build/ios/archive     # R1: nothing from an earlier build can pass as this one's
 BUILD_START=$(date +%s)
 BUILD_LOG="build/lamaral/build-$B.log"
@@ -216,6 +308,7 @@ PY
 }
 
 # --- 4. Archive checks ------------------------------------------------------------------------------------------------
+STEP=archive-checks
 PB=/usr/libexec/PlistBuddy
 APP=build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app
 EXT="$APP/PlugIns/WgerRestWidget.appex"
@@ -278,6 +371,7 @@ echo "archive checks OK"
 
 # --- 4b. Key mode: offline export, then check what will be uploaded ---------------------------------------------------
 if [ "$SIGNING" = key ]; then
+  STEP='export'
   EXPORT_LOG="build/lamaral/export-$B.log"
   xcodebuild -exportArchive -archivePath build/ios/archive/Runner.xcarchive \
     -exportOptionsPlist "$SIGN_WORK/ExportOptions.plist" -exportPath "$SIGN_WORK/export" 2>&1 | tee "$EXPORT_LOG" \
@@ -319,6 +413,7 @@ PY
 fi
 
 # --- 5. Tag locally (before upload) -----------------------------------------------------------------------------------
+STEP=tag
 UPSTREAM_REF=${FREYA_UPSTREAM_REF:-upstream/master}
 base=$(git merge-base HEAD "$UPSTREAM_REF") || die "no merge-base with $UPSTREAM_REF"
 git tag -a "$TAG" -m "Freya build $B · features: $(features_line) · base ${base:0:8} ($UPSTREAM_REF) · HEAD $(git rev-parse --short HEAD)"
@@ -326,7 +421,9 @@ TAG_SET=1
 echo "tagged $TAG (local)"
 
 if [ "$MODE" = dry ]; then
+  STEP=validate
   if [ "$SIGNING" = key ]; then
+    echo "screen at validation: $(python3 tool/lamaral/release_guard.py screen-state)"
     # Proves the key and the signed IPA without creating a build: altool validation, no upload.
     signing_altool --validate-app "$UPLOAD_IPA" "build/lamaral/validate-$B.log" \
       || die "validation failed: $(signing_refusal_hint "build/lamaral/validate-$B.log") (log: build/lamaral/validate-$B.log)"
@@ -338,12 +435,15 @@ if [ "$MODE" = dry ]; then
   git tag -d "$TAG" >/dev/null
   TAG_SET=0
   echo "dry run OK: local tag $TAG removed, nothing uploaded or pushed"
+  STATUS_OK="FREYA RELEASE $B DRY RUN OK: built, signed$([ "$SIGNING" = key ] && echo ' and validated'), nothing uploaded"
   exit 0
 fi
 
 # --- 6. Upload --------------------------------------------------------------------------------------------------------
+STEP=upload
 [ "${FREYA_RELEASE_FAIL_AT:-}" != upload ] || false   # test hook (trap check)
 if [ "$SIGNING" = key ]; then
+  echo "screen at upload: $(python3 tool/lamaral/release_guard.py screen-state)"
   UPLOAD_LOG="build/lamaral/upload-$B.log"
   TAG_KEEP=1                   # upload starts now: a failure from here on may still have delivered the build
   if ! signing_altool --upload-package "$UPLOAD_IPA" "$UPLOAD_LOG"; then
@@ -354,7 +454,13 @@ if [ "$SIGNING" = key ]; then
     die "altool upload failed (log: $UPLOAD_LOG)"
   fi
   echo "uploaded build $B (key)"
+  STEP=push
   push_and_summary
+  TAG_SET=0                    # branch and tag are pushed: nothing to undo from here on
+  # Uploaded is not delivered: Apple can still refuse the build (2026122801). Follow it to processed + internal group.
+  STEP=processing
+  signing_asc_wait "$B" || die "build $B is uploaded and pushed, but App Store Connect did not finish it (above)"
+  STATUS_OK="FREYA RELEASE $B OK: uploaded, processed by Apple, in the internal TestFlight group"
   exit 0
 fi
 WORK=$(mktemp -d -t freya-release)
@@ -389,4 +495,6 @@ fi
 echo "uploaded build $B"
 
 # --- 7 + 8. Push, summary ---------------------------------------------------------------------------------------------
+STEP=push
 push_and_summary
+STATUS_OK="FREYA RELEASE $B OK: uploaded (account mode: App Store Connect processing not followed)"

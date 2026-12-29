@@ -1,14 +1,21 @@
 # shellcheck shell=bash
 # Freya FREYA_SIGNING=key: sign and upload without the Xcode-signed-in account. Sourced by tool/lamaral/release.sh.
 #
-# Everything comes from ONE password-manager item, named by FREYA_SIGNING_OP_ITEM=op://<vault>/<item> (set in the
-# shell; the name is not kept in this public repo). Fields: asc-key-id, asc-issuer-id, asc-app-id (the app's
-# numeric Apple ID in App Store Connect, not secret), p12-password. Files:
-# AuthKey.p8, distribution.p12 and <bundle-id>.mobileprovision for each bundle in SIGN_BUNDLES.
+# Everything comes from ONE source, with the same field names (fields: asc-key-id, asc-issuer-id, asc-app-id = the
+# app's numeric Apple ID in App Store Connect, not secret, p12-password; files: AuthKey.p8, distribution.p12 and
+# <bundle-id>.mobileprovision for each bundle in SIGN_BUNDLES):
+#   FREYA_SIGNING_OP_ITEM=op://<vault>/<item>  the password-manager item (1Password asks for Touch ID: someone at the
+#                                              Mac, screen unlocked)
+#   FREYA_SIGNING_DIR=<absolute folder>        the local copy of that item, one 0600 file per field in a 0700 folder
+#                                              excluded from Time Machine, filled by tool/lamaral/signing-fill.sh;
+#                                              needs nobody at the Mac (release.sh --unattended reads it from
+#                                              release.conf). This script only COPIES from it, never writes or deletes
+#                                              there.
+# Exactly one of the two is set. Names and paths are set outside this public repo.
 # The role of the key is Developer (uploads to TestFlight; it cannot add external testers or release).
 #
-# Secret handling: `op read --out-file` writes each file straight into a fresh 0700 temp folder (0600 files), so no
-# secret passes through stdout or a pipe. The .p12 goes into a fresh temporary keychain, created for this run only
+# Secret handling: each file goes straight into a fresh 0700 temp folder (0600 files), by `op read --out-file` or by
+# a copy from the folder, so no secret passes through stdout or a pipe. The .p12 goes into a fresh temporary keychain, created for this run only
 # and deleted at exit with the folder, whatever happens (signing_cleanup, called from release.sh's EXIT trap). The
 # .p12 file is removed right after the import. The key ID and issuer ID are not secret; the .p8 is.
 # Known exposure: `security import -P` takes the .p12 password in argv for the duration of that one command.
@@ -26,13 +33,37 @@ SIGN_KC_OLD=()
 SIGN_INSTALLED=()
 SIGN_SHA1=''                       # the Apple Distribution identity, by fingerprint (unambiguous)
 SIGN_PROFILES=()                   # "<bundle-id>=<profile-uuid>", in SIGN_BUNDLES order
+SIGN_SOURCE=''                     # op | dir (signing_source_check)
+SIGN_MIN_DAYS=''                   # fewest days left of the certificate and the four profiles (signing_setup)
 
 signing_die() { echo "release (signing): $*" >&2; exit 1; }
 
+# Which source, and is it usable? Sets SIGN_SOURCE. The folder is checked by names, owners and modes only.
+signing_source_check() {
+  if [ -n "${FREYA_SIGNING_DIR:-}" ]; then
+    [ -z "${FREYA_SIGNING_OP_ITEM:-}" ] || signing_die "set FREYA_SIGNING_DIR or FREYA_SIGNING_OP_ITEM, not both"
+    python3 tool/lamaral/signing.py check-dir "$FREYA_SIGNING_DIR" "${SIGN_BUNDLES[@]}" \
+      || signing_die "the signing folder is not usable (above; refill it with tool/lamaral/signing-fill.sh)"
+    if [ "$(uname -s)" = Darwin ]; then
+      local tm
+      tm=$(tmutil isexcluded "$FREYA_SIGNING_DIR" 2>/dev/null || true)
+      [[ "$tm" == *'[Excluded]'* ]] \
+        || signing_die "the signing folder is not excluded from Time Machine (refill it with tool/lamaral/signing-fill.sh)"
+    fi
+    SIGN_SOURCE=dir
+  else
+    [[ "${FREYA_SIGNING_OP_ITEM:-}" =~ ^op://[^/]+/[^/]+$ ]] \
+      || signing_die "set FREYA_SIGNING_DIR, or FREYA_SIGNING_OP_ITEM=op://<vault>/<item> (see the release-signing runbook)"
+    command -v op >/dev/null || signing_die "1Password CLI (op) is not installed"
+    SIGN_SOURCE=op
+  fi
+}
+
+# True when signing needs nobody at the Mac (the folder). 1Password asks for Touch ID, so op mode needs the screen.
+signing_unattended_ok() { [ -n "${FREYA_SIGNING_DIR:-}" ] && [ -z "${FREYA_SIGNING_OP_ITEM:-}" ]; }
+
 signing_preflight() {
-  [[ "${FREYA_SIGNING_OP_ITEM:-}" =~ ^op://[^/]+/[^/]+$ ]] \
-    || signing_die "FREYA_SIGNING_OP_ITEM must be op://<vault>/<item> (see the release-signing runbook)"
-  command -v op >/dev/null || signing_die "1Password CLI (op) is not installed"
+  signing_source_check
   xcrun --find altool >/dev/null 2>&1 || signing_die "xcrun altool not found"
 }
 
@@ -70,34 +101,52 @@ signing_purge_stale() {
   return 0
 }
 
-signing_op_file() { # <field> <dest>
-  op read --force --file-mode 0600 --out-file "$2" "$FREYA_SIGNING_OP_ITEM/$1" >/dev/null 2>&1 \
-    || signing_die "could not read '$1' from the signing item (1Password unlocked? field present?)"
-  [ -s "$2" ] || signing_die "'$1' is empty in the signing item"
+# One field to a 0600 file in the work folder. The folder is only read: a copy, never a move.
+signing_file() { # <field> <dest>
+  if [ "$SIGN_SOURCE" = dir ]; then
+    [ -f "$FREYA_SIGNING_DIR/$1" ] && [ ! -L "$FREYA_SIGNING_DIR/$1" ] \
+      || signing_die "'$1' is missing from the signing folder"
+    ( umask 077; cp "$FREYA_SIGNING_DIR/$1" "$2" ) || signing_die "could not copy '$1' from the signing folder"
+    chmod 600 "$2"
+  else
+    op read --force --file-mode 0600 --out-file "$2" "$FREYA_SIGNING_OP_ITEM/$1" >/dev/null 2>&1 \
+      || signing_die "could not read '$1' from the signing item (1Password unlocked? field present?)"
+  fi
+  [ -s "$2" ] || signing_die "'$1' is empty in the signing $SIGN_SOURCE"
+}
+
+# One short, non-secret-or-password field as a value (like `op read`: trailing newlines dropped).
+signing_value() { # <field>
+  if [ "$SIGN_SOURCE" = dir ]; then
+    [ -f "$FREYA_SIGNING_DIR/$1" ] && [ ! -L "$FREYA_SIGNING_DIR/$1" ] && cat "$FREYA_SIGNING_DIR/$1"
+  else
+    op read "$FREYA_SIGNING_OP_ITEM/$1" 2>/dev/null
+  fi
 }
 
 signing_setup() {
   local kcpw p12pw b f out uuid name days l
+  [ -n "$SIGN_SOURCE" ] || signing_source_check
   signing_purge_stale
   SIGN_WORK=$(mktemp -d -t freya-sign)
   chmod 700 "$SIGN_WORK"
 
   # App Store Connect key: ID + issuer (not secret, validated), .p8 to a file.
-  SIGN_KEY_ID=$(op read "$FREYA_SIGNING_OP_ITEM/asc-key-id" 2>/dev/null) || signing_die "could not read asc-key-id"
-  SIGN_ISSUER=$(op read "$FREYA_SIGNING_OP_ITEM/asc-issuer-id" 2>/dev/null) || signing_die "could not read asc-issuer-id"
+  SIGN_KEY_ID=$(signing_value asc-key-id) || signing_die "could not read asc-key-id"
+  SIGN_ISSUER=$(signing_value asc-issuer-id) || signing_die "could not read asc-issuer-id"
   [[ "$SIGN_KEY_ID" =~ ^[A-Z0-9]{10}$ ]] || signing_die "asc-key-id is not a 10-character key ID"
   [[ "$SIGN_ISSUER" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] \
     || signing_die "asc-issuer-id is not an issuer ID (UUID)"
   # altool --upload-package reads bundle ID, version and build from the IPA; without --apple-id it looks the app up
   # through the API first (probe 2026-12-18, altool 27.10.4). Passing it removes that lookup.
-  SIGN_APP_ID=$(op read "$FREYA_SIGNING_OP_ITEM/asc-app-id" 2>/dev/null) || signing_die "could not read asc-app-id"
+  SIGN_APP_ID=$(signing_value asc-app-id) || signing_die "could not read asc-app-id"
   [[ "$SIGN_APP_ID" =~ ^[0-9]{6,12}$ ]] || signing_die "asc-app-id is not a numeric App Store Connect Apple ID"
-  signing_op_file AuthKey.p8 "$SIGN_WORK/AuthKey.p8"
+  signing_file AuthKey.p8 "$SIGN_WORK/AuthKey.p8"
   head -1 "$SIGN_WORK/AuthKey.p8" | grep -q 'PRIVATE KEY-----$' || signing_die "AuthKey.p8 is not a private key file"
 
   # Fresh temporary keychain for this run only (review fix 3).
-  signing_op_file distribution.p12 "$SIGN_WORK/distribution.p12"
-  p12pw=$(op read "$FREYA_SIGNING_OP_ITEM/p12-password" 2>/dev/null) || signing_die "could not read p12-password"
+  signing_file distribution.p12 "$SIGN_WORK/distribution.p12"
+  p12pw=$(signing_value p12-password) || signing_die "could not read p12-password"
   # Search list saved BEFORE create-keychain (which adds the new keychain to it).
   while IFS= read -r l; do l=${l#*\"}; SIGN_KC_OLD+=("${l%\"*}"); done < <(security list-keychains -d user)
   [ ${#SIGN_KC_OLD[@]} -gt 0 ] || signing_die "could not read the keychain search list"
@@ -126,16 +175,18 @@ signing_setup() {
   openssl x509 -in "$SIGN_WORK/dist.pem" -outform der -out "$SIGN_WORK/dist.der"
   days=$(python3 tool/lamaral/signing.py cert-days "$SIGN_WORK/dist.pem") || signing_die "Apple Distribution certificate"
   echo "signing: Apple Distribution certificate valid for $days more days"
+  SIGN_MIN_DAYS=$days
 
   # App Store profiles: checked (bundle, team, store type, this certificate, expiry), then installed for Xcode.
   for b in "${SIGN_BUNDLES[@]}"; do
     f="$SIGN_WORK/$b.mobileprovision"
-    signing_op_file "$b.mobileprovision" "$f"
+    signing_file "$b.mobileprovision" "$f"
     signing_decode "$f" "$SIGN_WORK/$b.plist" || signing_die "cannot decode the profile for $b"
     out=$(python3 tool/lamaral/signing.py profile "$SIGN_WORK/$b.plist" "$b" "$SIGN_TEAM" \
             --cert-der "$SIGN_WORK/dist.der") || signing_die "profile for $b rejected (above)"
     IFS=$'\t' read -r uuid name days <<<"$out"
     SIGN_PROFILES+=("$b=$uuid")
+    [ "$days" -ge "$SIGN_MIN_DAYS" ] || SIGN_MIN_DAYS=$days
     while IFS= read -r l; do
       mkdir -p "$l"
       if [ ! -e "$l/$uuid.mobileprovision" ]; then
@@ -149,7 +200,7 @@ signing_setup() {
     "${SIGN_PROFILES[@]}" \
     || signing_die "export-plist"
   plutil -lint "$SIGN_WORK/ExportOptions.plist" >/dev/null || signing_die "ExportOptions.plist"
-  echo "signing: key mode ready (temporary keychain, ${#SIGN_BUNDLES[@]} App Store profiles)"
+  echo "signing: key mode ready ($SIGN_SOURCE; temporary keychain, ${#SIGN_BUNDLES[@]} App Store profiles)"
 }
 
 # Manual-signing build settings for xcodebuild archive. The projects read FREYA_PROFILE_* per target
@@ -173,6 +224,14 @@ signing_altool() { # <--upload-package|--validate-app> <ipa> <log>; returns alto
   rc=${PIPESTATUS[0]}
   set -e
   return "$rc"
+}
+
+# After an upload: wait until Apple has processed the build and an internal TestFlight group has it (asc_status.py).
+signing_asc_wait() { # <build-number>
+  local g=()
+  [ -z "${FREYA_TESTFLIGHT_GROUP:-}" ] || g=(--group "$FREYA_TESTFLIGHT_GROUP")
+  python3 tool/lamaral/asc_status.py wait --key-id "$SIGN_KEY_ID" --issuer "$SIGN_ISSUER" \
+    --p8 "$SIGN_WORK/AuthKey.p8" --app "$SIGN_APP_ID" --build "$1" ${g[@]+"${g[@]}"}
 }
 
 # Why altool stopped before any transfer, from its log: the fix differs (runbook §2).

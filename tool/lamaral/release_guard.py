@@ -35,6 +35,10 @@
       both failed exports of 2026-12-28/29) and keeps 1Password from answering in key mode. Reads the console
       session from `ioreg -n Root -d1 -a` (or <plist>, for tests). Locked: exit 1 with the reason. Unlocked: exit 0.
       Unreadable: a warning, exit 0 (the release goes on; the signing step reports its own error).
+      Key mode reading the local signing folder (FREYA_SIGNING_DIR) needs neither, so release.sh skips it there.
+  release_guard.py screen-state [--ioreg-file <plist>]
+      Prints "locked", "unlocked" or "unknown" for the release log (proof that a run signed with the screen locked).
+      Always exit 0.
 """
 from __future__ import annotations
 
@@ -318,6 +322,10 @@ def main(argv: list[str]) -> int:
             print(f"release guard: {reason}", file=sys.stderr)
             return 1
         print("IPA fresh OK")
+        return 0
+    if len(argv) in (2, 4) and argv[1] == "screen-state" and (len(argv) == 2 or argv[2] == "--ioreg-file"):
+        locked = screen_locked(Path(argv[3]).read_bytes() if len(argv) == 4 else _ioreg_root())
+        print({True: "locked", False: "unlocked", None: "unknown"}[locked])
         return 0
     if len(argv) in (2, 4) and argv[1] == "screen-lock" and (len(argv) == 2 or argv[2] == "--ioreg-file"):
         locked = screen_locked(Path(argv[3]).read_bytes() if len(argv) == 4 else _ioreg_root())

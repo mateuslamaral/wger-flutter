@@ -13,6 +13,11 @@ and the public certificate, and writes the ExportOptions plist.
       Days until the certificate's notAfter (openssl). Prints the number; warns within WARN_DAYS; exit 1 if expired.
   signing.py export-plist <out> <team-id> <identity-sha1> <bundle-id>=<profile-uuid>...
       Manual-signing ExportOptions for an offline export (destination export, that identity, those profiles).
+  signing.py check-dir <dir> <bundle-id>...
+      The local signing folder (FREYA_SIGNING_DIR): a real folder of this user, mode 0700, outside iCloud Drive and
+      Google Drive, holding exactly the item's fields as regular non-empty 0600 files of this user (no symlink, no
+      other file; Finder's .DS_Store is ignored). Reads names, sizes and modes only, never the contents.
+      Exit 1 with one line per problem.
 """
 from __future__ import annotations
 
@@ -87,6 +92,53 @@ def export_plist(team: str, identity: str, profiles: dict[str, str]) -> bytes:
     })
 
 
+VALUE_FIELDS = ("asc-key-id", "asc-issuer-id", "asc-app-id", "p12-password")
+FILE_FIELDS = ("AuthKey.p8", "distribution.p12")
+SYNCED = ("/Library/Mobile Documents/", "/Library/CloudStorage/", "/Google Drive/", "/My Drive/")
+
+
+def dir_fields(bundles: list[str]) -> list[str]:
+    return [*VALUE_FIELDS, *FILE_FIELDS, *(f"{b}.mobileprovision" for b in bundles)]
+
+
+def check_dir(path: Path, bundles: list[str], uid: int) -> list[str]:
+    """Problems with the local signing folder; empty = usable. Never opens a file."""
+    import stat
+    problems = []
+    if not path.is_absolute():
+        return [f"{path} is not an absolute path"]
+    if any(s in str(path) + "/" for s in SYNCED):
+        problems.append(f"{path} is inside a synced folder (iCloud Drive or Google Drive)")
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        return problems + [f"{path} does not exist (run tool/lamaral/signing-fill.sh)"]
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        return problems + [f"{path} is not a real folder (symlink or file)"]
+    if st.st_uid != uid:
+        problems.append(f"{path} is not owned by this user")
+    if stat.S_IMODE(st.st_mode) != 0o700:
+        problems.append(f"{path} has mode {stat.S_IMODE(st.st_mode):o}, expected 700")
+    want = dir_fields(bundles)
+    have = sorted(e.name for e in path.iterdir() if e.name != ".DS_Store")
+    for name in sorted(set(want) - set(have)):
+        problems.append(f"missing field: {name}")
+    for name in sorted(set(have) - set(want)):
+        problems.append(f"unexpected entry: {name} (the folder holds the item's fields only)")
+    for name in sorted(set(want) & set(have)):
+        fst = (path / name).lstat()
+        if not stat.S_ISREG(fst.st_mode):
+            problems.append(f"{name} is not a regular file (symlink or folder)")
+            continue
+        if fst.st_uid != uid:
+            problems.append(f"{name} is not owned by this user")
+        if stat.S_IMODE(fst.st_mode) != 0o600:
+            problems.append(f"{name} has mode {stat.S_IMODE(fst.st_mode):o}, expected 600")
+        if fst.st_size == 0:
+            problems.append(f"{name} is empty")
+    return problems
+
+
 def _opt(argv: list[str], flag: str) -> tuple[list[str], str | None]:
     if flag in argv:
         i = argv.index(flag)
@@ -133,6 +185,12 @@ def main(argv: list[str]) -> int:
             pairs[bundle] = uuid
         Path(argv[2]).write_bytes(export_plist(argv[3], argv[4], pairs))
         return 0
+    if len(argv) >= 3 and argv[1] == "check-dir":
+        import os
+        problems = check_dir(Path(argv[2]), argv[3:], os.getuid())
+        for p in problems:
+            print(f"signing folder: {p}", file=sys.stderr)
+        return 1 if problems else 0
     print(__doc__, file=sys.stderr)
     return 2
 
