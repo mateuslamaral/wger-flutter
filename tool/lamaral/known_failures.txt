@@ -87,6 +87,12 @@ test/features/routines/providers/gym_state_notifier_test.dart::GymStateNotifier.
 # 80_watch rest-alert: the countdown page no longer vibrates; gym mode's one FreyaRestAlarm does, on any page
 test/features/routines/widgets/gym_mode/timer_test.dart::Timer up-next alerts once, but not again when returning to an expired countdown::expect=Expected: an object with length of <1>
 test/features/routines/widgets/gym_mode/timer_test.dart::Timer up-next alerts again when the rest is extended after its end::expect=Expected: an object with length of <1>
+# 80_watch rest-page: a countdown reached with no rest running becomes the stored rest, which the rest getters read on any
+# page: the next page still shows it. And logging from that countdown keeps it when the saved row has no id (the mock's,
+# so a correction) and, under the test's fixed 2024 clock, the rest started at the real time is still running. A real
+# new row starts its own rest (stored_rest_test).
+test/features/routines/providers/gym_state_notifier_test.dart::GymStateNotifier.setCurrentPage, rest Other pages have no rest::expect=Expected: null
+test/features/routines/providers/gym_state_notifier_test.dart::GymStateNotifier logging and skipping logPlannedSet from the rest before the set logs the planned values::expect=Expected: DateTime:<2024-05-01 17:30:00.000Z>
 #
 # 90_gym_ui Dashboard (U9): Freya's page and calendar replace upstream's cards, so upstream's English labels are gone (a
 # workout is "Treino", its name and minutes; impression, notes and clock times are on its own page). The same cases (no
