@@ -474,3 +474,66 @@ class IntentText(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _ioreg(users) -> bytes:
+    import plistlib
+    return plistlib.dumps({"IORegistryEntryName": "Root", "IOConsoleUsers": users})
+
+
+_CONSOLE = {"kCGSSessionOnConsoleKey": True, "kCGSessionLoginDoneKey": True, "kCGSSessionUserIDKey": 501}
+
+
+class ScreenLock(unittest.TestCase):
+    """Signing needs the unlocked screen (diagnosis 2026-12-29: both 'No Accounts' exports ran with it locked)."""
+
+    def test_locked(self):
+        self.assertIs(release_guard.screen_locked(_ioreg([{**_CONSOLE, "CGSSessionScreenIsLocked": True}])), True)
+
+    def test_unlocked_key_absent_or_false(self):
+        self.assertIs(release_guard.screen_locked(_ioreg([dict(_CONSOLE)])), False)
+        self.assertIs(release_guard.screen_locked(_ioreg([{**_CONSOLE, "CGSSessionScreenIsLocked": False}])), False)
+
+    def test_only_the_console_session_counts(self):
+        other = {"kCGSSessionOnConsoleKey": False, "CGSSessionScreenIsLocked": True}
+        self.assertIs(release_guard.screen_locked(_ioreg([other, dict(_CONSOLE)])), False)
+
+    def test_unreadable(self):
+        for raw in (b"", b"not a plist", _ioreg([]), _ioreg("x"), _ioreg([{"kCGSSessionOnConsoleKey": False}]),
+                    _ioreg([dict(_CONSOLE), dict(_CONSOLE)]),
+                    _ioreg([{**_CONSOLE, "CGSSessionScreenIsLocked": "yes"}])):
+            self.assertIsNone(release_guard.screen_locked(raw), raw[:40])
+
+    def run_cli(self, raw: bytes):
+        with tempfile.NamedTemporaryFile(suffix=".plist") as f:
+            f.write(raw)
+            f.flush()
+            return subprocess.run([sys.executable, str(LAMARAL / "release_guard.py"), "screen-lock",
+                                   "--ioreg-file", f.name], capture_output=True, text=True)
+
+    def test_cli_locked_stops(self):
+        r = self.run_cli(_ioreg([{**_CONSOLE, "CGSSessionScreenIsLocked": True}]))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("screen is locked", r.stderr)
+
+    def test_cli_unlocked_goes_on(self):
+        r = self.run_cli(_ioreg([dict(_CONSOLE)]))
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("screen unlocked OK", r.stdout)
+
+    def test_cli_unreadable_warns_and_goes_on(self):
+        r = self.run_cli(b"garbage")
+        self.assertEqual(r.returncode, 0)
+        self.assertIn("WARNING: could not read whether the Mac's screen is locked", r.stderr)
+
+    def test_release_checks_before_signing_and_hints_on_no_accounts(self):
+        src = (LAMARAL / "release.sh").read_text()
+        guard = src.find('release_guard.py screen-lock || die')
+        self.assertGreaterEqual(guard, 0)
+        self.assertLess(guard, src.find("  signing_setup "))
+        self.assertLess(guard, src.find('"$FLUTTER" build ipa --release'))
+        self.assertLess(src.find("tool/lamaral/test.sh all"), guard)   # after the tests, right before signing
+        hint = src.find("lock_hint=\" The screen is locked now")
+        self.assertGreaterEqual(hint, 0)
+        self.assertLess(hint, src.find('Signing errors (No Accounts / iOS Distribution)'))
+        self.assertIn("or FREYA_SIGNING=key.$lock_hint\"", src)

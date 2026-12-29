@@ -30,10 +30,16 @@
       imports AppIntents, each string literal (titles, descriptions, parameters, display representations, dialogs,
       shortcut phrases) must not contain Apple, Siri or an Apple product/OS name as a word; for every given
       .xcstrings catalog, the localizations of those literals' keys are checked too. Exit 1 with one line per hit.
+  release_guard.py screen-lock [--ioreg-file <plist>]
+      Signing needs the Mac's screen unlocked: a locked screen hides Xcode's sign-in from xcodebuild ("No Accounts",
+      both failed exports of 2026-12-28/29) and keeps 1Password from answering in key mode. Reads the console
+      session from `ioreg -n Root -d1 -a` (or <plist>, for tests). Locked: exit 1 with the reason. Unlocked: exit 0.
+      Unreadable: a warning, exit 0 (the release goes on; the signing step reports its own error).
 """
 from __future__ import annotations
 
 import os
+import plistlib
 import re
 import subprocess
 import sys
@@ -238,6 +244,35 @@ def intent_metadata_hits(archive: Path) -> tuple[list[str], int]:
     return hits, len(files)
 
 
+SCREEN_LOCKED = ("the Mac's screen is locked: signing can't reach Xcode's sign-in (account mode) or 1Password "
+                 "(key mode). Unlock it, stay at the Mac, and run again")
+
+
+def screen_locked(ioreg_plist: bytes) -> bool | None:
+    """True = locked, False = unlocked, None = can't tell. macOS sets CGSSessionScreenIsLocked on the console
+    session while the screen is locked and leaves it out (or false) otherwise."""
+    try:
+        root = plistlib.loads(ioreg_plist)
+    except Exception:  # noqa: BLE001 - any parse failure means "can't tell"
+        return None
+    users = root.get("IOConsoleUsers") if isinstance(root, dict) else None
+    if not isinstance(users, list):
+        return None
+    console = [u for u in users if isinstance(u, dict) and u.get("kCGSSessionOnConsoleKey") is True]
+    if len(console) != 1:
+        return None
+    value = console[0].get("CGSSessionScreenIsLocked", False)
+    return value if isinstance(value, bool) else None
+
+
+def _ioreg_root() -> bytes:
+    try:
+        return subprocess.run(["ioreg", "-n", "Root", "-d1", "-a"], capture_output=True, check=True,
+                              timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return b""
+
+
 def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[1] == "no-signing-files":
         hits = signing_file_hits(_git_lines("ls-files", "-z"),
@@ -283,6 +318,16 @@ def main(argv: list[str]) -> int:
             print(f"release guard: {reason}", file=sys.stderr)
             return 1
         print("IPA fresh OK")
+        return 0
+    if len(argv) in (2, 4) and argv[1] == "screen-lock" and (len(argv) == 2 or argv[2] == "--ioreg-file"):
+        locked = screen_locked(Path(argv[3]).read_bytes() if len(argv) == 4 else _ioreg_root())
+        if locked is None:
+            print("WARNING: could not read whether the Mac's screen is locked; going on", file=sys.stderr)
+            return 0
+        if locked:
+            print(f"release guard: {SCREEN_LOCKED}", file=sys.stderr)
+            return 1
+        print("screen unlocked OK")
         return 0
     if len(argv) == 3 and argv[1] == "export-started":
         text = Path(argv[2]).read_text(errors="replace") if os.path.exists(argv[2]) else ""

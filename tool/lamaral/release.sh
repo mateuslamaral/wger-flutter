@@ -165,6 +165,8 @@ drift_check() { python3 tool/lamaral/manifest.py check "$HASHES" || die "patched
 # account: `flutter build ipa` archives and exports with automatic signing (Xcode account). key: flutter only writes
 # the Xcode config; xcodebuild archives with manual signing (temp keychain identity + App Store profiles, no
 # -allowProvisioningUpdates), and the IPA comes from the offline export in step 4b. Kept bash 3.2 compatible (while-read loops).
+# Signing needs the unlocked screen (Xcode's sign-in, 1Password): stop now rather than after the archive.
+python3 tool/lamaral/release_guard.py screen-lock || die "screen locked before signing (above); nothing was built"
 PHONE_SIGN_ARGS=()
 WATCH_SIGN_ARGS=(-allowProvisioningUpdates)
 if [ "$SIGNING" = key ]; then
@@ -230,8 +232,11 @@ check "$APP" CFBundleDisplayName Freya
 check "$APP" ITSAppUsesNonExemptEncryption false
 check "$APP" NSSupportsLiveActivities true
 if [ "$SIGNING" = account ]; then
+  lock_hint=''
+  python3 tool/lamaral/release_guard.py screen-lock >/dev/null 2>&1 \
+    || lock_hint=" The screen is locked now: that hides Xcode's sign-in, so unlock it, stay at the Mac, and run again."
   python3 tool/lamaral/release_guard.py ipa-fresh "$BUILD_LOG" build/ios/ipa/wger.ipa "$BUILD_START" \
-    || die "no fresh IPA from this build (log: $BUILD_LOG). Signing errors (No Accounts / iOS Distribution): Xcode → Settings → Accounts, or FREYA_SIGNING=key"
+    || die "no fresh IPA from this build (log: $BUILD_LOG). Signing errors (No Accounts / iOS Distribution): Xcode → Settings → Accounts, or FREYA_SIGNING=key.$lock_hint"
 else
   [ "$(stat -f %m "$APP/Info.plist")" -ge "$BUILD_START" ] || die "archive is older than this build"
 fi
