@@ -147,7 +147,7 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
       child: SizedBox.square(
         dimension: size,
         child: CustomPaint(
-          painter: _RingPainter(
+          painter: FreyaRingPainter(
             progress: progress,
             color: ringColor,
             track: c.separator.withValues(alpha: 0.8),
@@ -415,8 +415,9 @@ class _UpNextCard extends ConsumerWidget {
   }
 }
 
-class _RingPainter extends CustomPainter {
-  _RingPainter({
+/// Freya's ring: the rest page's countdown and the end page's sets.
+class FreyaRingPainter extends CustomPainter {
+  FreyaRingPainter({
     required this.progress,
     required this.color,
     required this.track,
@@ -479,6 +480,6 @@ class _RingPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_RingPainter old) =>
+  bool shouldRepaint(FreyaRingPainter old) =>
       old.progress != progress || old.color != color || old.track != track || old.glow != glow;
 }

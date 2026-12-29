@@ -44,12 +44,40 @@ test/features/measurements/widgets/entries_test.dart::A calculated category is m
 test/features/measurements/widgets/forms/category_test.dart::MeasurementCategoryForm calculations a calculation from a newer server is shown but not editable::expect=set up in a newer version of wger
 #
 # 90_gym_ui pages: Freya's log and rest pages replace upstream's LogPage/TimerWidget in gym mode, so upstream's gym-mode
-# widget tests no longer find upstream's widgets. The same gym-state paths are covered by test/lamaral/gym_ui.
-test/features/routines/screens/gym_mode_test.dart::Test the widgets on the gym mode screen::expect=Found 0 widgets with type "LogPage"
+# widget tests no longer find upstream's widgets. test/lamaral/gym_ui covers saving, moving on, resting and the end; not
+# covered there yet: swiping back to edit or add a set, the menu opening a done set, a first swipe without exercise pages.
+test/features/routines/screens/gym_mode_test.dart::Test the widgets on the gym mode screen::expect=Found 0 widgets with text "Your workout today"
 test/features/routines/screens/gym_mode_test.dart::Gym mode directional navigation the menu can open a completed slot ahead::expect=Found 0 widgets with icon "IconData(U+0E3DC)"
 test/features/routines/screens/gym_mode_test.dart::Gym mode directional navigation backward swipes reach completed slots in routine order::expect=Found 0 widgets with key [<'log-form-log:3:3'>]
 test/features/routines/screens/gym_mode_test.dart::Gym mode directional navigation swipe back to a completed exercise to edit or add a set (addSet=false)::expect=Found 0 widgets with text "Edit"
 test/features/routines/screens/gym_mode_test.dart::Gym mode directional navigation swipe back to a completed exercise to edit or add a set (addSet=true)::expect=Found 0 widgets with text "Edit"
-test/features/routines/screens/gym_mode_test.dart::the PageView follows page changes made in the gym state::expect=Found 0 widgets with type "LogPage"
-test/features/routines/screens/gym_mode_test.dart::saving a set moves on to the pause exactly once::expect=Found 0 widgets with type "LogPage"
+test/features/routines/screens/gym_mode_test.dart::the PageView follows page changes made in the gym state::expect=Found 0 widgets with icon "IconData(U+0E15F)"
+test/features/routines/screens/gym_mode_test.dart::saving a set moves on to the pause exactly once::expect=Found 0 widgets with icon "IconData(U+0E15F)"
 test/features/routines/screens/gym_mode_test.dart::fresh session with exercise pages off: first swipe to a log page does not crash::expect=Found 0 widgets with type "LogPage"
+#
+# 90_gym_ui end page: one Freya page replaces upstream's session form and summary, so "End workout" no longer opens
+# WorkoutSummary. The same cases (offline, records of this session only, records that fail to load) are covered by
+# test/lamaral/gym_ui/freya_end_page_test.dart.
+test/features/routines/screens/gym_mode_test.dart::offline summary shows the local session stats::expect=Found 0 widgets with icon "IconData(U+0E3DC)"
+test/features/routines/screens/gym_mode_test.dart::summary counts only the records of this session::expect=Found 0 widgets with icon "IconData(U+0E3DC)"
+test/features/routines/screens/gym_mode_test.dart::summary shows the stats when the trophies fail to load::expect=Found 0 widgets with icon "IconData(U+0E3DC)"
+#
+# 90_gym_ui start page: Freya's page is shown inside upstream's StartPage, without its menu and arrow icons (six of the
+# reasons above now stop there) and with the settings in a sheet instead of a row that unfolds. The keyboard case is
+# covered by test/lamaral/gym_ui/freya_start_page_test.dart.
+test/features/routines/widgets/gym_mode/start_page_test.dart::The opened options fit a short screen, e.g. with the keyboard up::expect=Found 0 widgets with key [<'gym-mode-options-tile'>]
+#
+# 20_hooks H12 (Dashboard order, Mateus 2026-12-29): the default is now today's workout first and trophies last, and an
+# order saved before is moved once. These upstream tests hard-code the old default (enum order); what each one checks
+# (a restart keeps visibility and order; a stored arrangement that is not JSON or lacks a field falls back to the
+# default; an older arrangement with missing or unknown cards is completed, missing cards visible; an edit during the load
+# lands on the stored arrangement; the drag list reorders) is tested with the new order in
+# test/lamaral/core/dashboard_order_test.dart.
+test/core/app_settings_notifier_test.dart::dashboard config initial config is default (all visible, default order)::expect=DashboardWidget:<DashboardWidget.routines> instead of DashboardWidget:<DashboardWidget.trophies>
+test/core/app_settings_notifier_test.dart::dashboard config a visibility change survives a restart::expect=DashboardWidget:<DashboardWidget.routines> instead of DashboardWidget:<DashboardWidget.trophies>
+test/core/app_settings_notifier_test.dart::dashboard config a new order survives a restart::expect=DashboardWidget:<DashboardWidget.nutrition> instead of DashboardWidget:<DashboardWidget.routines>
+test/core/app_settings_notifier_test.dart::dashboard config a stored config that is not JSON falls back to the default::expect=DashboardWidget:<DashboardWidget.routines> instead of DashboardWidget:<DashboardWidget.trophies>
+test/core/app_settings_notifier_test.dart::dashboard config a stored config that lacks a field falls back to the default::expect=DashboardWidget:<DashboardWidget.routines> instead of DashboardWidget:<DashboardWidget.trophies>
+test/core/app_settings_notifier_test.dart::dashboard config loads config from prefs when present::expect=Actual: DashboardWidget:<DashboardWidget.routines>
+test/core/app_settings_notifier_test.dart::dashboard config an edit during the load applies to the stored arrangement::expect=Actual: DashboardWidget:<DashboardWidget.calendar>
+test/features/account/widgets/settings/dashboard_visibility_test.dart::dragging reorders items::expect=Actual: DashboardWidget:<DashboardWidget.routines>

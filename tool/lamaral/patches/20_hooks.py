@@ -153,6 +153,23 @@ replace(UNREACHABLE,
         "                await ref.read(authProvider.notifier).logout();\n",
         'lamaral:hooks:h9-unreachable')
 
+# H10 — the app's sync status without errors a later sync has outlived (PowerSync 2.6.1 keeps an upload error after
+# the empty-queue retry recovers, e.g. "JWT has expired" after a token renewal). Unconditional, like H3.
+PS = 'lib/database/powersync/powersync.dart'
+insert_after(PS, "import 'package:wger/core/network/wger_base.dart';\n",
+             "import 'package:wger/lamaral/sync_status.dart'; // lamaral:hooks:h10-import\n",
+             'lamaral:hooks:h10-import')
+replace(PS,
+        "final _syncStatusInternal = StreamProvider<SyncStatus?>((ref) {\n"
+        "  return Stream.fromFuture(\n"
+        "    ref.watch(powerSyncInstanceProvider.future),\n"
+        "  ).asyncExpand<SyncStatus?>((db) => db.statusStream).startWith(null);\n",
+        "final _syncStatusInternal = StreamProvider<SyncStatus?>((ref) {\n"
+        "  // lamaral:hooks:h10 drop errors a later sync has outlived (lib/lamaral/sync_status.dart)\n"
+        "  return Stream.fromFuture(\n"
+        "    ref.watch(powerSyncInstanceProvider.future),\n"
+        "  ).asyncExpand<SyncStatus?>((db) => freyaHideOutlivedSyncErrors(db.statusStream)).startWith(null);\n",
+        'lamaral:hooks:h10')
 # H11 — the Dashboard's measurements carousel as tall as its tallest card, so no card scrolls inside the list and takes
 # its vertical drags (lib/lamaral/dashboard_fit.dart). Unconditional, like H3.
 MEAS = 'lib/core/widgets/dashboard/widgets/measurements.dart'
@@ -192,3 +209,39 @@ replace(DASH,
         "                  ),\n"
         "                )\n",
         'lamaral:hooks:h11-list')
+
+# H12 — the Dashboard order Mateus chose (2026-12-29): today's workout first, trophies last, every card still movable
+# by hand. New installs get it as the default; an order saved before is moved once (lib/lamaral/dashboard_order.dart).
+SETTINGS_NOTIFIER = 'lib/core/app_settings_notifier.dart'
+insert_after(SETTINGS_NOTIFIER, L10N_IMPORT,
+             "import 'package:wger/lamaral/dashboard_order.dart'; // lamaral:hooks:h12-import\n",
+             'lamaral:hooks:h12-import')
+replace(SETTINGS_NOTIFIER,
+        "  DashboardWidget.values.map((widget) => DashboardItem(widget)),\n",
+        "  // lamaral:hooks:h12-default today's workout first, trophies last\n"
+        "  freyaDashboardOrder(DashboardWidget.values).map((widget) => DashboardItem(widget)),\n",
+        'lamaral:hooks:h12-default')
+replace(SETTINGS_NOTIFIER,
+        "      dashboardItems: _readDashboardItems(stored),\n",
+        "      // lamaral:hooks:h12-once an order saved before Freya's is moved once, then left to the user\n"
+        "      dashboardItems: await freyaApplyDashboardOrderOnce(\n"
+        "        _prefs,\n"
+        "        stored,\n"
+        "        _readDashboardItems(stored),\n"
+        "      ),\n",
+        'lamaral:hooks:h12-once')
+# The flag comes with the settings' single read (no extra read on the Dashboard's path)
+insert_after(SETTINGS_NOTIFIER, "  PREFS_VERBOSE_LOGGING,\n",
+             "  freyaDashboardOrderAppliedKey, // lamaral:hooks:h12-key\n",
+             'lamaral:hooks:h12-key')
+# A corrupt stored arrangement falls back to the default (Freya's order), not the enum order
+replace(SETTINGS_NOTIFIER,
+        "      return DashboardWidget.values.map((w) => DashboardItem(w)).toList();\n",
+        "      return List.of(defaultDashboardItems); // lamaral:hooks:h12-fallback\n",
+        'lamaral:hooks:h12-fallback')
+# Any arrangement he saves by hand also marks the move as done, so a failed flag write at start can't move his cards
+# back once on the next start.
+insert_after(SETTINGS_NOTIFIER,
+             "    await _prefs.setString(PREFS_DASHBOARD_CONFIG, jsonEncode(serializable));\n",
+             "    await _prefs.setBool(freyaDashboardOrderAppliedKey, true); // lamaral:hooks:h12-manual\n",
+             'lamaral:hooks:h12-manual')
