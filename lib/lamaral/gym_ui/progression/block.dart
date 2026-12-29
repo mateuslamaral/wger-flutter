@@ -227,6 +227,13 @@ class ProgressionBlock {
     });
   }
 
+  /// Whether a change in [routine] went to or from [reps].
+  bool knowsReps(num? reps, int routine) => changes.any(
+    (c) =>
+        c.routine == routine &&
+        (freyaSameNumber(c.now.reps, reps) || freyaSameNumber(c.replaced.reps, reps)),
+  );
+
   /// The history that counts for [plan], and its start reps. Compares only the newest change of this routine with the
   /// plan's stored numbers:
   /// - the change's own numbers: it counts;
@@ -254,12 +261,7 @@ class ProgressionBlock {
       return (changes: own.sublist(0, own.length - 1), startReps: startReps);
     }
     // Any number of its history can be Freya's own: a change half sent, undone or of a second phone
-    final repsEdited =
-        plan.reps != null &&
-        !own.any(
-          (c) =>
-              freyaSameNumber(c.now.reps, plan.reps) || freyaSameNumber(c.replaced.reps, plan.reps),
-        );
+    final repsEdited = plan.reps != null && !knowsReps(plan.reps, plan.routineId);
     return (changes: own, startReps: repsEdited ? plan.shownReps : startReps);
   }
 }

@@ -245,7 +245,7 @@ class FreyaProgression {
       if (_tooNew(e) || _data.jobsOf(e.id).any((j) => j.inConflict)) {
         return null;
       }
-      final history = block?.historyFor(e, settled: _data.jobsOf(e.id).isEmpty);
+      final history = block?.historyFor(e, settled: _settled(e.id));
       if (history != null && history.changes.any((c) => _takenToday(c, done))) {
         return null;
       }
@@ -263,6 +263,9 @@ class FreyaProgression {
       freePress: freePress,
     );
   }
+
+  /// No number of the entry is waiting; its block alone may be.
+  bool _settled(int entryId) => _data.jobsOf(entryId).every((j) => j.rows.isEmpty);
 
   /// A later app version wrote the server's block or the phone's copy: both are left alone.
   bool _tooNew(PlanEntry e) =>
@@ -302,8 +305,7 @@ class FreyaProgression {
     var data = _data;
     for (final e in offer.entries) {
       var block = _blockFor(e) ?? ProgressionBlock.fresh(e, offer.startReps);
-      final start =
-          block.historyFor(e, settled: _data.jobsOf(e.id).isEmpty).startReps ?? offer.startReps;
+      final start = block.historyFor(e, settled: _settled(e.id)).startReps ?? offer.startReps;
       if (!freyaSameNumber(start, block.startReps)) {
         block = block.withValue('start_reps', start);
       }
@@ -521,7 +523,11 @@ class FreyaProgression {
         data = data.withBlock(
           job.entryId,
           job.routineId,
-          block.replace(change.withBefore(found)),
+          // Found reps that no change knows were edited outside Freya: the new start, before they become this one's
+          (block.knowsReps(found['reps'] ?? change.now.reps, job.routineId)
+                  ? block
+                  : block.withValue('start_reps', found['reps']))
+              .replace(change.withBefore(found)),
         );
       }
       data = data.withJob(

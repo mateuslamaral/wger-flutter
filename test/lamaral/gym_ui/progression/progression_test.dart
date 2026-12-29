@@ -890,6 +890,58 @@ void main() {
       expect(server.freya(1)!['start_reps'], 6);
     });
 
+    test(
+      'reps edited on the web, and offline before that is stored: still the new start',
+      () async {
+        final server = withStart();
+        final h = await start(server);
+        await earlier(() => h.take(heavier));
+        server.setValue(1, 'repetitions_configs', 6);
+        // The load gets through, the look before storing does not
+        server.duringRead = () async {
+          server.duringRead = () async => throw http.ClientException('gone');
+        };
+        await h.load();
+        expect(server.freya(1)!['start_reps'], 8);
+        expect((await h.offer([set(6, 45, session: 's2')]))!.startReps, 6);
+        await h.take([set(6, 45, session: 's2')], session: 's2');
+        server.duringRead = null;
+        await h.progression.send();
+        await h.settle();
+        expect((server.repsOf(1), server.weightOf(1)), (6, 45));
+        expect(server.freya(1)!['start_reps'], 6);
+      },
+    );
+
+    test('reps edited on the web and written over anyway are the new start', () async {
+      final server = withStart();
+      final h = await start(server);
+      h.online(false);
+      final id = await h.take(heavier);
+      server.setValue(1, 'repetitions_configs', 6);
+      h.online(true);
+      await h.settle();
+      expect(await h.progression.overwriteConflict(id), isTrue);
+      await h.settle();
+      expect(server.repsOf(1), 10);
+      expect(server.freya(1)!['start_reps'], 6);
+    });
+
+    test('a load written over anyway leaves the start reps alone', () async {
+      final server = withStart();
+      final h = await start(server);
+      h.online(false);
+      final id = await h.take(heavier);
+      server.setValue(1, 'weight_configs', 50);
+      h.online(true);
+      await h.settle();
+      expect(await h.progression.overwriteConflict(id), isTrue);
+      await h.settle();
+      expect(server.weightOf(1), 42.5);
+      expect(server.freya(1)!['start_reps'], 8);
+      expect(server.freya(1)!['edited'], isNull);
+    });
+
     test('an edit seen in a load is checked again before it is stored', () async {
       final server = withStart();
       final h = await start(server);
