@@ -91,8 +91,12 @@ public struct WatchData: Equatable {
       return .acksApplied(n)
     case .wipe(let w):
       var plan = WipePlan(w.scope)
-      // Desligar relógio: events the phone never showed stay (and keep going to the phone).
-      if plan.deleteQueue, let shown = w.unsent, queue.entries.count > shown { plan.deleteQueue = false }
+      // Desligar relógio: events the phone never showed stay (and keep going to the phone), and so does a workout
+      // in progress (started away from the phone): ending it would drop its heart rate and later sets.
+      if plan.deleteQueue, let shown = w.unsent, queue.entries.count > shown {
+        plan.deleteQueue = false
+        plan.endSessionDiscarding = false
+      }
       copy = nil
       pendingCopy = nil
       meta.wiped = true
