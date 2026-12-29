@@ -144,6 +144,30 @@ struct LinkTests {
       check(!RestClock.matches(1_797_509_250_122, d), "1 ms off is another rest")
     }
 
+    run("rest ends are Int64 end to end: past 2^31 on 32-bit watches (arm64_32), same JSON number on the wire") {
+      // Typed bindings: if any of these went back to Int, this test would no longer compile.
+      let ms: Int64 = RestClock.millis(Date(timeIntervalSince1970: 4_102_444_799.999))
+      let ends: Int64 = LinkRest(endsAt: ms, total: 90).endsAt
+      let named: Int64? = LinkCommand(op: .skipRest, sessionId: sid, seq: 1, rest: ms).rest
+      check(ms == 4_102_444_799_999 && ends == ms && named == ms, "2099-12-31T23:59:59.999Z in ms")
+      check(ms > Int64(Int32.max) * 1000, "well past 2^31")
+      check(RestClock.matches(4_102_444_799_999, Date(timeIntervalSince1970: 4_102_444_799.999)), "matches past 2^31")
+      // Range edges, both kinds that carry a rest end.
+      for (v, ok) in [(Int64(1_600_000_000_000), true), (4_102_444_800_000, true), (1_599_999_999_999, false),
+                      (4_102_444_800_001, false), (Int64(Int32.max), false)] {
+        let live = !linkRejects("link_live_active") { ($0["rest"] as! NSMutableDictionary)["endsAt"] = NSNumber(value: v) }
+        let cmd = !linkRejects("link_cmd_skip_rest") { $0["rest"] = NSNumber(value: v) }
+        check(live == ok && cmd == ok, "endsAt \(v) accepted: \(ok)")
+      }
+      // Encoded as the same plain JSON integer the phone sends and expects.
+      let c = LinkMessage.cmd(LinkCommand(op: .addRest, sessionId: sid, seq: 2, rest: 4_102_444_800_000))
+      let text = try c.json()
+      check(text.contains("\"rest\":4102444800000"), "rest is a plain integer on the wire")
+      check((jsonObject(text)["rest"] as? NSNumber)?.int64Value == 4_102_444_800_000, "reads back exactly")
+      guard case .cmd(let back) = try LinkMessage.parse(text) else { return check(false, "round trip") }
+      check(back.rest == 4_102_444_800_000, "round trip keeps the value")
+    }
+
     run("rest rule: the shared cases (fixtures/rest_rule.json)") {
       let cases = (jsonObject(fixture("rest_rule"))["cases"] as! [NSDictionary])
       check(cases.count == 8, "eight cases")
