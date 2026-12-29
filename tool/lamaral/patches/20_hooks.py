@@ -249,6 +249,7 @@ insert_after(SETTINGS_NOTIFIER,
 # H13 — gym mode closed and opened again during a workout: upstream keeps the pages but takes the freshly loaded plan, so
 # the next recalculation (a changed setting, an added exercise) undid a swapped exercise. The swaps are remembered and
 # applied to that plan; an edit of the routine made in between still arrives.
+# In memory only: when iOS ends the app, swapped and added exercises are still lost (the stored progress lacks them).
 GYM_STATE = 'lib/features/routines/providers/gym_state_notifier.dart'
 insert_after(GYM_STATE, "  final _logger = Logger('GymStateNotifier');\n",
              "\n"

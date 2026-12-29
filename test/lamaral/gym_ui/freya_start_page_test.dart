@@ -20,6 +20,7 @@ import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/features/routines/widgets/gym_mode/start_page.dart';
 import 'package:wger/lamaral/feature_roster.dart';
 import 'package:wger/lamaral/gym_ui/freya_log_page.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 
 import '../../../test_data/exercises.dart';
 import '../../../test_data/routines.dart';
@@ -223,8 +224,11 @@ void main() {
       expect(find.text('first day'), findsOneWidget);
       expect(find.bySemanticsLabel('Exercícios, 0'), findsOneWidget);
       expect(find.bySemanticsLabel('Séries, 0'), findsOneWidget);
-      expect(find.byType(FreyaSetDot), findsNothing);
-      expect(find.textContaining('feitas'), findsNothing);
+      expect(
+        find.byType(FreyaChamferCard),
+        findsNWidgets(2),
+        reason: 'the numbers and the settings',
+      );
       await tester.tap(find.text('Começar treino'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
