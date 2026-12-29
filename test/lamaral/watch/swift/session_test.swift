@@ -294,6 +294,23 @@ struct SessionTests {
       check(back.logs.keys.sorted() == s.logs.keys.sorted() && back.index == s.index && back.phase == s.phase, "fields")
     }
 
+    run("Encerrar treino from a set's or the rest's ⋯ menu: asks first, Voltar keeps the rest and the set") {
+      var r = try SessionEngine.start(copy: c, dayId: 11, now: t0, ids: ids.next).0
+      SessionEngine.log(&r, values: SessionEngine.draft(r, at: 0), now: at(30), ids: ids.next)
+      let rest = r.rest
+      check(rest != nil && r.index == 1, "a rest runs before set 1")
+      SessionEngine.askEnd(&r)
+      check(r.phase == .endPrompt, "the question, not the end")
+      check(r.session.end == nil && r.session.rev == 1, "nothing closed yet")
+      check(r.rest == rest && r.index == 1, "the rest and the page are kept while asking")
+      SessionEngine.resume(&r)
+      check(r.phase == .active && r.rest == rest && r.index == 1, "Voltar ao treino: the same rest, the same set")
+      SessionEngine.pause(&r, now: at(40))
+      SessionEngine.askEnd(&r)
+      SessionEngine.resume(&r)
+      check(r.isPaused && r.phase == .active, "a paused workout stays paused after Voltar")
+    }
+
     finish()
   }
 }

@@ -101,8 +101,6 @@ struct ControlsPage: View {
       ScrollView {
         VStack(spacing: Theme.stackSpacing) {
           SessionHeaderRow(s: s)
-          Button { m.askEnd() } label: { Label(m.L.t("Encerrar"), systemImage: "xmark") }
-            .freyaButton()
           Button { m.togglePause() } label: {
             s.isPaused
               ? Label(m.L.t("Retomar"), systemImage: "play.fill")
@@ -111,6 +109,9 @@ struct ControlsPage: View {
           .freyaButton(.secondary)
           Button { m.lock() } label: { Label(m.L.t("Bloquear"), systemImage: "drop.fill") }
             .freyaButton(.secondary)
+          // Design review fix 1: last, outline only (no primary style on a destructive action); it only asks.
+          Button { m.askEnd() } label: { Label(m.L.t("Encerrar"), systemImage: "xmark") }
+            .freyaButton(.destructive)
         }
       }
     }
@@ -261,6 +262,8 @@ struct SetPageView: View {
       }
       .confirmationDialog(p.exerciseName, isPresented: $menu) {
         Button(m.L.t("Pular exercício"), role: .destructive) { m.select(index); m.skipExercise() }
+        // Design review fix 0: ending early without scrolling up to Controles; opens `Encerrar agora?`.
+        Button(m.L.t("Encerrar treino")) { m.askEnd() }
         Button(m.L.t("Cancelar"), role: .cancel) {}
       }
       .navigationDestination(isPresented: Binding(get: { m.adjustingIndex == index },
@@ -278,6 +281,7 @@ struct RestView: View {
   @Environment(\.isLuminanceReduced) private var systemDim
   private var dim: Bool { systemDim || m.debugDim }
   let rest: RestState
+  @State private var menu = false
 
   // health runbooks/freya-phone-watch-interaction-REVIEW.md §4.4.1 (sketches v2 04, 05, 06). Ultra 49 mm: a 120 pt
   // ring (≈ 58 % of the width on every size), DESCANSO / countdown / série n de N inside it; the next exercise below
@@ -333,6 +337,16 @@ struct RestView: View {
               .monospacedDigit()
               .foregroundStyle(Theme.secondaryText)
           }
+          // Design review fix 0: the same ⋯ as a set page, so the workout can end from the rest.
+          ToolbarItem(placement: .topBarTrailing) {
+            Button { menu = true } label: { Image(systemName: "ellipsis").foregroundStyle(.white) }
+              .tint(Theme.fill)
+              .accessibilityLabel(m.L.t("Mais opções"))
+          }
+        }
+        .confirmationDialog(next.exerciseName, isPresented: $menu) {
+          Button(m.L.t("Encerrar treino")) { m.askEnd() }
+          Button(m.L.t("Cancelar"), role: .cancel) {}
         }
       }
     }
