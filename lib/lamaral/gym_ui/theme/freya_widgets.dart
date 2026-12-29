@@ -302,7 +302,13 @@ class _Label extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = Text(label, style: style, textAlign: TextAlign.center);
+    final t = Text(
+      label,
+      style: style,
+      textAlign: TextAlign.center,
+      // At the largest accessibility sizes "Começar" would break inside the word.
+      textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2.4),
+    );
     if (icon == null) {
       return t;
     }

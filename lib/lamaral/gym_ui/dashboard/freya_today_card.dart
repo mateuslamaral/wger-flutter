@@ -209,7 +209,7 @@ class _Planned extends StatelessWidget {
                           freyaCount(size.exercises, 'exercício', 'exercícios'),
                           freyaCount(size.sets, 'série', 'séries'),
                           if (today.last != null)
-                            'última\u00A0vez\u00A0${freyaDurationText(today.last!)}',
+                            'última vez ${freyaDurationText(today.last!)}',
                         ].join(' · '),
                         style: _quiet(context),
                       ),
