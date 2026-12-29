@@ -89,23 +89,26 @@ class WatchSetPlan {
   };
 
   /// A new phone row for this set (Drift mints its id).
-  Log toLog({required String sessionId, required WatchLinkValues values, required DateTime date}) =>
-      Log(
-        exerciseId: exerciseId,
-        slotEntryId: slotEntryId,
-        routineId: routineId,
-        iteration: iteration,
-        sessionId: sessionId,
-        repetitions: values.reps,
-        repetitionsTarget: repetitionsTarget,
-        repetitionsUnitId: repetitionsUnitId,
-        weight: values.weight,
-        weightTarget: weightTarget,
-        weightUnitId: weightUnitId,
-        rir: values.rir,
-        rirTarget: rirTarget,
-        date: date,
-      );
+  Log toLog({
+    required String? sessionId,
+    required WatchLinkValues values,
+    required DateTime date,
+  }) => Log(
+    exerciseId: exerciseId,
+    slotEntryId: slotEntryId,
+    routineId: routineId,
+    iteration: iteration,
+    sessionId: sessionId,
+    repetitions: values.reps,
+    repetitionsTarget: repetitionsTarget,
+    repetitionsUnitId: repetitionsUnitId,
+    weight: values.weight,
+    weightTarget: weightTarget,
+    weightUnitId: weightUnitId,
+    rir: values.rir,
+    rirTarget: rirTarget,
+    date: date,
+  );
 
   @override
   bool operator ==(Object other) =>
@@ -347,6 +350,77 @@ Future<bool> holdLateWatchCommand({
   );
   _logger.info('watch link: late command ${command.seq} held for review');
   return held;
+}
+
+/// A held late command as Revisar shows it; null when its payload is gone or unreadable.
+Future<({WatchLinkCommand command, WatchSetPlan? plan})?> readHeldWatchCommand(
+  WatchPaths paths,
+  WatchHeldCommand h,
+) async {
+  final f = File(p.join(paths.commands.path, h.payload));
+  if (!f.existsSync()) {
+    return null;
+  }
+  try {
+    final j = jsonDecode(await f.readAsString()) as Map<String, Object?>;
+    final c = parseWatchLink(jsonEncode(j['command'])).message;
+    final plan = j['plan'];
+    if (c is! WatchLinkCommand) {
+      return null;
+    }
+    return (
+      command: c,
+      plan: plan == null ? null : WatchSetPlan.fromJson(plan as Map<String, Object?>),
+    );
+  } on Object catch (e) {
+    _logger.warning('watch link: unreadable held command (${e.runtimeType})');
+    return null;
+  }
+}
+
+/// Revisar `Manter` / `Descartar` done (or the logout): the held row and its payload go.
+Future<void> dropHeldWatchCommand(WatchLedger ledger, WatchPaths paths, WatchHeldCommand h) async {
+  final f = File(p.join(paths.commands.path, h.payload));
+  if (f.existsSync()) {
+    await f.delete();
+  }
+  await ledger.dropHeldCommand(h.sessionId, h.seq);
+}
+
+/// The confirmed logout of [owner] (W-D11): its held commands and its link plans go. Returns how many held sets.
+Future<int> wipeWatchLinkFor(WatchLedger ledger, WatchPaths paths, String owner) async {
+  final held = await ledger.heldCommands(owner);
+  for (final h in held) {
+    await dropHeldWatchCommand(ledger, paths, h);
+  }
+  for (final f in await _planFiles(paths)) {
+    final s = await readWatchLinkPlan(paths, p.basename(f.path).replaceAll('.plan.json', ''));
+    if (s == null || s.owner == owner) {
+      await f.delete();
+    }
+  }
+  return held.length;
+}
+
+/// Plans are only needed for late commands; after this they go (a late log then waits in Revisar without a plan).
+const Duration watchLinkPlanRetention = Duration(days: 30);
+
+Future<void> pruneWatchLinkPlans(WatchPaths paths, DateTime now) async {
+  for (final f in await _planFiles(paths)) {
+    if (now.difference(f.lastModifiedSync()) > watchLinkPlanRetention) {
+      await f.delete();
+    }
+  }
+}
+
+Future<List<File>> _planFiles(WatchPaths paths) async {
+  if (!paths.commands.existsSync()) {
+    return const [];
+  }
+  return [
+    await for (final e in paths.commands.list(followLinks: false))
+      if (e is File && e.path.endsWith('.plan.json')) e,
+  ];
 }
 
 File _planFile(WatchPaths paths, String sessionId) =>
