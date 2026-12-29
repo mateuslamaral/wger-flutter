@@ -23,7 +23,7 @@
 #   the tag), on AC power, lid open, Xcode past its first launch. caffeinate keeps the Mac awake in the background.
 #   After the upload it follows the build until App Store Connect has processed it and an internal group has it.
 #   Every run ends with one status line (also in build/lamaral/status-<build>.txt): OK, or the step that failed.
-#   --check-signing reads the same release.conf and fails when the certificate or a profile has under 30 days left.
+#   --check-signing reads the same release.conf and fails when the certificate or a profile has under 60 days left.
 #
 # Test hook: FREYA_RELEASE_FAIL_AT=upload makes step 6 fail before the upload runs (trap check).
 #
@@ -49,6 +49,10 @@ die() { echo "release: $*" >&2; exit 1; }
 # ends with one line, also written to build/lamaral/status-last.txt and, once the number is known,
 # build/lamaral/status-<build>.txt. A run that ends without one counts as failed (runbook §5.3).
 mkdir -p build/lamaral
+# Overwritten by the final line: if this one stays, the run was stopped before it could write one (killed, the Mac
+# asleep or restarted), and that counts as a failure. Never the previous run's OK.
+echo "STARTED $(date -u +%Y-%m-%dT%H:%M:%SZ): release.sh $* (no final status line yet: if this stays, the run was stopped)" \
+  >build/lamaral/status-last.txt
 LABEL='FREYA RELEASE'
 B=''
 TAG=''

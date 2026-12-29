@@ -99,25 +99,38 @@ signing_uuid() { # <bundle-id> → profile UUID
 # A run killed with SIGKILL or a power cut leaves its work folder (AuthKey.p8, profiles) in TMPDIR: delete every
 # freya-sign.* folder of this user whose run (owner.pid) is gone. A folder of a run still going is left alone.
 signing_purge_stale_work() {
-  local d pid
+  local d
   for d in "${TMPDIR:-/tmp}"/freya-sign.*; do
     [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || continue
-    pid=$(cat "$d/owner.pid" 2>/dev/null || true)
-    if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then continue; fi
-    # No owner yet: a run that has just made its folder. Leave anything that young alone.
-    [ -n "$pid" ] || [ -z "$(find "$d" -maxdepth 0 -mmin -10 2>/dev/null)" ] || continue
+    signing_work_abandoned "$d" || continue
     rm -rf "$d" && echo "signing: removed a work folder left by an interrupted run" >&2
   done
   return 0
 }
 
-# A run killed with SIGKILL or a power cut leaves its temp keychain on the search list: drop and delete it.
+# Is the run that made this work folder gone? (owner.pid not running; no owner and older than 10 minutes)
+signing_work_abandoned() { # <work folder>
+  local pid
+  pid=$(cat "$1/owner.pid" 2>/dev/null || true)
+  if [[ "$pid" =~ ^[0-9]+$ ]]; then ! kill -0 "$pid" 2>/dev/null; return; fi
+  [ -z "$(find "$1" -maxdepth 0 -mmin -10 2>/dev/null)" ]
+}
+
+# A run killed with SIGKILL or a power cut leaves its temp keychain on the search list: drop and delete it. The
+# keychain of a run still going (another release, or a monthly check during one) is left exactly where it is.
 signing_purge_stale() {
   local l keep=() stale=0
   while IFS= read -r l; do
     l=${l#*\"}; l=${l%\"*}
-    case "$l" in */freya-sign.*/freya-release.keychain-db) stale=1; security delete-keychain "$l" 2>/dev/null || true ;;
-                 *) keep+=("$l") ;; esac
+    case "$l" in
+      */freya-sign.*/freya-release.keychain-db)
+        if signing_work_abandoned "${l%/freya-release.keychain-db}"; then
+          stale=1; security delete-keychain "$l" 2>/dev/null || true
+        else
+          keep+=("$l")
+        fi ;;
+      *) keep+=("$l") ;;
+    esac
   done < <(security list-keychains -d user)
   if [ "$stale" = 1 ]; then
     echo "signing: removed a temporary keychain left by an interrupted run" >&2

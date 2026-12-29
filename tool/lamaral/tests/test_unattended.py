@@ -263,6 +263,34 @@ class SigningShFolder(Tmp):
         self.assertFalse(young.exists())
         self.assertTrue(live.exists())
 
+    def test_purge_keeps_a_running_runs_keychain(self):
+        """signing_purge_stale: the keychain of a run still going stays on the search list and is not deleted."""
+        tmp = self.t / "tmp"
+        live, dead = tmp / "freya-sign.live", tmp / "freya-sign.dead"
+        for d in (live, dead):
+            d.mkdir(parents=True)
+        (live / "owner.pid").write_text(f"{os.getpid()}\n")
+        (dead / "owner.pid").write_text("999999\n")
+        (self.t / "bin").mkdir()
+        log = self.t / "security.log"
+        sec = self.t / "bin" / "security"
+        sec.write_text("#!/usr/bin/env bash\n"
+                       f'echo "$*" >>"{log}"\n'
+                       'if [ "$*" = "list-keychains -d user" ]; then\n'
+                       f'  printf \'    "%s"\\n\' /Users/m/Library/Keychains/login.keychain-db '
+                       f'"{live}/freya-release.keychain-db" "{dead}/freya-release.keychain-db"\n'
+                       "fi\n")
+        sec.chmod(0o755)
+        r = bash('. tool/lamaral/signing.sh; signing_purge_stale', {"PATH": f"{self.t / 'bin'}:{os.environ['PATH']}"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        calls = log.read_text().splitlines()
+        self.assertIn(f"delete-keychain {dead}/freya-release.keychain-db", calls)
+        self.assertFalse([c for c in calls if c.startswith("delete-keychain") and str(live) in c])
+        reset = [c for c in calls if c.startswith("list-keychains -d user -s")]
+        self.assertEqual(len(reset), 1)
+        self.assertIn(f"{live}/freya-release.keychain-db", reset[0])
+        self.assertNotIn(str(dead), reset[0])
+
     def test_op_mode_unchanged(self):
         r = bash('. tool/lamaral/signing.sh; signing_unattended_ok || echo needs-someone; '
                  'PATH=/nonexistent:$PATH signing_source_check', {"FREYA_SIGNING_OP_ITEM": "op://v/i",
@@ -370,7 +398,7 @@ class Fill(Tmp):
         self.wrap("rm", 'case "$*" in *.trash*) [ ! -e "${@: -1}" ] || { kill -TERM "$PPID"; exit 1; } ;; esac')
         r = self.run_fill(str(self.target), FAKE_OP_TAG="-v2")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("the new folder is in place", r.stderr)
+        self.assertIn("it stays", r.stderr)
         self.assertEqual((self.target / "asc-key-id").read_text(), "fake-asc-key-id-v2")
         self.assertEqual(signing.check_dir(self.target, BUNDLES, UID), [])
         trash = Path(str(self.target) + ".trash")
@@ -380,6 +408,54 @@ class Fill(Tmp):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse(trash.exists())
         self.assertEqual((self.target / "asc-key-id").read_text(), "fake-asc-key-id-v3")
+
+    def stop_on_mv(self, pattern: str, when: str) -> None:
+        """A stand-in mv that sends the fill a stop signal right before or right after the move matching pattern."""
+        real = shutil.which("mv")
+        run = f'{real} "$@" || exit $?'
+        stop = 'kill -TERM "$PPID"; sleep 1'
+        body = (f'case "$*" in {pattern}) ' + (f"{stop}; exit 1" if when == "before" else f"{run}; {stop}; exit 0")
+                + " ;; esac")
+        self.wrap("mv", body)
+
+    def test_stop_right_after_each_rename(self):
+        """Reviewer's round-2 cases: a stop signal right after a rename, before any flag could follow it. What is
+        undone is read from the folders on disk: the old folder comes back, never nested, never left at .old."""
+        cases = (('*release-signing\\ *release-signing.old', "after", "aside"),      # old moved to .old
+                 ('*release-signing.new\\ *', "after", "placed"),                     # new moved into place
+                 ('*release-signing.trash', "before", "commit"))                     # just before the commit
+        for pattern, when, name in cases:
+            with self.subTest(name):
+                shutil.rmtree(self.target.parent, ignore_errors=True)
+                (self.t / "bin" / "mv").unlink(missing_ok=True)
+                self.assertEqual(self.run_fill(str(self.target)).returncode, 0)
+                before = tree_hash(self.target)
+                self.stop_on_mv(pattern, when)
+                r = self.run_fill(str(self.target), FAKE_OP_TAG="-v2")
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("the old folder is back in place", r.stderr)
+                self.assertEqual(tree_hash(self.target), before)
+                self.assertEqual(signing.check_dir(self.target, BUNDLES, UID), [])
+                self.assertEqual(sorted(p.name for p in self.target.parent.iterdir()), ["release-signing"])
+
+    def test_stop_right_after_commit_keeps_new(self):
+        self.assertEqual(self.run_fill(str(self.target)).returncode, 0)
+        self.stop_on_mv('*release-signing.trash', "after")
+        r = self.run_fill(str(self.target), FAKE_OP_TAG="-v2")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("it stays", r.stderr)
+        self.assertEqual((self.target / "asc-key-id").read_text(), "fake-asc-key-id-v2")
+        self.assertEqual(signing.check_dir(self.target, BUNDLES, UID), [])
+        (self.t / "bin" / "mv").unlink()
+        self.assertEqual(self.run_fill(str(self.target), FAKE_OP_TAG="-v3").returncode, 0)
+        self.assertEqual(sorted(p.name for p in self.target.parent.iterdir()), ["release-signing"])
+
+    def test_first_fill_stopped_after_placing_leaves_nothing(self):
+        self.stop_on_mv('*release-signing.new\\ *', "after")
+        r = self.run_fill(str(self.target))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("no folder in place now", r.stderr)
+        self.assertEqual(list(self.target.parent.iterdir()), [])
 
     def test_synced_path_refused_before_any_read(self):
         synced = self.t / "Library" / "Mobile Documents" / "x" / "release-signing"
@@ -470,7 +546,9 @@ class Cert(Tmp):
 STUBS = {
     # flutter: the version check is the first thing after the unattended checks
     "flutter": 'echo "Flutter 3.47.9 • channel stable"',
-    "pmset": 'echo "Now drawing from \'${FAKE_POWER:-AC Power}\'"',
+    # pmset: also keeps a copy of status-last.txt as it is mid-run (the STARTED line)
+    "pmset": '[ -z "${SNAP:-}" ] || cp build/lamaral/status-last.txt "$SNAP"; '
+             'echo "Now drawing from \'${FAKE_POWER:-AC Power}\'"',
     "ioreg": 'echo "  \\"AppleClamshellState\\" = ${FAKE_LID:-No}"',
     "xcodebuild": '[ "$1" != -checkFirstLaunchStatus ] || exit "${FAKE_FIRST_LAUNCH:-0}"; echo "Xcode 27.3"',
     # xcrun: "no altool", so the run stops at the preconditions on Linux and on a Mac alike, before any keychain work
@@ -577,6 +655,16 @@ class Release(Tmp):
         self.release("--unattended")
         self.assertTrue(self.status().startswith("FREYA RELEASE 2026"))
         self.assertIn("FAILED at step 'branch'", self.status())
+
+    def test_started_line_replaces_last_ok(self):
+        """A run killed mid-way must not leave the previous run's OK behind: STARTED is written first."""
+        (self.repo / "build" / "lamaral").mkdir(parents=True)
+        (self.repo / "build" / "lamaral" / "status-last.txt").write_text("FREYA RELEASE 2026122901 OK: old\n")
+        snap = self.t / "snap.txt"
+        self.release("--unattended", FAKE_POWER="Battery Power", SNAP=str(snap))
+        self.assertTrue(snap.read_text().startswith("STARTED "), snap.read_text())
+        self.assertIn("if this stays, the run was stopped", snap.read_text())
+        self.assertIn("FAILED at step 'unattended-checks'", self.status())
 
     def test_head_ahead_refused(self):
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "unreviewed")

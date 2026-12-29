@@ -7,10 +7,11 @@
 #   (no flag)  fill: new folder <folder>.new (0700) → excluded from Time Machine BEFORE any secret goes in → every
 #              field read with `op read --out-file` (0600 files, nothing on stdout) → folder checked → proven with
 #              the release's own signing setup → old folder moved to <folder>.old, new one into place → proven again
-#              → committed: <folder>.old renamed <folder>.trash and deleted. Before the commit, any failure or stop
-#              deletes <folder>.new (and the new folder if it was already in place) and puts the old one back; a
-#              failed move of the old folder touches it not at all. After the commit nothing is undone, and a stop
-#              while deleting leaves only <folder>.trash, which the next run deletes.
+#              → committed: <folder>.old renamed <folder>.trash (that rename is the commit), then deleted. Before the
+#              commit, any failure or stop deletes <folder>.new (and the new folder if it was already in place) and
+#              puts the old one back; a failed move of the old folder touches it not at all. What is undone is decided
+#              from what is on disk. After the commit nothing is undone, and a stop while deleting leaves only
+#              <folder>.trash, which the next run deletes.
 #   --check    compares every field of the folder with the item by SHA-256 (in a temporary 0700 folder, deleted
 #              after); exit 1 if any differs or is missing. Changes nothing.
 # <folder> defaults to ~/Library/Application Support/Freya/release-signing (outside iCloud Drive and Google Drive).
@@ -98,25 +99,30 @@ chmod 700 "$(dirname "$TARGET")"
 for p in "$TARGET" "$NEW" "$TRASH"; do [ ! -L "$p" ] || die "$p is a symlink"; done
 rm -rf "$TRASH"                     # an old folder whose deletion was stopped after a committed fill
 rm -rf "$NEW"                       # left by an interrupted fill: it may hold secrets, never reused
-OLD_ASIDE=0                         # the good old folder is at $OLD (not at $TARGET)
-NEW_PLACED=0                        # $TARGET is the new folder, not yet committed
-COMMITTED=0
+# What a stopped or failed run undoes is decided from what is on disk, never from flags set after a rename (a signal
+# can land between the two):
+#   $TRASH exists           → committed (the old folder was renamed there): the new folder stays.
+#   $OLD exists             → not committed: whatever is at $TARGET is the new folder; it goes, $OLD comes back.
+#   neither, had an old one → the old folder never moved: untouched.
+#   neither, had none       → $TARGET, if there, is the uncommitted new folder: it goes (unless NEW_DONE).
+HAD_OLD=0
+[ ! -e "$TARGET" ] || HAD_OLD=1
+NEW_DONE=0                          # first fill only: the new folder passed its second proof
 on_exit() {
   local rc=$?
   [ "$rc" != 0 ] || return 0
-  if [ "$COMMITTED" = 1 ]; then
-    echo "signing-fill: stopped while deleting the old folder; the new folder is in place, the next run deletes $TRASH" >&2
-    return 0
-  fi
   rm -rf "$NEW"
-  [ "$NEW_PLACED" = 0 ] || rm -rf "$TARGET"
-  if [ "$OLD_ASIDE" = 1 ]; then
+  if [ -e "$TRASH" ] || [ "$NEW_DONE" = 1 ]; then
+    echo "signing-fill: stopped after the new folder was in place and proven; it stays. The next run deletes $TRASH if it is still there" >&2
+  elif [ -e "$OLD" ]; then
+    [ ! -e "$TARGET" ] || rm -rf "$TARGET"
     if mv "$OLD" "$TARGET"; then echo "signing-fill FAILED: the old folder is back in place" >&2
     else echo "signing-fill FAILED: the old folder is at $OLD; move it back to $TARGET" >&2; fi
-  elif [ "$NEW_PLACED" = 1 ]; then
-    echo "signing-fill FAILED: no folder in place now (there was none before)" >&2
-  else
+  elif [ "$HAD_OLD" = 1 ]; then
     echo "signing-fill FAILED: the folder in place was not touched" >&2
+  else
+    [ ! -e "$TARGET" ] || rm -rf "$TARGET"
+    echo "signing-fill FAILED: no folder in place now (there was none before)" >&2
   fi
 }
 trap on_exit EXIT
@@ -126,24 +132,19 @@ new_private_dir "$NEW"
 read_item "$NEW"
 python3 tool/lamaral/signing.py check-dir "$NEW" "${SIGN_BUNDLES[@]}" || die "the new folder is not usable (above)"
 prove "$NEW" || die "the new folder failed the signing setup (above); nothing changed"
-if [ -e "$TARGET" ]; then
-  mv "$TARGET" "$OLD" || die "could not move the old folder aside; it is untouched"
-  OLD_ASIDE=1
-fi
+[ "$HAD_OLD" = 0 ] || mv "$TARGET" "$OLD" || die "could not move the old folder aside; it is untouched"
 mv "$NEW" "$TARGET" || die "could not move the new folder into place"
-NEW_PLACED=1
 if [ "$(uname -s)" = Darwin ]; then
   [[ "$(tmutil isexcluded "$TARGET")" == *'[Excluded]'* ]] || die "$TARGET lost its Time Machine exclusion"
 fi
 python3 tool/lamaral/signing.py check-dir "$TARGET" "${SIGN_BUNDLES[@]}" || die "the folder is not usable after the move"
 prove "$TARGET" || die "the folder failed the signing setup after the move (above)"
-# Commit: from here the new folder stays, whatever happens. The old one is renamed before it is deleted, so a stop
-# while deleting leaves only $TRASH, which the next run removes.
-COMMITTED=1
-NEW_PLACED=0
-OLD_ASIDE=0
-if [ -e "$OLD" ]; then
-  { mv "$OLD" "$TRASH" && rm -rf "$TRASH"; } \
-    || echo "signing-fill: WARNING: could not delete the old folder ($OLD or $TRASH); delete it by hand" >&2
+# Commit: renaming the old folder to $TRASH is the commit (one rename: either $OLD or $TRASH exists). From here the
+# new folder stays, whatever happens; a stop while deleting leaves only $TRASH, which the next run removes.
+if [ "$HAD_OLD" = 1 ]; then
+  mv "$OLD" "$TRASH" || die "could not commit (rename $OLD); the old folder comes back"
+  rm -rf "$TRASH" || echo "signing-fill: WARNING: could not delete $TRASH; delete it by hand" >&2
+else
+  NEW_DONE=1
 fi
 echo "signing-fill: $TARGET filled from the item and proven (${#FIELDS[@]} fields)"
