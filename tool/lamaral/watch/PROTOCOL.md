@@ -182,6 +182,18 @@ gives what `restsAfter` gave before.
   (same root, same backup exclusion and caps as the inbox, shape gate `v` 2 + `kind: "cmd"`) and fires
   `commandsChanged`. `drainQueuedWatchCommands` routes each one oldest first and deletes every file. Never the
   importer's inbox.
+- `drainQueuedWatchCommands`: a file that doesn't parse goes to `quarantine/` (Revisar, Descartar); one that can't be
+  read now (data protection) stays for the next drain.
+- **Numbers:** every number outside `Values` is a whole JSON integer as written (`6`, never `6.0` or `6e0`), on both
+  sides (`fixtures/link_number_forms.json`).
+- **Phone handler order:** a command is applied, then its `seq` is saved; a failed apply keeps it and the ones after
+  it. Commands ahead of a gap are kept on disk (`commands/ahead-<sid>-<seq>.json`) across restarts; when the session
+  closes, the `log`s among them go to Revisar. A row id is recorded in `link_rows` before the row is written, so a
+  replay after a crash reuses it. A `log` for a set the plan lacks goes to Revisar (only Descartar).
 - A late `log` (seq above what the phone applied, workout already ended) is held, never written by itself:
   Revisar lists it with Manter (one new row in its workout, or that day's) and Descartar. Held sets count in the
   Revisar number and the logout warning; the confirmed logout deletes them, their plans and the queued commands.
+  Several late edits of one set are one item (the newest). Manter updates the phone's row for that set when it has
+  one, else writes one row into its workout or a session of that calendar day (the set's routine first; a new one
+  carries the routine day). A late set is dated when the phone held it: `cmd` carries no time of its own. A held
+  payload that can't be read is shown with only Descartar; a late `log` of another account's plan isn't held.

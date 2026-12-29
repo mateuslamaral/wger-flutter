@@ -483,18 +483,22 @@ void main() {
       expect(c.read(freyaAppLockControllerProvider).locked, isFalse);
     });
 
-    test('D-L2: freyaAuthGateProvider is pending while locked, open after the unlock', () async {
-      store.value = true;
-      native = FakeNative(enabled: true)..install();
-      final c = container();
-      c.listen(freyaAuthGateProvider, (_, _) {});
-      final ctl = await started(c);
-      expect(c.read(freyaUiLockedProvider), isTrue);
-      expect(c.read(freyaAuthGateProvider), FreyaAuthGate.pending);
-      ctl.debugLifecycle(AppLifecycleState.resumed);
-      await _drain();
-      expect(c.read(freyaAuthGateProvider), FreyaAuthGate.open);
-    }, skip: !FreyaFeatures.appLock);
+    test(
+      'D-L2: freyaAuthGateProvider is pending while locked, open after the unlock',
+      () async {
+        store.value = true;
+        native = FakeNative(enabled: true)..install();
+        final c = container();
+        c.listen(freyaAuthGateProvider, (_, _) {});
+        final ctl = await started(c);
+        expect(c.read(freyaUiLockedProvider), isTrue);
+        expect(c.read(freyaAuthGateProvider), FreyaAuthGate.pending);
+        ctl.debugLifecycle(AppLifecycleState.resumed);
+        await _drain();
+        expect(c.read(freyaAuthGateProvider), FreyaAuthGate.open);
+      },
+      skip: !FreyaFeatures.appLock,
+    );
 
     test('gym activity only moves forward; visibility follows gym mode', () {
       final c = container();

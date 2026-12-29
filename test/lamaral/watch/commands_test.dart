@@ -77,6 +77,7 @@ class _Gym implements WatchLinkGym {
   @override
   int? restEndsAt = _restEnd;
   final calls = <String>[];
+  bool failSelect = false;
 
   @override
   void skipRest() => calls.add('skip');
@@ -85,7 +86,12 @@ class _Gym implements WatchLinkGym {
   void addRest() => calls.add('add');
 
   @override
-  void select(String setKey) => calls.add('select $setKey');
+  void select(String setKey) {
+    if (failSelect) {
+      throw StateError('gym mode failed');
+    }
+    calls.add('select $setKey');
+  }
 
   @override
   void setPaused(bool paused) => calls.add('paused $paused');
@@ -243,11 +249,87 @@ void main() {
       expect(gym.calls, ['select 102:2', 'paused false']);
     });
 
-    test('a log for a set the plan does not have is refused and writes nothing', () async {
+    test('a log for a set the plan does not have writes nothing and waits in Revisar', () async {
       final h = await open();
       expect(await h.handle(_log(1, '999:1')), [(1, WatchCommandOutcome.unknownSet)]);
       expect(await rows(), isEmpty);
       expect(h.lastSeq, 1);
+      final held = await ledger.heldCommands(_owner);
+      expect(held.map((x) => (x.sessionId, x.seq)), [(_sid, 1)]);
+      expect((await readHeldWatchCommand(paths, held.single) as WatchHeldOk).plan, isNull);
+    });
+
+    test('a failed apply keeps the command and the seq: nothing is skipped', () async {
+      final h = await open();
+      gym.failSelect = true;
+      const select = WatchLinkCommand.select(sessionId: _sid, seq: 1, setKey: '102:2');
+      await expectLater(h.handle(select), throwsStateError);
+      expect(h.lastSeq, 0);
+      expect(await ledger.linkSeq(_sid), isNull);
+      // the next command retries the kept one first, in order
+      gym.failSelect = false;
+      expect(await h.handle(_pause(2)), [
+        (1, WatchCommandOutcome.applied),
+        (2, WatchCommandOutcome.applied),
+      ]);
+      expect(gym.calls, ['select 102:2', 'paused true']);
+      expect(h.lastSeq, 2);
+    });
+
+    test('a command waiting for a gap survives a restart (kept on disk)', () async {
+      final h = await open();
+      expect(await h.handle(_log(2, '102:2', reps: 7)), [(2, WatchCommandOutcome.held)]);
+      final again = await open();
+      expect(await again.handle(_log(1, '102:1')), [
+        (1, WatchCommandOutcome.applied),
+        (2, WatchCommandOutcome.applied),
+      ]);
+      expect((await rows()).map((x) => x['reps']), containsAll([10, 7]));
+      expect(paths.commands.listSync().where((e) => e.path.contains('ahead-')), isEmpty);
+    });
+
+    test(
+      'closing the session moves a log still waiting for a gap to Revisar, drops the rest',
+      () async {
+        final h = await open();
+        await h.handle(_log(3, '102:2', reps: 7));
+        await h.handle(_pause(4));
+        expect(await h.close(), 1);
+        final held = await ledger.heldCommands(_owner);
+        expect(held.map((x) => x.seq), [3]);
+        expect(
+          (await readHeldWatchCommand(paths, held.single) as WatchHeldOk).plan,
+          _plan['102:2'],
+        );
+        expect(paths.commands.listSync().where((e) => e.path.contains('ahead-')), isEmpty);
+      },
+    );
+
+    test(
+      'after a crash between the ledger and the row, the replay writes the row under the same id',
+      () async {
+        const minted = '0193f1a2-7b00-7c3d-8e4f-00000000abcd';
+        await ledger.setLinkRow(_sid, '102:1', minted, now);
+        final h = await open();
+        await h.handle(_log(1, '102:1'));
+        final r = await db.select(db.workoutLogTable).get();
+        expect(r.map((x) => x.id), [minted]);
+      },
+    );
+
+    test('a re-log clears a value the watch cleared (rir 2 → null)', () async {
+      final h = await open();
+      await h.handle(_log(1, '102:1'));
+      await h.handle(
+        const WatchLinkCommand.log(
+          sessionId: _sid,
+          seq: 2,
+          setKey: '102:1',
+          values: WatchLinkValues(reps: 10, weight: null, rir: null),
+        ),
+      );
+      final r = (await db.select(db.workoutLogTable).get()).single;
+      expect((r.repetitions, r.weight, r.rir), (10, null, null));
     });
 
     test('the last applied seq survives a phone app restart', () async {
@@ -295,6 +377,19 @@ void main() {
 
     Future<bool> hold(WatchLinkCommand c) =>
         holdLateWatchCommand(ledger: ledger, paths: paths, owner: _owner, command: c, now: now);
+
+    test("a late log of another account's session is not held under this one", () async {
+      final held = await holdLateWatchCommand(
+        ledger: ledger,
+        paths: paths,
+        owner: '8@3f2a9c1e',
+        command: _log(5, '102:1'),
+        now: now,
+      );
+      expect(held, isFalse);
+      expect(await ledger.heldCommands('8@3f2a9c1e'), isEmpty);
+      expect(paths.commands.listSync().where((e) => e.path.contains('cmd-')), isEmpty);
+    });
 
     test(
       'a log above the last applied seq is held, with its values only in the payload file',
@@ -361,16 +456,23 @@ void main() {
     void queue(String name, String text) =>
         File('${paths.cmdInbox.path}/$name').writeAsStringSync(text);
 
-    test('route each command oldest first, drop unreadable ones, leave the folder empty', () async {
-      queue('300-c.json', encodeWatchLink(_pause(3)));
-      queue('100-a.json', encodeWatchLink(_log(1, '102:1')));
-      queue('200-b.json', '{"v":2,"kind":"cmd"}');
-      queue('250-x.json', encodeWatchLink(const WatchLinkStatus()));
-      final routed = <int>[];
-      expect(await drainQueuedWatchCommands(paths, (c) async => routed.add(c.seq)), 2);
-      expect(routed, [1, 3]);
-      expect(paths.cmdInbox.listSync(), isEmpty);
-    });
+    test(
+      'route each command oldest first, unreadable ones to quarantine (Revisar), folder empty',
+      () async {
+        queue('300-c.json', encodeWatchLink(_pause(3)));
+        queue('100-a.json', encodeWatchLink(_log(1, '102:1')));
+        queue('200-b.json', '{"v":2,"kind":"cmd"}');
+        queue('250-x.json', encodeWatchLink(const WatchLinkStatus()));
+        final routed = <int>[];
+        expect(await drainQueuedWatchCommands(paths, (c) async => routed.add(c.seq)), 2);
+        expect(routed, [1, 3]);
+        expect(paths.cmdInbox.listSync(), isEmpty);
+        expect(paths.quarantine.listSync().map((e) => e.path.split('/').last).toSet(), {
+          '200-b.json',
+          '250-x.json',
+        });
+      },
+    );
 
     test('the logout wipe deletes queued commands too', () async {
       final ledger = await WatchLedger.memory();

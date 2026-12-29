@@ -115,6 +115,18 @@ struct LinkTests {
       check((try? LinkMessage.parse(atCap + " ")) == nil, "16 KiB + 1 byte rejected")
     }
 
+    run("number forms: ids, seq and times are whole JSON integers on both sides (fixtures/link_number_forms.json)") {
+      let cases = (try? JSONSerialization.jsonObject(with: Data(fixture("link_number_forms").utf8))) as? [[String: Any]] ?? []
+      check(cases.count == 9, "all cases read")
+      for c in cases {
+        let from = c["from"] as! String, to = c["to"] as! String, accept = c["accept"] as! Bool
+        let src = fixture(c["fixture"] as! String)
+        check(src.contains(from), "fixture has \(from)")
+        let ok = (try? LinkMessage.parse(src.replacingOccurrences(of: from, with: to))) != nil
+        check(ok == accept, "\(to) \(accept ? "accepted" : "rejected")")
+      }
+    }
+
     run("watch reads a link message only as one string under the freya key") {
       let s = fixture("link_status")
       check((try? LinkMessage.parse(message: ["freya": s])) == .status, "freya key")

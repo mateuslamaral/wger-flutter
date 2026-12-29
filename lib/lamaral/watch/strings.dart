@@ -97,6 +97,9 @@ String watchLateCommandTitle(bool pt) => _t(
 
 String watchKeep(bool pt) => _t(pt, 'Manter', 'Keep');
 
+/// A late watch set whose saved values can't be read now.
+String watchUnreadable(bool pt) => _t(pt, 'valores ilegíveis', 'values unreadable');
+
 String watchQuarantined(bool pt) => _t(pt, 'Arquivo do relógio ilegível', 'Unreadable watch file');
 
 /// Owner mismatch (R2-9).

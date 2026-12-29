@@ -111,6 +111,10 @@ public enum LinkMessage: Equatable {
   public static func parse(_ json: String) throws -> LinkMessage {
     let data = Data(json.utf8)
     guard data.count <= maxBytes else { throw FreyaParseError.badValue("size") }
+    // JSONDecoder reads 6.0 or 6e0 as an Int; the phone's parser doesn't. Only the set values may be decimals.
+    guard let raw = try? JSONSerialization.jsonObject(with: data), wholeIntegers(raw, key: nil) else {
+      throw FreyaParseError.badValue("number")
+    }
     let m: LinkMessage
     do {
       m = try JSONDecoder().decode(Wire.self, from: data).message
@@ -124,6 +128,18 @@ public enum LinkMessage: Equatable {
     case .cmd(let c) where c.op == .select: throw FreyaParseError.badValue("op")
     default: return m
     }
+  }
+
+  private static let decimalKeys: Set<String> = ["reps", "weight", "rir"]
+
+  /// Every number outside the set values is a whole JSON integer, as written (no `.0`, no exponent).
+  private static func wholeIntegers(_ o: Any, key: String?) -> Bool {
+    if let d = o as? [String: Any] { return d.allSatisfy { wholeIntegers($0.value, key: $0.key) } }
+    if let a = o as? [Any] { return a.allSatisfy { wholeIntegers($0, key: key) } }
+    if let n = o as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), CFNumberIsFloatType(n) {
+      return key.map(decimalKeys.contains) ?? false
+    }
+    return true
   }
 
   /// A WatchConnectivity message (`["freya": "<json>"]`, also each reply).

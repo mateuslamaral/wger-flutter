@@ -20,6 +20,7 @@
 
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wger/features/routines/models/session.dart';
 import 'package:wger/lamaral/watch/commands.dart';
@@ -40,6 +41,7 @@ const _plan = WatchSetPlan(
   repetitionsTarget: 8,
   weightTarget: 60,
   rirTarget: 2,
+  dayId: 11,
 );
 
 void main() {
@@ -48,7 +50,19 @@ void main() {
   setUp(() async => env = await WatchTestEnv.create());
   tearDown(() => env.dispose());
 
-  Future<void> holdLog({String session = _sid, int seq = 4, bool withPlan = true}) async {
+  Future<String> addSession(String id, DateTime start, {int routineId = 3}) async {
+    await env.db
+        .into(env.db.workoutSessionTable)
+        .insert(WorkoutSession(id: id, routineId: routineId, datetimeStart: start).toCompanion());
+    return id;
+  }
+
+  Future<void> holdLog({
+    String session = _sid,
+    int seq = 4,
+    bool withPlan = true,
+    WatchLinkValues values = const WatchLinkValues(reps: 12, weight: 62.5, rir: 1),
+  }) async {
     if (withPlan) {
       await writeWatchLinkPlan(
         env.paths,
@@ -63,7 +77,7 @@ void main() {
         sessionId: session,
         seq: seq,
         setKey: '102:2',
-        values: const WatchLinkValues(reps: 12, weight: 62.5, rir: 1),
+        values: values,
       ),
       now: env.now,
     );
@@ -129,7 +143,77 @@ void main() {
     expect(rows, hasLength(1));
     expect(rows.single.sessionId, isNot(_sid));
     expect(await env.count('manager_workoutsession'), 1);
+    final created = (await env.db.select(env.db.workoutSessionTable).get()).single;
+    expect(
+      (created.routineId, created.dayId),
+      (3, 11),
+      reason: 'a created session carries its routine day',
+    );
   });
+
+  test("the day's session is one of that calendar day, of the set's routine first", () async {
+    final local = env.now.toLocal();
+    final day = DateTime(local.year, local.month, local.day);
+    await addSession(
+      '0193f1a2-7b00-7c3d-8e4f-0000000000b1',
+      day.subtract(const Duration(hours: 2)),
+    );
+    await addSession(
+      '0193f1a2-7b00-7c3d-8e4f-0000000000b2',
+      DateTime(local.year, local.month, local.day + 1, 9),
+    );
+    await addSession('0193f1a2-7b00-7c3d-8e4f-0000000000b3', day.add(const Duration(hours: 1)));
+    await addSession(
+      '0193f1a2-7b00-7c3d-8e4f-0000000000b4',
+      day.add(const Duration(hours: 2)),
+      routineId: 4,
+    );
+    await holdLog();
+    await watchActKeepLateCommand(env.importer(), (await late()).single);
+    final row = (await env.db.select(env.db.workoutLogTable).get()).single;
+    expect(row.sessionId, '0193f1a2-7b00-7c3d-8e4f-0000000000b3');
+    expect(await env.count('manager_workoutsession'), 4, reason: 'none created');
+  });
+
+  test('Manter of a later edit updates the row the phone already has for that set', () async {
+    await addSession(_sid, env.now.subtract(const Duration(hours: 1)));
+    const logId = '0193f1a2-7b00-7c3d-8e4f-0000000000c1';
+    await env.db
+        .into(env.db.workoutLogTable)
+        .insert(
+          _plan
+              .toLog(
+                sessionId: _sid,
+                values: const WatchLinkValues(reps: 8, weight: 60, rir: 2),
+                date: env.now,
+              )
+              .toCompanion()
+              .copyWith(id: const Value(logId)),
+        );
+    await env.ledger.setLinkRow(_sid, '102:2', logId, env.now);
+    await holdLog(values: const WatchLinkValues(reps: 9, weight: 60, rir: null));
+    await watchActKeepLateCommand(env.importer(), (await late()).single);
+    final rows = await env.db.select(env.db.workoutLogTable).get();
+    expect(rows.map((r) => (r.id, r.repetitions, r.rir)), [(logId, 9, null)]);
+  });
+
+  test(
+    'several late edits of one set are one item, the newest; Manter writes one row and clears them all',
+    () async {
+      await holdLog(seq: 4, values: const WatchLinkValues(reps: 10, weight: 60, rir: 2));
+      await holdLog(seq: 6, values: const WatchLinkValues(reps: 11, weight: 60, rir: 2));
+      await holdLog(seq: 5, values: const WatchLinkValues(reps: 12, weight: 60, rir: 2));
+      final items = await late();
+      expect(items, hasLength(1));
+      expect(
+        (items.single.held.seq, items.single.values!.reps, items.single.older.length),
+        (6, 11, 2),
+      );
+      await watchActKeepLateCommand(env.importer(), items.single);
+      expect((await env.db.select(env.db.workoutLogTable).get()).map((r) => r.repetitions), [11]);
+      expect(await env.ledger.heldCommands(fixtureOwner), isEmpty);
+    },
+  );
 
   test('without its plan it can only be discarded', () async {
     await holdLog(withPlan: false);
@@ -148,10 +232,23 @@ void main() {
     expect(env.names(env.paths.commands).where((n) => n.startsWith('cmd-')), isEmpty);
   });
 
-  test('an unreadable payload is dropped instead of listed', () async {
+  test('an unreadable payload is listed with only Descartar, never dropped unseen', () async {
     await holdLog();
     final name = env.names(env.paths.commands).firstWhere((n) => n.startsWith('cmd-'));
     File('${env.paths.commands.path}/$name').writeAsStringSync('{');
+    final it = (await late()).single;
+    expect((it.canKeep, it.values), (false, null));
+    expect(await env.ledger.heldCommands(fixtureOwner), hasLength(1));
+    await watchActKeepLateCommand(env.importer(), it);
+    expect(await env.db.select(env.db.workoutLogTable).get(), isEmpty);
+    await watchActDiscardLateCommand(env.importer(), it);
+    expect(await env.ledger.heldCommands(fixtureOwner), isEmpty);
+  });
+
+  test('a held row whose payload file is missing is dropped', () async {
+    await holdLog();
+    final name = env.names(env.paths.commands).firstWhere((n) => n.startsWith('cmd-'));
+    File('${env.paths.commands.path}/$name').deleteSync();
     expect(await late(), isEmpty);
     expect(await env.ledger.heldCommands(fixtureOwner), isEmpty);
   });

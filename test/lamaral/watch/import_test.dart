@@ -834,6 +834,23 @@ void main() {
       expect(await imp.reviewCount('8@3f2a9c1e'), 0);
     });
 
+    test('logs queued for gym mode and not handled yet count in the logout warning', () async {
+      File('${env.paths.cmdInbox.path}/100-a.json').writeAsStringSync(
+        encodeWatchLink(
+          const WatchLinkCommand.log(
+            sessionId: sid,
+            seq: 2,
+            setKey: '102:2',
+            values: WatchLinkValues(reps: 10, weight: 60, rir: null),
+          ),
+        ),
+      );
+      File('${env.paths.cmdInbox.path}/200-b.json').writeAsStringSync(
+        encodeWatchLink(const WatchLinkCommand.pause(sessionId: sid, seq: 3, paused: true)),
+      );
+      expect((await env.importer().logoutCount(fixtureOwner)).sets, 1);
+    });
+
     test("the logout wipe removes that account's held sets and plans, not another's", () async {
       const other = '0193f1a2-7b00-7c3d-8e4f-000000000008';
       await hold(fixtureOwner, sid);

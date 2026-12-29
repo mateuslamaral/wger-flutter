@@ -47,6 +47,21 @@ T _ok<T extends WatchLinkMessage>(String name) {
 }
 
 void main() {
+  test(
+    'number forms: ids, seq and times are whole JSON integers on both sides (fixtures/link_number_forms.json)',
+    () {
+      final cases = (_json('link_number_forms')! as List).cast<Map<String, Object?>>();
+      expect(cases, hasLength(9));
+      for (final c in cases) {
+        final src = _fixture(c['fixture']! as String);
+        final from = c['from']! as String;
+        expect(src, contains(from));
+        final r = parseWatchLink(src.replaceAll(from, c['to']! as String));
+        expect(r.message != null, c['accept'], reason: c['to']! as String);
+      }
+    },
+  );
+
   group('the phone parses the kinds it receives', () {
     test('live from the watch, with every field', () {
       final l = _ok<WatchLinkLive>('link_live_active');

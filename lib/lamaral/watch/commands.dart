@@ -28,6 +28,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
+import 'package:powersync/powersync.dart' as ps;
 import 'package:wger/features/routines/models/log.dart';
 import 'package:wger/features/routines/providers/workout_logs_repository.dart';
 import 'package:wger/lamaral/watch/ledger.dart';
@@ -52,6 +53,7 @@ class WatchSetPlan {
     this.repetitionsTarget,
     this.weightTarget,
     this.rirTarget,
+    this.dayId,
   });
 
   factory WatchSetPlan.fromJson(Map<String, Object?> j) => WatchSetPlan(
@@ -64,6 +66,7 @@ class WatchSetPlan {
     repetitionsTarget: j['repetitionsTarget'] as num?,
     weightTarget: j['weightTarget'] as num?,
     rirTarget: j['rirTarget'] as num?,
+    dayId: j['dayId'] as int?,
   );
 
   final int slotEntryId;
@@ -76,6 +79,9 @@ class WatchSetPlan {
   final num? weightTarget;
   final num? rirTarget;
 
+  /// The routine day, for a session Revisar creates (a session without one stalls the routine's dates, wger#2460).
+  final int? dayId;
+
   Map<String, Object?> toJson() => {
     'slotEntryId': slotEntryId,
     'exerciseId': exerciseId,
@@ -86,9 +92,10 @@ class WatchSetPlan {
     'repetitionsTarget': repetitionsTarget,
     'weightTarget': weightTarget,
     'rirTarget': rirTarget,
+    'dayId': dayId,
   };
 
-  /// A new phone row for this set (Drift mints its id).
+  /// A new phone row for this set (Drift mints its id unless the caller sets one).
   Log toLog({
     required String? sessionId,
     required WatchLinkValues values,
@@ -142,8 +149,20 @@ abstract interface class WatchLinkGym {
   void setPaused(bool paused);
 }
 
-/// `seq` order for one session: n only after n−1, later ones held until the gap fills, anything at or below the last
-/// applied ignored. Pure.
+/// What [WatchCommandSequencer.admit] did with a command.
+enum WatchSeqAdmit {
+  /// At or below the last applied seq, or another session's: nothing to do.
+  replay,
+
+  /// Kept until it is the next one (or it is already kept).
+  stored,
+
+  /// Above the bound of kept commands: not kept.
+  full,
+}
+
+/// `seq` order for one session: n only after n−1, later ones kept until the gap fills, anything at or below the last
+/// applied ignored. The caller applies [next] and only then [commit]s it, so a failed apply loses nothing. Pure.
 class WatchCommandSequencer {
   WatchCommandSequencer(this.sessionId, {int lastApplied = 0}) : _last = lastApplied;
 
@@ -153,24 +172,50 @@ class WatchCommandSequencer {
 
   int get lastApplied => _last;
 
+  /// Kept commands, the next one included until it is committed.
   int get held => _held.length;
 
-  /// The commands now ready to apply, in order (empty for a replay, a held one or another session's).
-  List<WatchLinkCommand> accept(WatchLinkCommand c) {
+  WatchSeqAdmit admit(WatchLinkCommand c) {
     if (c.sessionId != sessionId || c.seq <= _last) {
+      return WatchSeqAdmit.replay;
+    }
+    if (_held.containsKey(c.seq)) {
+      return WatchSeqAdmit.stored;
+    }
+    // The next one is always kept, so a full store can't block the sequence.
+    if (_held.length >= watchHeldCommandsMax && c.seq != _last + 1) {
+      return WatchSeqAdmit.full;
+    }
+    _held[c.seq] = c;
+    return WatchSeqAdmit.stored;
+  }
+
+  /// The command to apply now, if it has arrived.
+  WatchLinkCommand? get next => _held[_last + 1];
+
+  /// [next] was applied.
+  void commit() {
+    final c = _held.remove(_last + 1);
+    assert(c != null, 'commit without a next command');
+    _last++;
+  }
+
+  /// Everything still kept, in seq order, and forgotten (the session is closing).
+  List<WatchLinkCommand> takeHeld() {
+    final out = _held.values.toList()..sort((a, b) => a.seq.compareTo(b.seq));
+    _held.clear();
+    return out;
+  }
+
+  /// [admit] then apply everything that is ready, with nothing that can fail in between (tests, pure callers).
+  List<WatchLinkCommand> accept(WatchLinkCommand c) {
+    if (admit(c) != WatchSeqAdmit.stored) {
       return const [];
     }
-    if (c.seq != _last + 1) {
-      if (_held.length < watchHeldCommandsMax || _held.containsKey(c.seq)) {
-        _held.putIfAbsent(c.seq, () => c);
-      }
-      return const [];
-    }
-    final ready = [c];
-    _last = c.seq;
-    for (var next = _held.remove(_last + 1); next != null; next = _held.remove(_last + 1)) {
-      ready.add(next);
-      _last = next.seq;
+    final ready = <WatchLinkCommand>[];
+    for (var n = next; n != null; n = next) {
+      ready.add(n);
+      commit();
     }
     return ready;
   }
@@ -196,8 +241,8 @@ class WatchSetBook {
     if (plan == null) {
       return null;
     }
-    final id = await _ledger.linkRow(_session.sessionId, setKey);
-    final existing = id == null ? null : (await _repo.getLogsByIds([id])).firstOrNull;
+    final known = await _ledger.linkRow(_session.sessionId, setKey);
+    final existing = known == null ? null : (await _repo.getLogsByIds([known])).firstOrNull;
     if (existing != null) {
       existing
         ..repetitions = values.reps
@@ -206,9 +251,14 @@ class WatchSetBook {
       await _repo.updateLocalDrift(existing);
       return existing;
     }
-    final log = plan.toLog(sessionId: _session.sessionId, values: values, date: now);
+    // The id is recorded before the row is written (two databases, no shared transaction): after a crash between
+    // the two, the replay writes the row under the same id instead of a second row.
+    final id = known ?? ps.uuid.v7();
+    if (known == null) {
+      await _ledger.setLinkRow(_session.sessionId, setKey, id, now);
+    }
+    final log = plan.toLog(sessionId: _session.sessionId, values: values, date: now)..id = id;
     await _repo.addLocalDrift(log);
-    await _ledger.setLinkRow(_session.sessionId, setKey, log.id!, now);
     return log;
   }
 }
@@ -225,8 +275,11 @@ enum WatchCommandOutcome {
   /// `skipRest`/`addRest` for a rest that is no longer the current one: dropped.
   staleRest,
 
-  /// A `log` for a set key the plan doesn't have: dropped.
+  /// A `log` for a set key the plan doesn't have: held for Revisar (only Descartar, there is no plan to keep it by).
   unknownSet,
+
+  /// More commands ahead of a gap than the phone keeps: not kept, the watch's queued copy brings it again.
+  full,
 }
 
 /// The phone's side of one Together session. The last applied seq is saved in the ledger after each command.
@@ -235,6 +288,7 @@ class WatchCommandHandler {
     this.session,
     this._gym,
     this._ledger,
+    this._paths,
     this._sequencer,
     this.book,
     this._serial,
@@ -251,12 +305,20 @@ class WatchCommandHandler {
   }) async {
     await writeWatchLinkPlan(paths, session);
     final last = await ledger.linkSeq(session.sessionId) ?? 0;
+    final sequencer = WatchCommandSequencer(session.sessionId, lastApplied: last);
+    // Commands kept ahead of a gap before the app stopped.
+    for (final c in await _readAhead(paths, session.sessionId)) {
+      if (sequencer.admit(c) == WatchSeqAdmit.replay) {
+        await _aheadFile(paths, c).delete();
+      }
+    }
     final serial = _Serial();
     return WatchCommandHandler._(
       session,
       gym,
       ledger,
-      WatchCommandSequencer(session.sessionId, lastApplied: last),
+      paths,
+      sequencer,
       WatchSetBook._(repo, ledger, session, serial),
       serial,
       now ?? DateTime.now,
@@ -266,6 +328,7 @@ class WatchCommandHandler {
   final WatchLinkSession session;
   final WatchLinkGym _gym;
   final WatchLedger _ledger;
+  final WatchPaths _paths;
   final WatchCommandSequencer _sequencer;
   final WatchSetBook book;
   final _Serial _serial;
@@ -279,24 +342,60 @@ class WatchCommandHandler {
     if (c.sessionId != session.sessionId) {
       return const <(int, WatchCommandOutcome)>[];
     }
-    final before = _sequencer.lastApplied;
-    final ready = _sequencer.accept(c);
-    if (ready.isEmpty) {
-      return [(c.seq, c.seq <= before ? WatchCommandOutcome.replay : WatchCommandOutcome.held)];
+    switch (_sequencer.admit(c)) {
+      case WatchSeqAdmit.replay:
+        return [(c.seq, WatchCommandOutcome.replay)];
+      case WatchSeqAdmit.full:
+        return [(c.seq, WatchCommandOutcome.full)];
+      case WatchSeqAdmit.stored:
+        break;
+    }
+    if (_sequencer.next == null) {
+      // Ahead of a gap: kept on disk too, so neither a restart nor the session's end loses it.
+      await _writeAhead(_paths, c);
+      return [(c.seq, WatchCommandOutcome.held)];
     }
     final out = <(int, WatchCommandOutcome)>[];
-    for (final r in ready) {
-      out.add((r.seq, await _apply(r)));
+    // One at a time: the seq moves only past a command that was applied. If an apply throws, it and the ones after
+    // it stay kept, and the error reaches the caller.
+    for (var n = _sequencer.next; n != null; n = _sequencer.next) {
+      out.add((n.seq, await _apply(n)));
+      _sequencer.commit();
+      await _ledger.setLinkSeq(session.sessionId, _sequencer.lastApplied, _now());
+      final f = _aheadFile(_paths, n);
+      if (f.existsSync()) {
+        await f.delete();
+      }
     }
-    await _ledger.setLinkSeq(session.sessionId, _sequencer.lastApplied, _now());
     return out;
+  });
+
+  /// The session ended on the phone: every `log` still waiting for an earlier seq goes to Revisar (late commands),
+  /// the rest means nothing any more. Returns how many were held.
+  Future<int> close() => _serial.run(() async {
+    var n = 0;
+    for (final c in _sequencer.takeHeld()) {
+      if (await _holdForReview(_ledger, _paths, session.owner, c, _now())) {
+        n++;
+      }
+      final f = _aheadFile(_paths, c);
+      if (f.existsSync()) {
+        await f.delete();
+      }
+    }
+    return n;
   });
 
   Future<WatchCommandOutcome> _apply(WatchLinkCommand c) async {
     switch (c.op) {
       case WatchLinkOp.log:
         final log = await book._log(c.setKey!, c.values!, _now());
-        return log == null ? WatchCommandOutcome.unknownSet : WatchCommandOutcome.applied;
+        if (log != null) {
+          return WatchCommandOutcome.applied;
+        }
+        // The watch counts it as saved once lastSeq passes it: never dropped silently.
+        await _holdForReview(_ledger, _paths, session.owner, c, _now());
+        return WatchCommandOutcome.unknownSet;
       case WatchLinkOp.skipRest || WatchLinkOp.addRest:
         if (_gym.restEndsAt != c.rest) {
           return WatchCommandOutcome.staleRest;
@@ -330,15 +429,32 @@ Future<bool> holdLateWatchCommand({
     return false;
   }
   final last = await ledger.linkSeq(command.sessionId) ?? 0;
-  if (command.seq <= last || await ledger.isHeld(command.sessionId, command.seq)) {
+  if (command.seq <= last) {
     return false;
   }
-  final plan = (await readWatchLinkPlan(paths, command.sessionId))?.sets[command.setKey];
+  return _holdForReview(ledger, paths, owner, command, now);
+}
+
+/// A `log` waits in Revisar: the ledger row first (it says whether this seq is new), then its values in a file. A
+/// row whose file is missing is dropped by Revisar; a file never exists without its row. The account is the plan's
+/// when the plan is known; a plan of another account is not held under [owner].
+Future<bool> _holdForReview(
+  WatchLedger ledger,
+  WatchPaths paths,
+  String owner,
+  WatchLinkCommand command,
+  DateTime now,
+) async {
+  if (command.op != WatchLinkOp.log) {
+    return false;
+  }
+  final session = await readWatchLinkPlan(paths, command.sessionId);
+  if (session != null && session.owner != owner) {
+    _logger.warning('watch link: late command of another account not held');
+    return false;
+  }
+  final plan = session?.sets[command.setKey];
   final name = 'cmd-${command.sessionId}-${command.seq}.json';
-  await _writeAtomic(
-    File(p.join(paths.commands.path, name)),
-    jsonEncode({'command': command.toJson(), 'plan': plan?.toJson()}),
-  );
   final held = await ledger.holdCommand(
     WatchHeldCommand(
       sessionId: command.sessionId,
@@ -348,33 +464,86 @@ Future<bool> holdLateWatchCommand({
       firstSeen: now,
     ),
   );
+  if (!held) {
+    return false;
+  }
+  await paths.commands.create(recursive: true);
+  await _writeAtomic(
+    File(p.join(paths.commands.path, name)),
+    jsonEncode({'command': command.toJson(), 'plan': plan?.toJson()}),
+  );
   _logger.info('watch link: late command ${command.seq} held for review');
-  return held;
+  return true;
 }
 
-/// A held late command as Revisar shows it; null when its payload is gone or unreadable.
-Future<({WatchLinkCommand command, WatchSetPlan? plan})?> readHeldWatchCommand(
-  WatchPaths paths,
-  WatchHeldCommand h,
-) async {
+File _aheadFile(WatchPaths paths, WatchLinkCommand c) =>
+    File(p.join(paths.commands.path, 'ahead-${c.sessionId}-${c.seq}.json'));
+
+Future<void> _writeAhead(WatchPaths paths, WatchLinkCommand c) async {
+  await paths.commands.create(recursive: true);
+  await _writeAtomic(_aheadFile(paths, c), encodeWatchLink(c));
+}
+
+Future<List<WatchLinkCommand>> _readAhead(WatchPaths paths, String sessionId) async {
+  if (!paths.commands.existsSync()) {
+    return const [];
+  }
+  final out = <WatchLinkCommand>[];
+  await for (final e in paths.commands.list(followLinks: false)) {
+    if (e is! File || !p.basename(e.path).startsWith('ahead-$sessionId-')) {
+      continue;
+    }
+    final c = parseWatchLink(await e.readAsString()).message;
+    if (c is WatchLinkCommand && c.sessionId == sessionId) {
+      out.add(c);
+    } else {
+      await e.delete();
+    }
+  }
+  return out;
+}
+
+/// A held late command as Revisar reads it.
+sealed class WatchHeldRead {
+  const WatchHeldRead();
+}
+
+/// Its payload file is gone: nothing to show or keep.
+final class WatchHeldMissing extends WatchHeldRead {
+  const WatchHeldMissing();
+}
+
+/// The file is there but can't be read now (locked device, a newer app's format): shown, only Descartar.
+final class WatchHeldUnreadable extends WatchHeldRead {
+  const WatchHeldUnreadable();
+}
+
+final class WatchHeldOk extends WatchHeldRead {
+  const WatchHeldOk(this.command, this.plan);
+
+  final WatchLinkCommand command;
+  final WatchSetPlan? plan;
+}
+
+Future<WatchHeldRead> readHeldWatchCommand(WatchPaths paths, WatchHeldCommand h) async {
   final f = File(p.join(paths.commands.path, h.payload));
   if (!f.existsSync()) {
-    return null;
+    return const WatchHeldMissing();
   }
   try {
     final j = jsonDecode(await f.readAsString()) as Map<String, Object?>;
     final c = parseWatchLink(jsonEncode(j['command'])).message;
     final plan = j['plan'];
-    if (c is! WatchLinkCommand) {
-      return null;
+    if (c is! WatchLinkCommand || c.setKey == null || c.values == null) {
+      return const WatchHeldUnreadable();
     }
-    return (
-      command: c,
-      plan: plan == null ? null : WatchSetPlan.fromJson(plan as Map<String, Object?>),
+    return WatchHeldOk(
+      c,
+      plan == null ? null : WatchSetPlan.fromJson(plan as Map<String, Object?>),
     );
   } on Object catch (e) {
     _logger.warning('watch link: unreadable held command (${e.runtimeType})');
-    return null;
+    return const WatchHeldUnreadable();
   }
 }
 
@@ -388,29 +557,32 @@ Future<void> dropHeldWatchCommand(WatchLedger ledger, WatchPaths paths, WatchHel
 }
 
 /// The watch's queued Together commands (`cmd_inbox/`), oldest first: each one that parses goes to [route] (gym
-/// mode's handler, or [holdLateWatchCommand]); every file is deleted once handled or unreadable. Returns how many
-/// were routed. Wired in step 3.
+/// mode's handler, or [holdLateWatchCommand]) and is then deleted; one that doesn't parse goes to `quarantine/`
+/// (Revisar); one that can't be read now stays. Returns how many were routed. Wired in step 3.
 Future<int> drainQueuedWatchCommands(
   WatchPaths paths,
   Future<void> Function(WatchLinkCommand c) route,
 ) async {
   var n = 0;
   for (final f in await watchEventFiles(paths.cmdInbox)) {
-    String? text;
+    final String text;
     try {
       text = await f.readAsString();
     } on FileSystemException {
-      text = null;
+      continue; // can't be read now (data protection): the next drain tries again
     }
-    final c = text == null ? null : parseWatchLink(text).message;
+    final c = parseWatchLink(text).message;
     if (c is WatchLinkCommand) {
       await route(c);
       n++;
+      if (f.existsSync()) {
+        await f.delete();
+      }
     } else {
-      _logger.warning('watch link: unreadable queued command dropped');
-    }
-    if (f.existsSync()) {
-      await f.delete();
+      // Never dropped unseen: Revisar lists it as an unreadable watch file, with Descartar.
+      _logger.warning('watch link: unreadable queued command quarantined');
+      await paths.quarantine.create(recursive: true);
+      await f.rename(p.join(paths.quarantine.path, p.basename(f.path)));
     }
   }
   return n;
@@ -427,8 +599,12 @@ Future<int> wipeWatchLinkFor(WatchLedger ledger, WatchPaths paths, String owner)
     await f.delete();
   }
   for (final f in await _planFiles(paths)) {
-    final s = await readWatchLinkPlan(paths, p.basename(f.path).replaceAll('.plan.json', ''));
+    final sid = p.basename(f.path).replaceAll('.plan.json', '');
+    final s = await readWatchLinkPlan(paths, sid);
     if (s == null || s.owner == owner) {
+      for (final c in await _readAhead(paths, sid)) {
+        await _aheadFile(paths, c).delete();
+      }
       await f.delete();
     }
   }

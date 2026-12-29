@@ -33,6 +33,7 @@ import 'package:wger/features/routines/models/session.dart';
 import 'package:wger/lamaral/watch/commands.dart';
 import 'package:wger/lamaral/watch/export.dart';
 import 'package:wger/lamaral/watch/ledger.dart';
+import 'package:wger/lamaral/watch/link.dart';
 import 'package:wger/lamaral/watch/paths.dart';
 import 'package:wger/lamaral/watch/protocol.dart';
 
@@ -930,6 +931,13 @@ class WatchImporter {
     // Late Together commands waiting in Revisar (sets the phone never wrote).
     for (final h in await ledger.heldCommands(owner)) {
       sets.add('cmd:${h.sessionId}:${h.seq}');
+    }
+    // Watch logs queued for gym mode and not handled yet: the wipe deletes them too.
+    for (final f in await watchEventFiles(paths.cmdInbox)) {
+      final c = parseWatchLink(await _read(f) ?? '').message;
+      if (c is WatchLinkCommand && c.op == WatchLinkOp.log) {
+        sets.add('queued:${c.sessionId}:${c.seq}');
+      }
     }
     return WatchLogoutCount(
       sets: sets.length,

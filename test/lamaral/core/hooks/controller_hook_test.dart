@@ -214,17 +214,21 @@ void main() {
     expect(service.log, ['showNotLogged', 'actionHandled']);
   });
 
-  test('H2: a never-completing surface flush still reaches actionHandled', () async {
-    debugFreyaModules = [
-      RecordingModule('la', surface: RecordingSurface(flushImpl: () => Completer<void>().future)),
-    ];
-    start();
-    await controller.handleAction(
-      null,
-      null,
-    ); // returns once freyaSurfaceFlushTimeout (3 s) has passed
-    expect(service.log, ['showNotLogged', 'actionHandled']);
-  }, timeout: const Timeout(Duration(seconds: 30)));
+  test(
+    'H2: a never-completing surface flush still reaches actionHandled',
+    () async {
+      debugFreyaModules = [
+        RecordingModule('la', surface: RecordingSurface(flushImpl: () => Completer<void>().future)),
+      ];
+      start();
+      await controller.handleAction(
+        null,
+        null,
+      ); // returns once freyaSurfaceFlushTimeout (3 s) has passed
+      expect(service.log, ['showNotLogged', 'actionHandled']);
+    },
+    timeout: const Timeout(Duration(seconds: 30)),
+  );
 
   test('H2: features off = zero surfaces', () async {
     // Since build 08 the roster's LiveActivityModule creates a surface, so "off" is pinned explicitly.

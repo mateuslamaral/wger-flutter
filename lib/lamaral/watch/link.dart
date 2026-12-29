@@ -374,7 +374,7 @@ Map<String, Object?> _object(Object? o, Set<String> keys) {
 }
 
 void _version(Map<String, Object?> m) {
-  if (m['v'] != watchLinkVersion) {
+  if (m['v'] is! int || m['v'] != watchLinkVersion) {
     throw const _Fail(WatchParseError.version);
   }
 }
