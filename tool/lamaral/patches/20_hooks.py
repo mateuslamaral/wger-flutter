@@ -152,3 +152,43 @@ replace(UNREACHABLE,
         "                }\n"
         "                await ref.read(authProvider.notifier).logout();\n",
         'lamaral:hooks:h9-unreachable')
+
+# H11 — the Dashboard's measurements carousel as tall as its tallest card, so no card scrolls inside the list and takes
+# its vertical drags (lib/lamaral/dashboard_fit.dart). Unconditional, like H3.
+MEAS = 'lib/core/widgets/dashboard/widgets/measurements.dart'
+insert_after(MEAS, L10N_IMPORT,
+             "import 'package:wger/lamaral/dashboard_fit.dart'; // lamaral:hooks:h11-import\n",
+             'lamaral:hooks:h11-import')
+replace(MEAS,
+        "                            .map<Widget>((item) => CategoriesCard(item, elevation: 0))\n",
+        "                            // lamaral:hooks:h11-card report a card taller than its box\n"
+        "                            .map<Widget>(\n"
+        "                              (item) => FreyaFitCarouselCard(\n"
+        "                                child: CategoriesCard(item, elevation: 0),\n"
+        "                              ),\n"
+        "                            )\n",
+        'lamaral:hooks:h11-card')
+replace(MEAS,
+        "                          aspectRatio: 1.1,\n",
+        "                          aspectRatio: 1.1,\n"
+        "                          // lamaral:hooks:h11-height null keeps the upstream box (width / 1.1)\n"
+        "                          height: ref.watch(freyaDashboardCarouselHeightProvider),\n",
+        'lamaral:hooks:h11-height')
+# The phone Dashboard builds every card once (at most six) instead of a lazy list: a card that scrolled far off was
+# disposed, came back in its shorter loading state, and the list corrected its scroll offset under the finger.
+DASH = 'lib/core/dashboard.dart'
+replace(DASH,
+        "              ? ListView.builder(\n"
+        "                  padding: const EdgeInsets.all(10),\n"
+        "                  itemBuilder: (context, index) => _getDashboardWidget(visibleWidgets[index]),\n"
+        "                  itemCount: visibleWidgets.length,\n"
+        "                )\n",
+        "              // lamaral:hooks:h11-list every card stays built, so none comes back at another height\n"
+        "              ? SingleChildScrollView(\n"
+        "                  padding: const EdgeInsets.all(10),\n"
+        "                  child: Column(\n"
+        "                    crossAxisAlignment: CrossAxisAlignment.stretch,\n"
+        "                    children: [for (final w in visibleWidgets) _getDashboardWidget(w)],\n"
+        "                  ),\n"
+        "                )\n",
+        'lamaral:hooks:h11-list')
