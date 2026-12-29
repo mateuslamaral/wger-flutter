@@ -192,12 +192,15 @@ gives what `restsAfter` gave before.
   replay after a crash reuses it. A `log` for a set the plan lacks goes to Revisar (only Descartar).
   After `close()` a command is a late one (held, never applied). Kept-ahead files of a handler that is gone (the app
   stopped mid-session) go to Revisar at the next import scan; the logout warning counts them and the wipe deletes
-  them. When that session's handler opens again (the workout still runs), its undecided held sets leave Revisar and
-  apply in `seq` order, so no stale copy stays there to undo a newer edit. A resolved late set (Manter or Descartar)
+  them. A handler counts as open before it reads its kept and held commands, so the sweep never moves one meanwhile.
+  When that session's handler opens again (the workout still runs), the held sets it takes back into its sequence
+  leave Revisar and apply in `seq` order, so no stale copy stays there to undo a newer edit. A held set it can't take
+  back (the sequence already passed it, e.g. a set the plan lacked; or the store is full) stays in Revisar. A resolved late set (Manter or Descartar)
   marks **only its own seqs** done (`link_done`): a copy of one is a replay, an earlier seq still on its way is new
   and is held, and a handler passes the done seqs in its sequence. Manter records its row in `link_rows`, so a later
-  edit updates it. A held set's ledger row is written before its values file; a copy that finds the row without the
-  file writes the file, so a stop between the two loses nothing.
+  edit updates it. A held set's values file is written before its ledger row: a stop between the two leaves values
+  without a row, which the next copy completes and the logout wipe deletes; a row found without its file (older
+  data) is filled in by the next copy too.
 - A late `log` (seq above what the phone applied, workout already ended) is held, never written by itself:
   Revisar lists it with Manter (one new row in its workout, or that day's) and Descartar. Held sets count in the
   Revisar number and the logout warning; the confirmed logout deletes them, their plans and the queued commands.
