@@ -192,8 +192,12 @@ gives what `restsAfter` gave before.
   replay after a crash reuses it. A `log` for a set the plan lacks goes to Revisar (only Descartar).
   After `close()` a command is a late one (held, never applied). Kept-ahead files of a handler that is gone (the app
   stopped mid-session) go to Revisar at the next import scan; the logout warning counts them and the wipe deletes
-  them. A resolved late set (Manter or Descartar) moves the session's `seq` past it, so its queued copy is a replay,
-  and Manter records its row in `link_rows`, so a later edit updates it.
+  them. When that session's handler opens again (the workout still runs), its undecided held sets leave Revisar and
+  apply in `seq` order, so no stale copy stays there to undo a newer edit. A resolved late set (Manter or Descartar)
+  marks **only its own seqs** done (`link_done`): a copy of one is a replay, an earlier seq still on its way is new
+  and is held, and a handler passes the done seqs in its sequence. Manter records its row in `link_rows`, so a later
+  edit updates it. A held set's ledger row is written before its values file; a copy that finds the row without the
+  file writes the file, so a stop between the two loses nothing.
 - A late `log` (seq above what the phone applied, workout already ended) is held, never written by itself:
   Revisar lists it with Manter (one new row in its workout, or that day's) and Descartar. Held sets count in the
   Revisar number and the logout warning; the confirmed logout deletes them, their plans and the queued commands.
