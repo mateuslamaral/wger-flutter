@@ -192,3 +192,20 @@ replace(DASH,
         "                  ),\n"
         "                )\n",
         'lamaral:hooks:h11-list')
+
+# H12 — the Dashboard order Mateus chose (2026-12-29): today's workout first, trophies last, every card still movable
+# by hand. New installs get it as the default; an order saved before is moved once (lib/lamaral/dashboard_order.dart).
+SETTINGS_NOTIFIER = 'lib/core/app_settings_notifier.dart'
+insert_after(SETTINGS_NOTIFIER, L10N_IMPORT,
+             "import 'package:wger/lamaral/dashboard_order.dart'; // lamaral:hooks:h12-import\n",
+             'lamaral:hooks:h12-import')
+replace(SETTINGS_NOTIFIER,
+        "  DashboardWidget.values.map((widget) => DashboardItem(widget)),\n",
+        "  // lamaral:hooks:h12-default today's workout first, trophies last\n"
+        "  freyaDashboardOrder(DashboardWidget.values).map((widget) => DashboardItem(widget)),\n",
+        'lamaral:hooks:h12-default')
+replace(SETTINGS_NOTIFIER,
+        "      dashboardItems: _readDashboardItems(stored),\n",
+        "      // lamaral:hooks:h12-once an order saved before Freya's is moved once, then left to the user\n"
+        "      dashboardItems: await freyaApplyDashboardOrderOnce(_prefs, stored, _readDashboardItems(stored)),\n",
+        'lamaral:hooks:h12-once')
