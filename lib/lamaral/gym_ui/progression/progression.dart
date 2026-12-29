@@ -60,6 +60,11 @@ class _Stopped implements Exception {
   const _Stopped();
 }
 
+/// A later app version wrote this entry's block: nothing of it is read or written, a queued number included.
+class _TooNew implements Exception {
+  const _TooNew();
+}
+
 /// "Daqui pra frente": offers, accepts and undoes a new target, and sends it to the server when it can.
 ///
 /// The queue in memory is the truth once it is loaded; every change of it is saved and laid over the loaded routines.
@@ -86,8 +91,8 @@ class FreyaProgression {
   /// False until the stored queue was read: nothing may be saved over it.
   bool _readable = false;
 
-  /// Entries whose history was already written back once. Without a limit, a server that doesn't keep it would be
-  /// written to after every load.
+  /// Entries whose block was written back and hasn't been seen on the server since. Without this, a server that doesn't
+  /// keep it would be written to after every load.
   final _repaired = <int>{};
 
   bool get _active => _owner != null && _readable && !_disposed;
@@ -234,9 +239,10 @@ class FreyaProgression {
       return null;
     }
     num? startReps;
+    var freePress = false;
     for (final e in entries) {
       final block = _blockFor(e);
-      if ((block?.newer ?? false) || _data.jobsOf(e.id).any((j) => j.inConflict)) {
+      if (_tooNew(e) || _data.jobsOf(e.id).any((j) => j.inConflict)) {
         return null;
       }
       final history = block?.historyFor(e, settled: _data.jobsOf(e.id).isEmpty);
@@ -244,6 +250,7 @@ class FreyaProgression {
         return null;
       }
       startReps ??= history?.startReps;
+      freePress |= block?.freePress ?? true;
     }
     final ids = {for (final e in entries) e.id};
     return freyaProgressionOffer(
@@ -253,8 +260,19 @@ class FreyaProgression {
           if (ids.contains(s.slotEntryId) && s.exerciseId == done.exerciseId) s,
       ],
       startReps: startReps,
+      freePress: freePress,
     );
   }
+
+  /// A later app version wrote the server's block or the phone's copy: both are left alone.
+  bool _tooNew(PlanEntry e) =>
+      ProgressionBlock.tooNew(e.config) ||
+      _data.blocks.any((b) => b.entryId == e.id && b.block.newer);
+
+  bool _anyTooNew(Iterable<StoredBlock> blocks) => blocks.any((b) {
+    final e = _planEntry(b.routineId, b.entryId);
+    return b.block.newer || e != null && _tooNew(e);
+  });
 
   /// The phone's copy, which already holds what the last full load had; else the server's block.
   ProgressionBlock? _blockFor(PlanEntry e) =>
@@ -276,18 +294,24 @@ class FreyaProgression {
       return null;
     }
     // A second tap on the same card
-    if (offer.entries.any((e) => _alreadyTaken(e, offer))) {
+    if (offer.entries.any((e) => _tooNew(e) || _alreadyTaken(e, offer))) {
       return null;
     }
     final id = ps.uuid.v4();
     final at = freyaIsoWithOffset(clock.now());
     var data = _data;
     for (final e in offer.entries) {
+      var block = _blockFor(e) ?? ProgressionBlock.fresh(e, offer.startReps);
+      final start =
+          block.historyFor(e, settled: _data.jobsOf(e.id).isEmpty).startReps ?? offer.startReps;
+      if (!freyaSameNumber(start, block.startReps)) {
+        block = block.withValue('start_reps', start);
+      }
       Map<String, num?> side(num? weight, num? reps) => {
         'weight': weight,
         'reps': reps,
         'sets': e.sets,
-        'start_reps': offer.startReps,
+        'start_reps': start,
       };
       final change = ProgressionChange({
         'id': id,
@@ -318,25 +342,16 @@ class FreyaProgression {
             newValue: offer.weight!,
           ),
       ];
-      data = data
-          .withBlock(
-            e.id,
-            e.routineId,
-            (_blockFor(e) ?? ProgressionBlock.fresh(e, offer.startReps)).add(
-              change,
-              startReps: offer.startReps,
-            ),
-          )
-          .withJobs([
-            ...data.jobs,
-            ProgressionJob(
-              entryId: e.id,
-              exerciseId: e.exerciseId,
-              routineId: e.routineId,
-              changeId: id,
-              rows: offer.heavier ? rows : rows.reversed.toList(),
-            ),
-          ]);
+      data = data.withBlock(e.id, e.routineId, block.add(change)).withJobs([
+        ...data.jobs,
+        ProgressionJob(
+          entryId: e.id,
+          exerciseId: e.exerciseId,
+          routineId: e.routineId,
+          changeId: id,
+          rows: offer.heavier ? rows : rows.reversed.toList(),
+        ),
+      ]);
     }
     _reverts.removeWhere((j) => offer.entries.any((e) => e.id == j.entryId));
     await _set(data);
@@ -365,7 +380,9 @@ class FreyaProgression {
       for (final b in _data.blocks)
         if (b.block.changes.any((c) => c.id == changeId && !c.undone)) b,
     ];
-    if (touched.isEmpty || touched.any((b) => _standing(b)!.id != changeId)) {
+    if (touched.isEmpty ||
+        _anyTooNew(touched) ||
+        touched.any((b) => _standing(b)!.id != changeId)) {
       return false;
     }
     var data = _data;
@@ -473,6 +490,9 @@ class FreyaProgression {
     return heavier ? [?weight, ?reps] : [?reps, ?weight];
   }
 
+  Iterable<StoredBlock> _blocksOf(String changeId) =>
+      _data.blocks.where((b) => b.block.changes.any((c) => c.id == changeId));
+
   // --- conflicts -------------------------------------------------------------------------------------------------
 
   /// "Usar … mesmo assim": writes over the number found on the server, which becomes what an undo goes back to. False
@@ -480,7 +500,10 @@ class FreyaProgression {
   Future<bool> overwriteConflict(String changeId) async {
     await _loaded;
     final jobs = [..._data.jobs.where((j) => j.changeId == changeId && j.inConflict)];
-    if (!_active || jobs.isEmpty || jobs.any((j) => !j.canOverwrite)) {
+    if (!_active ||
+        jobs.isEmpty ||
+        jobs.any((j) => !j.canOverwrite) ||
+        _anyTooNew(_blocksOf(changeId))) {
       return false;
     }
     var data = _data;
@@ -519,7 +542,7 @@ class FreyaProgression {
   /// an exercise the plan splits in two.
   Future<void> dismissConflict(String changeId) async {
     await _loaded;
-    if (!_active) {
+    if (!_active || _anyTooNew(_blocksOf(changeId))) {
       return;
     }
     var data = _data;
@@ -587,7 +610,8 @@ class FreyaProgression {
     }
     var data = _data;
     for (final b in _data.blocks.where((b) => b.routineId == routineId)) {
-      if (plan[b.entryId]?.exerciseId != b.exerciseId) {
+      final e = plan[b.entryId];
+      if (e == null || e.exerciseId != b.exerciseId && !_tooNew(e)) {
         data = data.withoutEntry(b.entryId);
       }
     }
@@ -595,16 +619,20 @@ class FreyaProgression {
       final server = ProgressionBlock.read(e.config, e.exerciseId);
       final phone = data.blockOf(e.id, e.exerciseId);
       // An entry with something waiting is joined when it is sent
-      if (data.jobsOf(e.id).isNotEmpty || (server == null && phone == null)) {
+      if (_tooNew(e) || data.jobsOf(e.id).isNotEmpty || (server == null && phone == null)) {
         continue;
       }
-      final joined = server == null || server.newer || phone == null
+      final joined = server == null || phone == null
           ? (server ?? phone!)
           : ProgressionBlock.merge(server, phone);
       if (!joined.sameAs(phone)) {
         data = data.withBlock(e.id, routineId, joined);
       }
-      if (!joined.sameAs(server) && _writable(e.config) && _repaired.add(e.id)) {
+      // Reps edited outside Freya are only stored after a fresh look: this load can be older than what was just sent
+      final repsEdited = !freyaSameNumber(joined.historyFor(e).startReps, joined.startReps);
+      if (joined.sameAs(server) && !repsEdited) {
+        _repaired.remove(e.id);
+      } else if (_writable(e.config) && _repaired.add(e.id)) {
         data = data.withJobs([
           ...data.jobs,
           ProgressionJob(
@@ -668,6 +696,9 @@ class FreyaProgression {
       } on _Stopped {
         blocked.add(job.entryId);
         _sendAgain = _owner == owner;
+      } on _TooNew {
+        // Waits for the app's update; asked again with the next load
+        blocked.add(job.entryId);
       } catch (e) {
         if (_disposed || _owner != owner) {
           return;
@@ -755,6 +786,9 @@ class FreyaProgression {
     final plan = await repo.loadPlan(sent.routineId);
     var job = _current(owner, sent);
     final entry = plan[job.entryId];
+    if (entry != null && _tooNew(entry)) {
+      throw const _TooNew();
+    }
     if (entry == null || entry.exerciseId != job.exerciseId) {
       await _set(_data.withoutEntry(job.entryId));
       return;
@@ -772,9 +806,9 @@ class FreyaProgression {
     job = _current(owner, job);
     final phone = _data.blockOf(job.entryId, job.exerciseId);
     final server = ProgressionBlock.read(entry.config, entry.exerciseId);
-    if (phone != null && !(server?.newer ?? false) && _writable(entry.config)) {
+    if (phone != null && _writable(entry.config)) {
       var block = server == null ? phone : ProgressionBlock.merge(server, phone);
-      if (server != null && !job.rows.any((r) => r.state == RowState.sent)) {
+      if (!job.rows.any((r) => r.state == RowState.sent)) {
         // The plan as it was before what is waiting: does it show reps edited outside Freya?
         // An undo still on its way needs no care: the plan then matches what it takes back.
         final applying = {
@@ -782,7 +816,9 @@ class FreyaProgression {
             if (!j.undo) ?j.changeId,
         };
         final start = block.without(applying).historyFor(entry).startReps;
-        block = ProgressionBlock.merge(server, phone, startReps: start);
+        if (!freyaSameNumber(start, block.startReps)) {
+          block = block.withValue('start_reps', start);
+        }
       }
       if (!block.sameAs(phone)) {
         await _set(_data.withBlock(job.entryId, job.routineId, block));

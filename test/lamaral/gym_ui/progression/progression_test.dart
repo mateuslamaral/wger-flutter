@@ -61,6 +61,10 @@ void main() {
 
   List<String> paths(FakeWger s) => [for (final (p, _) in s.writes) p];
 
+  /// Two days ago, for a change with a later one on top.
+  Future<T> earlier<T>(Future<T> Function() f) =>
+      withClock(Clock.fixed(DateTime.now().subtract(const Duration(days: 2))), f);
+
   /// Plan 12 × 40 with start reps 8 already stored.
   FakeWger withStart() => FakeWger([
     entryJson(
@@ -116,7 +120,7 @@ void main() {
       await h.take([set(12, 35)]);
       expect(paths(h.server), ['slot-entry/1', _load]);
       final f = h.server.freya(1)!;
-      expect((f['start_reps'], f['weight_unit'], f['rep_unit']), (12, 1, 1));
+      expect((f['start_reps'], f['weight_unit'], f['rep_unit']), (12, 'kg', 'reps'));
     });
 
     test('the new target shows at once, before the server has it', () async {
@@ -339,7 +343,7 @@ void main() {
       server.setValue(1, 'repetitions_configs', 6);
       await h.load();
       await withClock(Clock.fixed(DateTime.now().add(const Duration(days: 2))), () async {
-        final o = await h.offer([set(5, 45, session: 's2')]);
+        final o = await h.offer([set(6, 45, session: 's2')]);
         expect((o!.startReps, o.reps, o.weight), (6, null, 45));
       });
     });
@@ -464,11 +468,8 @@ void main() {
         final server = withStart();
         final h = await start(server);
         h.online(false);
-        final a = await h.take(heavier);
-        late String b;
-        await withClock(Clock.fixed(DateTime.now().add(const Duration(days: 2))), () async {
-          b = await h.take([set(10, 45, session: 's2')], session: 's2');
-        });
+        final a = await earlier(() => h.take(heavier));
+        final b = await h.take([set(10, 45, session: 's2')], session: 's2');
         server.beforeWrite = (p, _) => p == _reps ? throw http.ClientException('gone') : null;
         h.online(true);
         await h.settle();
@@ -490,11 +491,8 @@ void main() {
     test('of two sent changes, one after the other', () async {
       final server = withStart();
       final h = await start(server);
-      final a = await h.take(heavier);
-      late String b;
-      await withClock(Clock.fixed(DateTime.now().add(const Duration(days: 2))), () async {
-        b = await h.take([set(9, 45, session: 's2')], session: 's2');
-      });
+      final a = await earlier(() => h.take(heavier));
+      final b = await h.take([set(9, 45, session: 's2')], session: 's2');
       expect(await h.progression.undo(a), isFalse, reason: 'the later one stands on it');
       h.online(false);
       expect(await h.progression.undo(b), isTrue);
@@ -613,11 +611,8 @@ void main() {
       final server = FakeWger([entryJson(sets: 1), entryJson(id: 2, sets: 2)]);
       final h = await start(server);
       h.online(false);
-      final a = await h.take([set(12, 42.5)]);
-      late String b;
-      await withClock(Clock.fixed(DateTime.now().add(const Duration(days: 2))), () async {
-        b = await h.take([set(12, 45, session: 's2')], session: 's2');
-      });
+      final a = await earlier(() => h.take([set(12, 42.5)]));
+      final b = await h.take([set(12, 45, session: 's2')], session: 's2');
       server.setValue(1, 'weight_configs', 50);
       h.online(true);
       await h.settle();
@@ -819,11 +814,9 @@ void main() {
     test('an old copy written back by the website is repaired, and the start reps stay', () async {
       final server = withStart();
       final h = await start(server);
-      await h.take(heavier);
+      await earlier(() => h.take(heavier));
       final old = Map<String, dynamic>.of(server.freya(1)!);
-      await withClock(Clock.fixed(DateTime.now().add(const Duration(days: 2))), () async {
-        await h.take([set(9, 45, session: 's2')], session: 's2');
-      });
+      await h.take([set(9, 45, session: 's2')], session: 's2');
       expect((server.repsOf(1), server.weightOf(1)), (9, 45));
       server.entry(1)['config'] = {'freya': old};
       await h.load();
@@ -831,16 +824,70 @@ void main() {
       expect(server.freya(1)!['start_reps'], 8);
     });
 
-    test('reps edited on the web are stored as the start with the next change', () async {
+    test('reps edited on the web: the new start, stored with a stamp by the next load', () async {
+      final server = withStart();
+      final h = await start(server);
+      await earlier(() => h.take(heavier));
+      final old = Map<String, dynamic>.of(server.freya(1)!);
+      server
+        ..setValue(1, 'repetitions_configs', 6)
+        ..writes.clear();
+      await h.load();
+      expect(paths(server), ['slot-entry/1']);
+      expect(server.freya(1)!['start_reps'], 6);
+      expect((server.freya(1)!['edited'] as Json).keys, ['start_reps']);
+      await h.load();
+      expect(paths(server), ['slot-entry/1'], reason: 'once');
+      // The website writes its old copy back
+      server.entry(1)['config'] = {'freya': old};
+      await h.load();
+      expect(server.freya(1)!['start_reps'], 6);
+      await h.take([set(6, 45, session: 's2')], session: 's2');
+      expect(server.freya(1)!['start_reps'], 6);
+    });
+
+    test('an edit seen in a load is checked again before it is stored', () async {
       final server = withStart();
       final h = await start(server);
       await h.take(heavier);
-      server.setValue(1, 'repetitions_configs', 6);
+      server
+        ..writes.clear()
+        ..setValue(1, 'repetitions_configs', 6)
+        // This load still answers 6
+        ..duringRead = () async => server.setValue(1, 'repetitions_configs', 10);
       await h.load();
-      await withClock(Clock.fixed(DateTime.now().add(const Duration(days: 2))), () async {
-        await h.take([set(5, 45, session: 's2')], session: 's2');
-      });
-      expect(server.freya(1)!['start_reps'], 6);
+      expect(server.writes, isEmpty);
+      expect(server.freya(1)!['start_reps'], 8);
+      expect(h.shown(1), (10, 42.5));
+    });
+
+    test('undoing a change made with a wrong clock leaves the start reps alone', () async {
+      final server = withStart();
+      final h = await start(server);
+      await withClock(
+        Clock.fixed(DateTime.now().add(const Duration(days: 300))),
+        () => h.take(heavier),
+      );
+      await h.load();
+      final b = await h.take([set(9, 45, session: 's2')], session: 's2');
+      await h.load();
+      expect(server.freya(1)!['start_reps'], 8);
+      expect(await h.progression.undo(b), isTrue);
+      await h.settle();
+      expect((server.repsOf(1), server.weightOf(1)), (10, 42.5));
+      expect(server.freya(1)!['start_reps'], 8);
+    });
+
+    test('an old copy written back twice in one run is repaired twice', () async {
+      final server = withStart();
+      final h = await start(server);
+      final old = server.entry(1)['config'];
+      await h.take(heavier);
+      for (var i = 0; i < 2; i++) {
+        server.entry(1)['config'] = old;
+        await h.load();
+        expect(server.changes(1), hasLength(1));
+      }
     });
 
     test('a server that does not keep it is written to once, not after every load', () async {
@@ -857,26 +904,48 @@ void main() {
       expect(paths(server), ['slot-entry/1']);
     });
 
-    test('a newer version, or something else in config: the numbers go, config stays', () async {
-      for (final config in <Object>[
-        'text',
-        {
-          'freya': {'v': 2, 'exercise': 4, 'start_reps': 8},
-        },
-      ]) {
-        SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty();
-        final server = FakeWger([entryJson()]);
+    test('something else in config: the numbers go, config stays', () async {
+      final server = FakeWger([entryJson()]);
+      final h = await start(server);
+      h.online(false);
+      await h.take([set(12, 42.5)]);
+      server.entry(1)['config'] = 'text';
+      h.online(true);
+      await h.settle();
+      await h.load();
+      expect(paths(server), [_load]);
+      expect(server.entry(1)['config'], 'text');
+    });
+
+    test(
+      'a block of a later app: nothing is offered, undone or written until the update',
+      () async {
+        final server = withStart();
         final h = await start(server);
+        final id = await earlier(() => h.take(heavier));
         h.online(false);
-        await h.take([set(12, 42.5)]);
-        server.entry(1)['config'] = config;
+        await h.take([set(9, 45, session: 's2')], session: 's2');
+        final known = server.freya(1)!;
+        final later = {...known, 'v': 2, 'steps': 'new', 'exercise': 9};
+        server
+          ..entry(1)['config'] = {'freya': later}
+          ..writes.clear();
         h.online(true);
         await h.settle();
         await h.load();
-        expect(paths(server), [_load]);
-        expect(server.entry(1)['config'], config);
-      }
-    });
+        expect(server.writes, isEmpty, reason: 'the queued numbers wait too');
+        expect(server.freya(1), later);
+        expect(await h.progression.unsentCount(), 1);
+        expect(h.progression.conflicts, isEmpty);
+        expect(await h.offer([set(9, 50, session: 's3')]), isNull);
+        expect(await h.progression.undo(id), isFalse);
+        // The app was updated: what waited is still there
+        server.entry(1)['config'] = {'freya': known};
+        await h.load();
+        expect((server.repsOf(1), server.weightOf(1)), (9, 45));
+        expect(server.changes(1), hasLength(2));
+      },
+    );
   });
 
   test('a failed change is tried again after two minutes, and a later one waits for it', () {

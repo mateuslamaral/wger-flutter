@@ -29,11 +29,18 @@ import 'harness.dart';
 PlanEntry entry(Json j) => PlanEntry.of(SlotEntry.fromJson(j), 7);
 
 /// The offer as (reps, load), or null.
-(num?, num?)? offer(Json plan, List<Log> sets, {num? start = 8, List<PlanEntry>? entries}) {
+(num?, num?)? offer(
+  Json plan,
+  List<Log> sets, {
+  num? start = 8,
+  List<PlanEntry>? entries,
+  bool freePress = false,
+}) {
   final o = freyaProgressionOffer(
     entries: entries ?? [entry(plan)],
     sets: sets,
     startReps: start,
+    freePress: freePress,
   );
   return o == null ? null : (o.reps, o.weight);
 }
@@ -67,6 +74,15 @@ void main() {
       expect(offer(plan, [set(6, 42.5)]), (8, 42.5));
       expect(offer(plan, [set(5, 42.5)]), isNull);
       expect(offer(plan, [set(3, 50)]), isNull);
+    });
+
+    test('a press with free weights: heavier only once the start reps are reached', () {
+      expect(offer(plan, [set(8, 42.5)], freePress: true), (8, 42.5));
+      expect(offer(plan, [set(7, 42.5)], freePress: true), isNull);
+      expect(offer(plan, [set(10, 42.5), set(7, 42.5)], freePress: true), isNull);
+      // Only the heavier load is stricter
+      expect(offer(plan, [set(6, 35)], freePress: true), (null, 35));
+      expect(offer(plan, [set(13, 40)], freePress: true), (13, null));
     });
 
     test('the first change ever starts from the plan itself', () {

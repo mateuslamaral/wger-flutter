@@ -27,7 +27,7 @@ import 'package:wger/features/routines/models/log.dart';
 import 'package:wger/features/routines/models/routine.dart';
 import 'package:wger/features/routines/models/slot_entry.dart';
 
-/// How far under the start reps a heavier set may be and still be offered.
+/// How far under the start reps a heavier set may be and still be offered, except on a press with free weights.
 const freyaMaxRepsUnderStart = 2;
 
 int _cents(num x) => (x * 100).round();
@@ -212,10 +212,12 @@ class ProgressionOffer {
 
 /// What to offer after the last of [sets], today's sets of [entries]' exercise in the order they were done. Null: no
 /// offer. [startReps] is the block's; null when Freya has stored nothing yet (then the plan's reps count).
+/// On a [freePress] a heavier load is offered only once the start reps are reached at it.
 ProgressionOffer? freyaProgressionOffer({
   required List<PlanEntry> entries,
   required List<Log> sets,
   num? startReps,
+  bool freePress = true,
 }) {
   if (entries.isEmpty || sets.isEmpty) {
     return null;
@@ -284,7 +286,7 @@ ProgressionOffer? freyaProgressionOffer({
   if (weight < planWeight) {
     return offer(weight: weight);
   }
-  if (start != null && lowest < start - freyaMaxRepsUnderStart) {
+  if (start != null && lowest < start - (freePress ? 0 : freyaMaxRepsUnderStart)) {
     return null;
   }
   if (planReps == null || plan.repsRange) {

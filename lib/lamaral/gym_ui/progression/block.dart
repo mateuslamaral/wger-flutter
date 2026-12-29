@@ -16,16 +16,22 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-// Freya (lamaral fork) — health runbooks/freya-progression-PLAN.md §3
+// Freya (lamaral fork) — health runbooks/freya-progression-storage.md (version 4)
 
+import 'dart:math' as math;
+
+import 'package:clock/clock.dart';
 import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
+import 'package:wger/core/consts.dart';
 import 'package:wger/lamaral/gym_ui/progression/rules.dart';
 
 /// The key in a slot entry's `config` JSON that belongs to Freya.
 const freyaConfigKey = 'freya';
 const _version = 1;
-const _maxChanges = 5;
+
+/// The lists that are cut, and how many of the newest stay.
+const _keep = {'changes': 5, 'pushes': 6};
 
 /// ISO 8601 with the local offset ("2026-12-29T18:05:00.000-03:00"): an instant that still tells the day it was there.
 String freyaIsoWithOffset(DateTime t) {
@@ -33,6 +39,38 @@ String freyaIsoWithOffset(DateTime t) {
   final o = local.timeZoneOffset;
   String two(int n) => n.abs().toString().padLeft(2, '0');
   return '${local.toIso8601String()}${o.isNegative ? '-' : '+'}${two(o.inHours)}:${two(o.inMinutes % 60)}';
+}
+
+/// How late a stored time counts. More than a day ahead of this phone's clock, it was written with a wrong clock and
+/// counts as the oldest; two of those keep their own order. No time at all is older still.
+@immutable
+class _Rank implements Comparable<_Rank> {
+  factory _Rank(Object? time) {
+    final t = time is String ? DateTime.tryParse(time) : null;
+    return _Rank._(
+      t != null && !t.isAfter(clock.now().add(const Duration(days: 1))),
+      t?.microsecondsSinceEpoch ?? 0,
+    );
+  }
+  const _Rank._(this.credible, this.moment);
+
+  final bool credible;
+  final int moment;
+
+  @override
+  int compareTo(_Rank o) =>
+      credible == o.credible ? moment.compareTo(o.moment) : (credible ? 1 : -1);
+}
+
+/// The stamp of an edit made now: always later than the [old] one it replaces, even if the clock was set back a little.
+String _later(Object? old) {
+  final now = clock.now();
+  final rank = _Rank(old);
+  return freyaIsoWithOffset(
+    !rank.credible || now.microsecondsSinceEpoch > rank.moment
+        ? now
+        : DateTime.fromMicrosecondsSinceEpoch(rank.moment).add(const Duration(seconds: 1)),
+  );
 }
 
 /// A change of a target. Wraps its JSON, so keys a later version adds survive.
@@ -65,11 +103,16 @@ class ProgressionChange {
   ({num? weight, num? reps}) _numbers(String side) =>
       (weight: _number(side, 'weight'), reps: _number(side, 'reps'));
 
-  ProgressionChange undo() => ProgressionChange({...json, 'undone': true});
+  ProgressionChange _edit(Map<String, dynamic> values) => ProgressionChange({
+    ...json,
+    ...values,
+    'edited': _later(json['edited'] ?? json['at']),
+  });
+
+  ProgressionChange undo() => _edit({'undone': true});
 
   /// The number found on the server becomes what an undo goes back to.
-  ProgressionChange withBefore(Map<String, num?> numbers) => ProgressionChange({
-    ...json,
+  ProgressionChange withBefore(Map<String, num?> numbers) => _edit({
     'before': {...json['before'] as Map<String, dynamic>, ...numbers},
   });
 }
@@ -83,77 +126,98 @@ class ProgressionBlock {
     'v': _version,
     'exercise': plan.exerciseId,
     'start_reps': startReps,
-    'weight_unit': plan.weightUnitId,
-    'rep_unit': plan.repUnitId,
+    'weight_unit': switch (plan.weightUnitId) {
+      WEIGHT_UNIT_KG => 'kg',
+      WEIGHT_UNIT_LB => 'lb',
+      final id => id,
+    },
+    'rep_unit': plan.repUnitId == REP_UNIT_REPETITIONS_ID ? 'reps' : plan.repUnitId,
+    'edited': const <String, dynamic>{},
     'changes': const <Object?>[],
   });
 
-  /// The block in a slot entry's [config]; null when there is none or it belongs to [exercise]'s predecessor.
+  /// The block in a slot entry's [config]; null when there is none or it belongs to [exercise]'s predecessor. Check
+  /// [tooNew] first.
   static ProgressionBlock? read(Object? config, int exercise) {
     final j = config is Map ? config[freyaConfigKey] : null;
-    return j is Map<String, dynamic> && j['v'] is int && j['exercise'] == exercise
-        ? ProgressionBlock(j)
-        : null;
+    return j is Map<String, dynamic> && j['exercise'] == exercise ? ProgressionBlock(j) : null;
+  }
+
+  /// Whether [config] holds a block of a later app version: no offer and no writing for that exercise, until the app is
+  /// updated.
+  static bool tooNew(Object? config) {
+    final j = config is Map ? config[freyaConfigKey] : null;
+    return j is Map<String, dynamic> && ProgressionBlock(j).newer;
   }
 
   final Map<String, dynamic> json;
 
-  /// Written by a later app version: read nothing from it and never write it.
-  bool get newer => (json['v'] as int) > _version;
+  /// Written by a later app version (or with a `v` that can't be read).
+  bool get newer {
+    final v = json['v'] ?? 1;
+    return v is! num || v > _version;
+  }
+
   num? get startReps => json['start_reps'] is num ? json['start_reps'] as num : null;
+
+  /// A press with free weights, where a missed rep is risky. Not asked yet counts as one.
+  bool get freePress => json['free_press'] != false;
 
   /// Oldest first.
   List<ProgressionChange> get changes => [
     if (json['changes'] case final List<dynamic> l) ...l.map(ProgressionChange.parse).nonNulls,
   ];
 
-  ProgressionBlock _with(Iterable<ProgressionChange> changes, num? startReps) {
-    final sorted = changes.toList()
-      ..sort((a, b) {
-        final byTime = a.at.compareTo(b.at);
-        return byTime != 0 ? byTime : a.id.compareTo(b.id);
-      });
-    return ProgressionBlock({
-      ...json,
-      'start_reps': startReps,
-      'changes': [
-        for (final c in sorted.skip(
-          sorted.length > _maxChanges ? sorted.length - _maxChanges : 0,
-        ))
-          c.json,
-      ],
-    });
-  }
+  ProgressionBlock _withChanges(Iterable<Map<String, dynamic>> changes) =>
+      ProgressionBlock({...json, 'changes': _newest('changes', changes)});
 
-  ProgressionBlock add(ProgressionChange change, {required num? startReps}) =>
-      _with([...changes, change], startReps);
+  ProgressionBlock add(ProgressionChange change) =>
+      _withChanges([..._records(json['changes']), change.json]);
 
   /// Replaces the change with the same id; no-op when it has already been trimmed.
-  ProgressionBlock replace(ProgressionChange change) => _with([
-    for (final c in changes)
-      if (c.id == change.id) change else c,
-  ], startReps);
+  ProgressionBlock replace(ProgressionChange change) => _withChanges([
+    for (final c in _records(json['changes']))
+      if (c['id'] == change.id) change.json else c,
+  ]);
 
   ProgressionBlock without(Set<String> ids) =>
-      _with(changes.where((c) => !ids.contains(c.id)), startReps);
+      _withChanges(_records(json['changes']).where((c) => !ids.contains(c['id'])));
+
+  /// Sets a plain value and stamps it. Clear one with null; a missing key means "this version doesn't know it".
+  ProgressionBlock withValue(String key, Object? value) {
+    final edited = _map(json['edited']);
+    return ProgressionBlock({
+      ...json,
+      key: value,
+      'edited': {...edited, key: _later(edited[key])},
+    });
+  }
 
   bool sameAs(ProgressionBlock? other) =>
       other != null && const DeepCollectionEquality().equals(json, other.json);
 
-  /// Joins the server's block and the phone's copy. Changes are joined by id: the phone's version wins, because the
-  /// server can hold an older copy, and an undo on either side stays. For everything else the server wins, and what only
-  /// one side has is kept at every level (keys of a later version too). [startReps] replaces the server's when the plan's
-  /// reps were edited outside Freya.
-  static ProgressionBlock merge(ProgressionBlock server, ProgressionBlock phone, {num? startReps}) {
-    final byId = {for (final c in server.changes) c.id: c};
-    for (final c in phone.changes) {
-      final other = byId[c.id];
-      final joined = other == null ? c : ProgressionChange(_join(c.json, other.json));
-      byId[c.id] = other != null && other.undone ? joined.undo() : joined;
-    }
-    return ProgressionBlock(
-      _join(server.json, phone.json),
-    )._with(byId.values, startReps ?? server.startReps ?? phone.startReps);
+  /// Joins the server's block and the phone's copy, both of this exercise and neither [newer]. For each value the later
+  /// edit wins, so an old copy written back by an editor undoes nothing; nothing that only one copy has is lost.
+  static ProgressionBlock merge(ProgressionBlock server, ProgressionBlock phone) {
+    final s = server.json, p = phone.json;
+    final stampS = _map(s['edited']), stampP = _map(p['edited']);
+    return ProgressionBlock({
+      for (final key in {...s.keys, ...p.keys})
+        key: switch ((key, s[key], p[key])) {
+          ('v', final a, final b) => (b as num? ?? 1) > (a as num? ?? 1) ? b : a ?? b,
+          ('changes' || 'pushes', final a, final b) => _newest(key, _joinRecords(a, b)),
+          ('saved', final a, final b) => _joinSaved(a, b),
+          ('turn', final a, final b) => _laterOf(a, b, (x) => _map(x)['at']),
+          ('edited', _, _) => {
+            for (final k in {...stampS.keys, ...stampP.keys})
+              k: _laterOf(stampS[k], stampP[k], (x) => x),
+          },
+          (_, final a, _) when !p.containsKey(key) => a,
+          (_, _, final b) when !s.containsKey(key) => b,
+          (_, final a, final b) when _areRecords(a) && _areRecords(b) => _joinRecords(a, b),
+          (_, final a, final b) => _join(a, b, _age(stampS[key], stampP[key])),
+        },
+    });
   }
 
   /// The history that counts for [plan], and its start reps. Compares only the newest change of this routine with the
@@ -175,38 +239,100 @@ class ProgressionBlock {
     final newest = own.lastOrNull;
     bool matches(({num? weight, num? reps}) n) =>
         freyaSameNumber(n.weight, plan.weight) && freyaSameNumber(n.reps, plan.reps);
-    if (!settled || newest == null || matches(newest.now)) {
+    // Several can be undone one after the other: the plan is then back at any of their old numbers
+    final now = newest != null && newest.undone
+        ? [for (final c in own.reversed.takeWhile((c) => c.undone)) c.now]
+        : [?newest?.now];
+    if (!settled || newest == null || now.any(matches)) {
       return (changes: own, startReps: startReps);
     }
     if (matches(newest.replaced)) {
       return (changes: own.sublist(0, own.length - 1), startReps: startReps);
     }
-    final repsEdited = !freyaSameNumber(plan.reps, newest.now.reps);
+    // After a wrong clock the order isn't known, so the newest one can't tell
+    final repsEdited =
+        plan.reps != null &&
+        own.every((c) => _Rank(c.json['at']).credible) &&
+        !now.any((n) => freyaSameNumber(n.reps, plan.reps));
     return (changes: own, startReps: repsEdited ? plan.shownReps : startReps);
   }
 }
 
-/// Everything of both; where they differ, [first] wins. Lists of objects with an `id` are joined by it.
-Map<String, dynamic> _join(Map<String, dynamic> first, Map<String, dynamic> second) => {
-  ...second,
-  for (final MapEntry(:key, :value) in first.entries) key: _joinValue(value, second[key]),
-};
+// --- joining two copies ------------------------------------------------------------------------------------------
 
-Object? _joinValue(Object? a, Object? b) {
-  if (a is Map<String, dynamic> && b is Map<String, dynamic>) {
-    return _join(a, b);
+Map<String, dynamic> _map(Object? x) => x is Map<String, dynamic> ? x : const {};
+
+bool _areRecords(Object? x) => x is List && x.isNotEmpty && x.every((r) => _map(r)['id'] != null);
+
+List<Map<String, dynamic>> _records(Object? x) => [
+  if (x is List)
+    for (final r in x)
+      if (r is Map<String, dynamic> && r['id'] != null) r,
+];
+
+int _byTime(Map<String, dynamic> a, Map<String, dynamic> b) {
+  final time = _Rank(a['at']).compareTo(_Rank(b['at']));
+  return time != 0 ? time : '${a['id']}'.compareTo('${b['id']}');
+}
+
+/// In time order, cut to what the list [key] keeps.
+List<Map<String, dynamic>> _newest(String key, Iterable<Map<String, dynamic>> records) {
+  final sorted = records.sorted(_byTime);
+  return sorted.sublist(math.max(0, sorted.length - _keep[key]!));
+}
+
+/// Above 0: the phone's is later; 0: the same age.
+int _age(Object? server, Object? phone) => _Rank(phone).compareTo(_Rank(server));
+
+/// The one with the later time; the server's when it is the same, and never a missing one.
+Object? _laterOf(Object? server, Object? phone, Object? Function(Object?) time) =>
+    server == null || phone != null && _age(time(server), time(phone)) > 0 ? phone : server;
+
+/// Everything of both, at every level. Where they differ, the later one's; at the same age a filled value beats null,
+/// then the server's.
+Object? _join(Object? server, Object? phone, int age) {
+  if (server is Map<String, dynamic> && phone is Map<String, dynamic>) {
+    return <String, dynamic>{
+      ...phone,
+      for (final MapEntry(:key, :value) in server.entries)
+        key: phone.containsKey(key) ? _join(value, phone[key], age) : value,
+    };
   }
-  bool withIds(Object? l) =>
-      l is List && l.every((x) => x is Map<String, dynamic> && x['id'] != null);
-  if (!withIds(a) || !withIds(b)) {
-    return a;
+  return age > 0 || age == 0 && server == null ? phone : server;
+}
+
+/// The same record in both copies. `undone` and `gone` only go one way.
+Map<String, dynamic> _joinRecord(Map<String, dynamic> server, Map<String, dynamic> phone) {
+  final joined =
+      _join(
+            server,
+            phone,
+            _age(server['edited'] ?? server['at'], phone['edited'] ?? phone['at']),
+          )!
+          as Map<String, dynamic>;
+  final gone = joined['gone'] ?? server['gone'] ?? phone['gone'];
+  return {
+    ...joined,
+    if (server['undone'] == true || phone['undone'] == true) 'undone': true,
+    'gone': ?gone,
+  };
+}
+
+List<Map<String, dynamic>> _joinRecords(Object? server, Object? phone) {
+  final byId = {for (final r in _records(server)) r['id']: r};
+  for (final r in _records(phone)) {
+    final other = byId[r['id']];
+    byId[r['id']] = other == null ? r : _joinRecord(other, r);
   }
-  final mine = (a! as List<dynamic>).cast<Map<String, dynamic>>();
-  final theirs = {for (final x in (b! as List<dynamic>).cast<Map<String, dynamic>>()) x['id']: x};
-  final ids = {for (final x in mine) x['id']};
-  return [
-    for (final x in theirs.values)
-      if (!ids.contains(x['id'])) x,
-    for (final x in mine) _join(x, theirs[x['id']] ?? const {}),
-  ];
+  return byId.values.sorted(_byTime);
+}
+
+/// One kept suggestion: the later one, never a mix of two.
+Object? _joinSaved(Object? server, Object? phone) {
+  if (server is! Map<String, dynamic> || phone is! Map<String, dynamic>) {
+    return server is Map ? server : phone ?? server;
+  }
+  return server['id'] == phone['id']
+      ? _joinRecord(server, phone)
+      : (_byTime(phone, server) > 0 ? phone : server);
 }
