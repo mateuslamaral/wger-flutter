@@ -385,7 +385,10 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
     // The page keeps what it shows while it slides away.
     setState(() => _saving = true);
     unawaited(
-      ref.read(freyaEndedWorkoutsProvider.notifier).add(_loggedIn(ref.read(gymStateProvider))),
+      ref.read(freyaEndedWorkoutsProvider.notifier).add({
+        ..._loggedIn(ref.read(gymStateProvider)),
+        if (saved) ?_draft.id,
+      }),
     );
     ref.read(gymStateProvider.notifier).clear();
     ref.read(freyaEndEditsProvider.notifier).clear();

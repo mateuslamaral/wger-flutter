@@ -434,6 +434,16 @@ void main() {
         expect(await restarted.read(freyaEndedWorkoutsProvider.future), {'evening'});
       });
 
+      at('begun elsewhere and only ended here: known as ended too', (tester) async {
+        final evening = session('evening', DateTime(2021, 5, 4, 18, 2));
+        await openGym(tester, routine: routineWith().copyWith(sessions: [morning, evening]));
+        await goToEnd(tester);
+        await save(tester);
+        expect(edited().id, 'evening');
+        final restarted = riverpod.ProviderContainer.test();
+        expect(await restarted.read(freyaEndedWorkoutsProvider.future), {'evening'});
+      });
+
       at('nothing logged: not even one that ended during this workout', (tester) async {
         final other = session(
           'other',

@@ -226,6 +226,22 @@ void main() {
       expect(t.start, dashNow.subtract(const Duration(minutes: 9)));
     });
 
+    testWidgets('sets already in the session it logs into count too', (_) async {
+      final elsewhere = dashSession(0, peito, sets: 7, open: true);
+      for (final t in [
+        at(gym: inMemory(dashRoutine(), done: 1), sessions: [elsewhere]),
+        at(stored: saved(done: 1), sessions: [elsewhere]),
+      ]) {
+        t as FreyaTodayOpen;
+        expect((t.done, t.total, t.resumes), (7, 18, true));
+        expect(t.start, elsewhere.datetimeStart);
+      }
+      // Not those of another day.
+      final other = dashSession(0, costas, sets: 7, open: true);
+      final t = at(gym: inMemory(dashRoutine(), done: 1), sessions: [other]);
+      expect((t as FreyaTodayOpen).done, 1);
+    });
+
     testWidgets('in memory but only looked at, too old, or its day deleted: not open', (_) async {
       expect(at(gym: inMemory(dashRoutine(), done: 0)), isA<FreyaTodayPlanned>());
       expect(

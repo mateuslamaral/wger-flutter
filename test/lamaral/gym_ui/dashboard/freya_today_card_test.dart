@@ -19,6 +19,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -27,6 +28,8 @@ import 'package:wger/core/shared_preferences.dart';
 import 'package:wger/features/routines/models/routine.dart';
 import 'package:wger/features/routines/models/session.dart';
 import 'package:wger/features/routines/models/workout_progress.dart';
+import 'package:wger/features/routines/providers/gym_state_notifier.dart';
+import 'package:wger/features/routines/providers/routines_notifier.dart';
 import 'package:wger/features/routines/screens/gym_mode.dart';
 import 'package:wger/features/routines/screens/routine_screen.dart';
 import 'package:wger/lamaral/gym_ui/dashboard/freya_today_card.dart';
@@ -113,6 +116,62 @@ void main() {
     await tester.pumpAndSettle();
     expect(dash.pushed.single.arguments, isA<FreyaContinueWorkout>());
     expect(gymArgs(dash), (false, 1, pernas.id, 1));
+  });
+
+  testDash('ended without an end time: done, today and in the week', (tester) async {
+    await seedTrainingDays(tester, {1, 2, 5});
+    final s = dashSession(0, peito, sets: 7, open: true);
+    await tester.runAsync(
+      () => SharedPreferencesAsync().setStringList('freyaEndedWorkouts', [s.id!]),
+    );
+    await pump(tester, sessions: [...dashSessions, s]);
+    expect(find.text('Treino de hoje feito'), findsOneWidget);
+    expect(find.text('2 de 3\u00A0dias de treino'), findsOneWidget);
+  });
+
+  testDash('what was stored does not come back once gym mode was opened', (tester) async {
+    await tester.runAsync(
+      () => SharedPreferencesAsync().setString(
+        PREFS_WORKOUT_PROGRESS,
+        json.encode(
+          WorkoutProgress(
+            dayId: peito.id!,
+            iteration: 1,
+            currentPageKey: 'start',
+            workoutStart: dashNow.subtract(const Duration(minutes: 21)),
+            validUntil: dashNow.add(const Duration(hours: 4)),
+            pages: const {'a': StoredPageProgress(done: true)},
+          ).toJson(),
+        ),
+      ),
+    );
+    await pump(tester, sessions: []);
+    expect(find.text('Treino aberto'), findsOneWidget);
+    final container = ProviderScope.containerOf(tester.element(find.byType(FreyaTodayCard)));
+    final gym = container.read(gymStateProvider.notifier)..initData(dashRoutine(), peito.id!, 1);
+    await tester.pumpAndSettle();
+    gym.clear();
+    await tester.pumpAndSettle();
+    expect(find.text('Começar treino'), findsOneWidget);
+  });
+
+  testDash("the plan's days fail to load: it can be tried again", (tester) async {
+    var tries = 0;
+    await pumpDash(
+      tester,
+      cards: _cards,
+      overrides: [
+        ...dashOverrides(routines: () => StubRoutines([dashRoutine(hydrated: false)])),
+        routineHydrationProvider(1).overrideWith((ref) async {
+          tries++;
+          throw StateError('no');
+        }),
+      ],
+    );
+    final before = tries;
+    await tester.tap(find.text('Tentar de novo').first);
+    await tester.pumpAndSettle();
+    expect(tries, greaterThan(before));
   });
 
   testDash('open but begun elsewhere: shows it, never "Continuar"', (tester) async {

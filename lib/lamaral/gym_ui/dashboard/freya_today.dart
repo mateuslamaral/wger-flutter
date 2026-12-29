@@ -148,40 +148,42 @@ FreyaToday freyaTodayOf({
     return null;
   }
 
+  final newestFirst = sessions.sorted((a, b) => b.datetimeStart.compareTo(a.datetimeStart));
+  // Gym mode logs into the workout already open for that day: sets from the Watch or the web count too.
+  FreyaTodayOpen going(Routine r, DayData data, int done, int total, DateTime start) {
+    final into = newestFirst.firstWhereOrNull(
+      (s) => s.routineId == r.id && s.dayId == data.day!.id && freyaIsOpen(s, now, ended),
+    );
+    final all = max(done, into?.logs.length ?? 0);
+    return FreyaTodayOpen(
+      name: data.day!.nameWithType,
+      done: all,
+      total: max(all, total),
+      start: into != null && into.datetimeStart.isBefore(start) ? into.datetimeStart : start,
+      open: (routineId: r.id!, dayId: data.day!.id!, iteration: data.iteration),
+      resumes: true,
+      next: next,
+    );
+  }
+
   // Gym mode has it, in memory or stored: it goes on where it was left.
   if (gym.isInitialized && !gym.validUntil.isBefore(now)) {
     final sets = gym.pages.expand((p) => p.slotPages).where((p) => p.type == SlotPageType.log);
     final done = sets.where((s) => gym.progressOf(s.key).done).length;
     final found = plan(gym.dayId, gym.iteration, routineId: gym.routine.id);
     if (done > 0 && found != null) {
-      return FreyaTodayOpen(
-        name: found.$2.day!.nameWithType,
-        done: done,
-        total: sets.length,
-        start: gym.workoutStart,
-        open: (routineId: found.$1.id!, dayId: gym.dayId, iteration: gym.iteration),
-        resumes: true,
-        next: next,
-      );
+      return going(found.$1, found.$2, done, sets.length, gym.workoutStart);
     }
   }
   if (stored != null && !stored.validUntil.isBefore(now)) {
     final done = stored.pages.values.where((p) => p.done).length;
     final found = plan(stored.dayId, stored.iteration);
     if (done > 0 && found != null) {
-      return FreyaTodayOpen(
-        name: found.$2.day!.nameWithType,
-        done: done,
-        total: max(done, freyaDaySize(found.$1, found.$2).sets),
-        start: stored.workoutStart,
-        open: (routineId: found.$1.id!, dayId: stored.dayId, iteration: stored.iteration),
-        resumes: true,
-        next: next,
-      );
+      final total = freyaDaySize(found.$1, found.$2).sets;
+      return going(found.$1, found.$2, done, total, stored.workoutStart);
     }
   }
 
-  final newestFirst = sessions.sorted((a, b) => b.datetimeStart.compareTo(a.datetimeStart));
   final open = newestFirst.firstWhereOrNull((s) => freyaIsOpen(s, now, ended));
   if (open != null) {
     final own = all.firstWhereOrNull((r) => r.id != null && r.id == open.routineId);

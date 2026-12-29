@@ -127,17 +127,19 @@ class FreyaTodayCard extends ConsumerWidget {
     if (sessions.hasError && !sessions.hasValue) {
       return failed(() => ref.invalidate(workoutSessionProvider));
     }
-    if (!sessions.hasValue || stored.isLoading || ended.isLoading) {
+    // Once gym mode was opened its state says more than what is stored.
+    final gym = ref.watch(gymStateProvider);
+    if (!sessions.hasValue || (stored.isLoading && !gym.isInitialized) || ended.isLoading) {
       return const FreyaLoadingCard(title: 'Treino de hoje');
     }
 
     return switch (freyaTodayOf(
       routine: routine,
       routines: all,
-      stored: stored.value,
+      stored: gym.isInitialized ? null : stored.value,
       ended: ended.value ?? const {},
       sessions: sessions.value!,
-      gym: ref.watch(gymStateProvider),
+      gym: gym,
       now: at ?? clock.now(),
       today: today,
       zone: ref.watch(ownerTimeZoneProvider),
