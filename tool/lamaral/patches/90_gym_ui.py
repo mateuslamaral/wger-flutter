@@ -1,14 +1,15 @@
 """90_gym_ui: Freya direction A "neon runic" gym UI (health runbooks/freya-direction-A-PLAN.md), gym build 2026-12-29.
 
 Applied only while gym_ui=on (G skips an off file; no self-guards here, convention 10). The Dart side lives in
-lib/lamaral/gym_ui: the theme (FreyaAppShell wraps the app when the feature is on) and the log and rest pages. Here:
+lib/lamaral/gym_ui: the theme (FreyaAppShell wraps the app when the feature is on) and the log, rest and end pages. Here:
 U1 one hook in upstream gym_mode.dart that asks freyaGymPage() first (null = upstream page), and U2 VoiceOver names
 and a 44 pt hit area on upstream's gym navigation (accessibility audit A-006/A-007).
 Post-asserts run in tool/lamaral/checks/gym_ui.sh on the written tree.
 """
-from patchlib import insert_before, replace
+from patchlib import insert_after, insert_before, replace
 
 GYM = 'lib/features/routines/widgets/gym_mode/gym_mode.dart'
+MENU = 'lib/features/routines/widgets/gym_mode/workout_menu.dart'
 NAV = 'lib/features/routines/widgets/gym_mode/navigation.dart'
 
 # U1 — Freya's log and rest pages replace upstream's; every other page type stays upstream's
@@ -23,6 +24,27 @@ insert_before(GYM, "        if (slotPage.type == SlotPageType.exerciseOverview) 
               "          continue;\n"
               "        }\n\n",
               'lamaral:gym_ui:pages')
+
+# U4 — the end of the workout is one page: Freya's end page is the last page, upstream's session form and summary are
+# not built, and the menu's "end workout" opens it. Upstream's menu jumps to the summary, and the gym state clears the
+# workout on the way there: nothing would be left to save.
+insert_before(GYM, "    // End\n    out.add(SessionPage(_controller));\n",
+              "    // lamaral:gym_ui:end one end page (lib/lamaral/gym_ui/freya_end_page.dart)\n"
+              "    final freyaEnd = freyaGymEndPage();\n"
+              "    if (freyaEnd != null) {\n"
+              "      out.add(freyaEnd);\n"
+              "      return out;\n"
+              "    }\n\n",
+              'lamaral:gym_ui:end')
+insert_after(MENU, "import 'package:wger/l10n/generated/app_localizations.dart';\n",
+             "import 'package:wger/lamaral/gym_ui/freya_gym.dart'; // lamaral:gym_ui:menu-import\n",
+             'lamaral:gym_ui:menu-import')
+replace(MENU,
+        "              // The summary is the last page\n"
+        "              ref.read(gymStateProvider.notifier).goTo(gymState.totalPages - 1);\n",
+        "              // lamaral:gym_ui:menu-end — the end page, with the workout still there to save\n"
+        "              ref.read(gymStateProvider.notifier).goTo(freyaGymEndPageIndex(gymState));\n",
+        'lamaral:gym_ui:menu-end')
 
 # U2 — names for the icon buttons, and the progress bar as a named button with a 44 pt hit area
 for anchor, label, mk in (
@@ -99,3 +121,38 @@ replace(MUSCLES,
         "          ),\n"
         "        ),\n",
         'lamaral:gym_ui:muscle-label')
+
+# U5 — the end page's two upstream cards: the muscle names may wrap at 2x/3x text (they overflowed by up to 281 pt),
+# the percentages stay inside their slices, and the best set keeps its decimals ("82,5", not "83").
+LEGEND = 'lib/features/routines/widgets/logs/muscle_groups.dart'
+SETS = 'lib/features/routines/widgets/logs/exercises_expansion_card.dart'
+replace(LEGEND,
+        "                    Text(muscle.name),\n",
+        "                    Flexible(child: Text(muscle.name)), // lamaral:gym_ui:legend-wrap\n",
+        'lamaral:gym_ui:legend-wrap')
+replace(LEGEND,
+        "              child: PieChart(\n",
+        "              // lamaral:gym_ui:pie-labels — the slices don't grow with the text\n"
+        "              child: MediaQuery.withClampedTextScaling(\n"
+        "                maxScaleFactor: 1.2,\n"
+        "                child: PieChart(\n",
+        'lamaral:gym_ui:pie-labels')
+replace(LEGEND,
+        "                  centerSpaceRadius: 40,\n"
+        "                ),\n",
+        "                  centerSpaceRadius: 40,\n"
+        "                )), // lamaral:gym_ui:pie-labels-end\n",
+        'lamaral:gym_ui:pie-labels-end')
+insert_after(SETS, "import 'package:wger/l10n/generated/app_localizations.dart';\n",
+             "import 'package:wger/lamaral/gym_ui/freya_gym.dart'; // lamaral:gym_ui:sets-import\n",
+             'lamaral:gym_ui:sets-import')
+replace(SETS,
+        "    final topSetWeight = topSet?.weight?.toStringAsFixed(0) ?? 'N/A';\n",
+        "    // lamaral:gym_ui:best-set\n"
+        "    final topSetWeight = topSet?.weight == null ? '–' : freyaNum(context, topSet!.weight!);\n",
+        'lamaral:gym_ui:best-set')
+
+# U6 — the time and date fields' clear button gets a VoiceOver name (the end page's end time uses it).
+insert_after('lib/core/widgets/datetime_input.dart', "            ? IconButton(\n",
+             "                tooltip: MaterialLocalizations.of(context).clearButtonTooltip, // lamaral:gym_ui:clear-name\n",
+             'lamaral:gym_ui:clear-name', count=2)

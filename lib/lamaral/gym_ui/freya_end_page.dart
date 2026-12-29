@@ -1,0 +1,873 @@
+/*
+ * This file is part of wger Workout Manager <https://github.com/wger-project>.
+ * Copyright (c) 2026 wger Team
+ *
+ * wger Workout Manager is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+// Freya's end of the workout: ONE page (Mateus, 2026-12-29) in place of upstream's session form and summary
+// (session_page.dart, summary.dart). It does everything those two do: saves feeling, comment, start and end time to
+// the right session, asks for the records, shows duration, volume, muscles and exercises, then clears the workout and
+// closes gym mode. The gym state still lists upstream's summary page; the PageView ends here, so it is never reached.
+
+import 'dart:async';
+
+import 'package:clock/clock.dart';
+import 'package:collection/collection.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:logging/logging.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:wger/core/date.dart';
+import 'package:wger/core/network/network_provider.dart';
+import 'package:wger/core/snackbar.dart';
+import 'package:wger/core/widgets/async_value_widget.dart';
+import 'package:wger/core/widgets/datetime_input.dart';
+import 'package:wger/features/exercises/models/exercise.dart';
+import 'package:wger/features/routines/models/log.dart';
+import 'package:wger/features/routines/models/session.dart';
+import 'package:wger/features/routines/providers/gym_state.dart';
+import 'package:wger/features/routines/providers/gym_state_notifier.dart';
+import 'package:wger/features/routines/providers/routines_notifier.dart';
+import 'package:wger/features/routines/providers/workout_session_notifier.dart';
+import 'package:wger/features/routines/validators.dart';
+import 'package:wger/features/routines/widgets/gym_mode/workout_menu.dart';
+import 'package:wger/features/routines/widgets/logs/exercises_expansion_card.dart';
+import 'package:wger/features/routines/widgets/logs/muscle_groups.dart';
+import 'package:wger/features/trophies/models/user_trophy.dart';
+import 'package:wger/features/trophies/providers/trophy_notifier.dart';
+import 'package:wger/l10n/generated/app_localizations.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
+
+import 'freya_gym.dart';
+import 'freya_rest_page.dart';
+
+/// The server works a record out when the last set reaches it, which can be after this page opened: ask again once.
+const _recordsRetry = Duration(seconds: 4);
+
+/// More records than this are counted, not listed (the exercises below mark every one).
+const _maxRecords = 3;
+
+/// The session this workout saves to; the same choice as upstream's SessionPage: a session still running wins over
+/// one of the same calendar day (a workout can cross midnight), else a new one from the start of the workout.
+WorkoutSession freyaSessionToSave(List<WorkoutSession> sessions, GymModeState gym, DateTime now) {
+  final ours = sessions.where((s) => s.routineId == gym.routine.id);
+  final found =
+      ours.firstWhereOrNull(
+        (s) => s.datetimeEnd == null && now.difference(s.datetimeStart) <= sessionMaxDuration,
+      ) ??
+      ours.firstWhereOrNull((s) => s.datetimeStart.isSameDayAs(now)) ??
+      WorkoutSession(dayId: gym.dayId, datetimeStart: gym.workoutStart, routineId: gym.routine.id);
+  return found.copyWith(datetimeEnd: found.datetimeEnd ?? now);
+}
+
+class FreyaEndPage extends ConsumerStatefulWidget {
+  const FreyaEndPage({super.key});
+
+  @override
+  ConsumerState<FreyaEndPage> createState() => _FreyaEndPageState();
+}
+
+class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
+  final _logger = Logger('FreyaEndPage');
+
+  /// Editable copy, seeded once and owned by the page (as SessionForm): a re-emitted stream never drops an edit.
+  WorkoutSession? _draft;
+  bool _detailsOpen = false;
+  bool _saving = false;
+
+  /// Sets done / planned and the first open one. Kept once the workout is cleared, while the page slides away.
+  ({int done, int total, int? firstOpen}) _sets = (done: 0, total: 0, firstOpen: null);
+
+  Timer? _retry;
+  bool _asked = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // As upstream's summary: records are REST-only extras, not asked for offline.
+    if (!_asked && ref.read(networkStatusProvider)) {
+      // Not during the build: the fetch changes a provider.
+      scheduleMicrotask(_fetchRecords);
+      _retry = Timer(_recordsRetry, _fetchRecords);
+    }
+    _asked = true;
+  }
+
+  void _fetchRecords() {
+    if (mounted) {
+      unawaited(
+        ref
+            .read(trophyStateProvider.notifier)
+            .fetchUserTrophies(language: Localizations.localeOf(context).languageCode),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _retry?.cancel();
+    super.dispose();
+  }
+
+  void _edit(WorkoutSession Function(WorkoutSession d) change) =>
+      setState(() => _draft = change(_draft!));
+
+  /// A picked time on the session's day, in the device zone the picker shows (as SessionForm).
+  DateTime _onSessionDay(TimeOfDay time) {
+    final start = _draft!.datetimeStart.toLocal();
+    return DateTime(start.year, start.month, start.day, time.hour, time.minute);
+  }
+
+  /// Same; an end before the start means the workout ran past midnight.
+  DateTime _endOnSessionDay(TimeOfDay time) {
+    final end = _onSessionDay(time);
+    return end.isBefore(_draft!.datetimeStart)
+        ? DateTime(end.year, end.month, end.day + 1, end.hour, end.minute)
+        : end;
+  }
+
+  void _readSets(GymModeState gym) {
+    if (!gym.isInitialized) {
+      return;
+    }
+    final sets = gym.pages.expand((p) => p.slotPages).where((p) => p.type == SlotPageType.log);
+    _sets = (
+      done: sets.where((s) => gym.progressOf(s.key).done).length,
+      total: sets.length,
+      firstOpen: sets.firstWhereOrNull((s) => !gym.progressOf(s.key).done)?.pageIndex,
+    );
+  }
+
+  Future<void> _save() async {
+    final draft = _draft;
+    // A second tap before the rebuild that disables the button must not save twice.
+    if (_saving || draft == null) {
+      return;
+    }
+    final error = validateWorkoutSessionTimes(
+      datetimeStart: draft.datetimeStart,
+      datetimeEnd: draft.datetimeEnd,
+      i18n: AppLocalizations.of(context),
+    );
+    if (error != null) {
+      // Own words: upstream's Portuguese says it the wrong way round, and the second one has none.
+      final before = draft.datetimeEnd!.isBefore(draft.datetimeStart);
+      setState(() => _detailsOpen = true);
+      showSnackbar(
+        context,
+        before
+            ? 'O término não pode ser antes do início.'
+            : 'O treino ficou com mais de ${sessionMaxDuration.inHours} horas. Confira os horários.',
+      );
+      return;
+    }
+
+    setState(() => _saving = true);
+    try {
+      final sessions = ref.read(workoutSessionProvider.notifier);
+      if (draft.id == null) {
+        await sessions.addEntry(draft);
+      } else {
+        await sessions.updateEntry(draft);
+      }
+    } catch (e, s) {
+      _logger.warning('Could not save the session', e, s);
+      if (mounted) {
+        setState(() => _saving = false);
+        showSnackbar(context, 'Não foi possível salvar. Tente de novo.');
+      }
+      return;
+    }
+    HapticFeedback.mediumImpact();
+    if (mounted) {
+      showSnackbar(context, 'Treino salvo', center: true, duration: const Duration(seconds: 2));
+    }
+    _finish();
+  }
+
+  /// Ends the workout, as upstream's summary does.
+  void _finish() {
+    if (!mounted) {
+      return;
+    }
+    ref.read(gymStateProvider.notifier).clear();
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = FreyaColors.of(context);
+    final gym = ref.watch(gymStateProvider);
+    _readSets(gym);
+    final allDone = _sets.total > 0 && _sets.done == _sets.total;
+
+    return ColoredBox(
+      color: c.groupedBackground,
+      child: Column(
+        children: [
+          _Header(
+            title: allDone ? 'Treino concluído' : 'Fim do treino',
+            subtitle: [
+              ?gym.routine.dayData.firstWhereOrNull((d) => d.day?.id == gym.dayId)?.day?.name,
+              gym.routine.name,
+            ].where((e) => e.isNotEmpty).join(' · '),
+          ),
+          Expanded(
+            child: AsyncValueWidget<List<WorkoutSession>>(
+              value: ref.watch(workoutSessionProvider),
+              loggerName: 'FreyaEndPage',
+              data: (sessions) {
+                final found = _saving ? null : freyaSessionToSave(sessions, gym, clock.now());
+                // Seeded once; adopted anew only when another saved session turns up (as SessionForm).
+                if (_draft == null || (found?.id != null && _draft!.id == null)) {
+                  _draft = found;
+                }
+                return _content(context, _draft!);
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _content(BuildContext context, WorkoutSession draft) {
+    final theme = Theme.of(context);
+    // The routine's copy of the session: its logs carry their exercises, the session provider's don't.
+    final routineId = ref.read(gymStateProvider).routine.id;
+    final logs =
+        ref
+            .watch(routinesRiverpodProvider)
+            .value
+            ?.routines
+            .firstWhereOrNull((r) => r.id == routineId)
+            ?.sessions
+            .firstWhereOrNull((s) => s.id != null && s.id == draft.id)
+            ?.logs ??
+        const <Log>[];
+    final session = draft.copyWith(logs: logs);
+    // Upstream's cards need the exercise, which can still be missing right after an install.
+    final known = logs.where((l) => l.exerciseObjOrNull != null).toList();
+    final records = ref
+        .watch(trophyStateProvider)
+        .prTrophies
+        .where((t) => draft.id != null && t.contextData?.sessionId == draft.id)
+        .toList();
+    final nothingDone = _sets.done == 0 && logs.isEmpty;
+
+    return Column(
+      children: [
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, box) => SingleChildScrollView(
+              key: const ValueKey('freya-end-scroll'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _Hero(done: _sets.done, total: _sets.total, width: box.maxWidth),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (_sets.firstOpen case final open?) ...[
+                          Center(
+                            child: TextButton(
+                              onPressed: _saving
+                                  ? null
+                                  : () => ref.read(gymStateProvider.notifier).goTo(open),
+                              child: const FreyaLinkLabel('Voltar ao treino'),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                        ],
+                        _Numbers(session: session),
+                        if (records.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          _Records(records: records, logs: logs),
+                        ],
+                        const SizedBox(height: 12),
+                        _Feeling(
+                          value: draft.impression,
+                          onChanged: (v) => _edit((d) => d.copyWith(impression: v)),
+                          details: _details(context, draft),
+                        ),
+                        if (known.isNotEmpty) ...[
+                          const SizedBox(height: 24),
+                          Theme(
+                            // As wide as the page's own cards.
+                            data: theme.copyWith(
+                              cardTheme: theme.cardTheme.copyWith(margin: EdgeInsets.zero),
+                            ),
+                            child: Column(
+                              children: [
+                                MuscleGroupsCard(known),
+                                const SizedBox(height: 12),
+                                ExercisesCard(draft.copyWith(logs: known), records),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              FreyaPrimaryButton(
+                key: const ValueKey('save-button'),
+                onPressed: _saving ? null : _save,
+                icon: Icons.check_rounded,
+                label: 'Salvar treino',
+              ),
+              // With sets logged the session exists already and has to get its end time.
+              if (nothingDone)
+                TextButton(
+                  onPressed: _saving ? null : _finish,
+                  child: const Text('Terminar sem salvar'),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// "Horário e comentário 18:02–18:54": prefilled and folded; one tap opens the fields in place.
+  Widget _details(BuildContext context, WorkoutSession draft) {
+    final i18n = AppLocalizations.of(context);
+    final c = FreyaColors.of(context);
+    final theme = Theme.of(context);
+    final text = theme.textTheme;
+    final loc = MaterialLocalizations.of(context);
+    final use24 = MediaQuery.alwaysUse24HourFormatOf(context);
+    String hm(DateTime t) =>
+        loc.formatTimeOfDay(TimeOfDay.fromDateTime(t.toLocal()), alwaysUse24HourFormat: use24);
+    final end = draft.datetimeEnd;
+    final times = '${hm(draft.datetimeStart)}–${end == null ? '?' : hm(end)}';
+    final notes = draft.notes?.trim() ?? '';
+    final stacked = freyaBigText(context);
+
+    final start = TimeInputWidget(
+      key: const ValueKey('time-start'),
+      value: TimeOfDay.fromDateTime(draft.datetimeStart.toLocal()),
+      labelText: i18n.timeStart,
+      onChanged: (t) => _edit((d) => d.copyWith(datetimeStart: _onSessionDay(t))),
+    );
+    final finish = TimeInputWidget(
+      key: const ValueKey('time-end'),
+      value: end == null ? null : TimeOfDay.fromDateTime(end.toLocal()),
+      labelText: 'Hora de término',
+      onCleared: () => _edit((d) => d.copyWith(datetimeEnd: null)),
+      onChanged: (t) => _edit((d) => d.copyWith(datetimeEnd: _endOnSessionDay(t))),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        MergeSemantics(
+          child: Semantics(
+            button: true,
+            expanded: _detailsOpen,
+            child: InkWell(
+              onTap: () => setState(() => _detailsOpen = !_detailsOpen),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 52),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 12,
+                          runSpacing: 2,
+                          children: [
+                            Text('Horário e comentário', style: text.bodyLarge),
+                            Text(
+                              times,
+                              style: freyaNumberStyle(
+                                17,
+                                color: c.secondaryLabel,
+                                weight: FontWeight.w600,
+                              ),
+                            ),
+                            if (notes.isNotEmpty && !_detailsOpen)
+                              SizedBox(
+                                width: double.infinity,
+                                child: Text(
+                                  notes,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Icon(
+                        _detailsOpen ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                        color: c.secondaryLabel,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (_detailsOpen)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            // On the card the theme's card-coloured fields would have no visible edge.
+            child: Theme(
+              data: theme.copyWith(
+                inputDecorationTheme: theme.inputDecorationTheme.copyWith(fillColor: c.fill),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (stacked) ...[
+                    start,
+                    const SizedBox(height: 12),
+                    finish,
+                  ] else
+                    Row(
+                      children: [
+                        Expanded(child: start),
+                        const SizedBox(width: 12),
+                        Expanded(child: finish),
+                      ],
+                    ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    key: const ValueKey('end-notes'),
+                    initialValue: draft.notes,
+                    decoration: const InputDecoration(labelText: 'Comentário'),
+                    minLines: 2,
+                    maxLines: 5,
+                    // Also stops the typing there, so nothing longer can be saved.
+                    maxLength: WorkoutSession.maxNotesChars,
+                    keyboardType: TextInputType.multiline,
+                    textCapitalization: TextCapitalization.sentences,
+                    onChanged: (v) => _draft = _draft!.copyWith(notes: v),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// The page's title with the day and routine under it; menu and close as on the other gym pages. Close leaves the
+/// workout open, so it can be taken up again.
+class _Header extends StatelessWidget {
+  const _Header({required this.title, required this.subtitle});
+
+  final String title;
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = FreyaColors.of(context);
+    final text = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 8, 16, 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            // Display-sized already: past 1.6x it would push the page's content away (as the log page's header).
+            child: MediaQuery.withClampedTextScaling(
+              maxScaleFactor: 1.6,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Semantics(header: true, child: Text(title, style: text.headlineSmall)),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    semanticsLabel: subtitle,
+                    maxLines: freyaBigText(context) ? 3 : 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          FreyaSquareButton(
+            icon: Icons.more_horiz_rounded,
+            tooltip: MaterialLocalizations.of(context).showMenuTooltip,
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (_) => const WorkoutMenuDialog(showEndWorkoutButton: false),
+            ),
+          ),
+          const SizedBox(width: 8),
+          FreyaSquareButton(
+            icon: Icons.close_rounded,
+            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+            onPressed: () => Navigator.of(context).pop(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The page's one glow: a green ring filled by the sets done, "18/18 séries" inside. The runes stay beside it.
+class _Hero extends StatelessWidget {
+  const _Hero({required this.done, required this.total, required this.width});
+
+  final int done;
+  final int total;
+  final double width;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = FreyaColors.of(context);
+    final text = Theme.of(context).textTheme;
+    final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.4);
+    final size = (176 * scale).clamp(0, width - 120).toDouble();
+    const top = 12.0;
+    final complete = total > 0 && done >= total;
+    return SizedBox(
+      height: top + size + 16,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: FreyaRunePattern(focus: Offset(width / 2, top + size / 2), radius: size / 2),
+          ),
+          Positioned(
+            top: top,
+            left: (width - size) / 2,
+            child: Semantics(
+              label: '$done de $total séries feitas',
+              excludeSemantics: true,
+              child: SizedBox.square(
+                dimension: size,
+                child: CustomPaint(
+                  painter: FreyaRingPainter(
+                    // The painter draws what is left of a rest (1 = over, full ring): none done = the bare track.
+                    progress: complete || done == 0 ? 1 : 1 - done / total,
+                    color: done == 0 ? Colors.transparent : c.success,
+                    track: c.separator.withValues(alpha: 0.8),
+                    glow: freyaGlowEnabled(context) && done > 0 ? c.success : null,
+                    stroke: 12,
+                  ),
+                  child: Padding(
+                    padding: EdgeInsets.all(size * 0.16),
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (complete)
+                            Icon(Icons.check_rounded, size: 34, color: c.success)
+                          else
+                            FreyaDumbbellIcon(size: 24, color: c.secondaryLabel),
+                          const SizedBox(height: 4),
+                          Text('$done/$total', style: freyaNumberStyle(44, color: c.label)),
+                          const SizedBox(height: 2),
+                          Text('séries', style: text.bodyLarge!.copyWith(color: c.secondaryLabel)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Duration (follows the edited times) and volume.
+class _Numbers extends StatelessWidget {
+  const _Numbers({required this.session});
+
+  final WorkoutSession session;
+
+  @override
+  Widget build(BuildContext context) {
+    final i18n = AppLocalizations.of(context);
+    final c = FreyaColors.of(context);
+    final text = Theme.of(context).textTheme;
+
+    final d = session.duration;
+    final valid = d != null && !d.isNegative;
+    final h = valid ? d.inHours : 0;
+    final m = valid ? d.inMinutes.remainder(60) : 0;
+    final duration = !valid ? '–' : (h == 0 ? '$m min' : '${h}h ${m}min');
+    // Mostly one system per user: the higher one, as upstream's summary.
+    final imperial = session.volume['imperial']! > session.volume['metric']!;
+    final volume = session.volume[imperial ? 'imperial' : 'metric']!.round();
+    final volumeText = '${freyaNum(context, volume)} ${imperial ? i18n.lb : i18n.kg}';
+
+    Widget number(String label, String value, String spoken) => Semantics(
+      container: true,
+      label: '$label, $spoken',
+      excludeSemantics: true,
+      child: Column(
+        children: [
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              label,
+              maxLines: 1,
+              softWrap: false,
+              style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
+            ),
+          ),
+          const SizedBox(height: 4),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              value,
+              maxLines: 1,
+              softWrap: false,
+              style: freyaNumberStyle(28, color: c.label),
+            ),
+          ),
+        ],
+      ),
+    );
+    final a = number(
+      i18n.duration,
+      duration,
+      !valid ? 'sem horário de término' : '${h == 0 ? '' : '$h horas e '}$m minutos',
+    );
+    final b = number(
+      i18n.volume,
+      volumeText,
+      '${freyaNum(context, volume)} ${imperial ? 'libras' : 'quilos'}',
+    );
+    return FreyaChamferCard(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+      child: IntrinsicHeight(
+        child: Row(
+          children: [
+            Expanded(child: a),
+            const SizedBox(width: 12),
+            Container(width: 1, color: c.edge),
+            const SizedBox(width: 12),
+            Expanded(child: b),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// This session's personal records, the best one of each exercise.
+class _Records extends StatelessWidget {
+  const _Records({required this.records, required this.logs});
+
+  final List<UserTrophy> records;
+  final List<Log> logs;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = FreyaColors.of(context);
+    final text = Theme.of(context).textTheme;
+    final best = [
+      for (final group in records.groupListsBy((r) => r.contextData!.exerciseId).values)
+        group.reduce(
+          (a, b) => b.contextData!.oneRepMaxEstimate > a.contextData!.oneRepMaxEstimate ? b : a,
+        ),
+    ];
+    final more = best.length - _maxRecords;
+
+    Widget row(UserTrophy record) {
+      final data = record.contextData!;
+      final log =
+          logs.firstWhereOrNull((l) => l.id == data.logId) ??
+          logs.firstWhereOrNull((l) => l.exerciseId == data.exerciseId);
+      final Exercise? exercise = log?.exerciseObjOrNull;
+      return Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Wrap(
+          spacing: 10,
+          runSpacing: 2,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (exercise != null)
+              Text(
+                exercise.getTranslation(Localizations.localeOf(context).languageCode).name,
+                style: text.titleMedium,
+              ),
+            Text(
+              freyaSetText(
+                context,
+                data.repetitions,
+                data.weight,
+                log?.weightUnitObj?.name,
+                repUnit: freyaRepUnit(log?.repetitionsUnitObj),
+              )!,
+              style: freyaNumberStyle(17, color: c.label),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return MergeSemantics(
+      child: FreyaChamferCard(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+        child: Row(
+          children: [
+            Icon(Icons.emoji_events_rounded, color: c.success, size: 30),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    best.length == 1 ? 'Recorde pessoal' : '${best.length} recordes pessoais',
+                    style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
+                  ),
+                  ...best.take(_maxRecords).map(row),
+                  if (more > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text('e mais $more', style: text.bodyMedium),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// "Como foi?": three words, one tap; [details] is the folded row below them, in the same card.
+class _Feeling extends StatelessWidget {
+  const _Feeling({required this.value, required this.onChanged, required this.details});
+
+  final WorkoutImpression value;
+  final ValueChanged<WorkoutImpression> onChanged;
+  final Widget details;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = FreyaColors.of(context);
+    final text = Theme.of(context).textTheme;
+
+    Widget choice(WorkoutImpression v) {
+      final selected = v == value;
+      final word = switch (v) {
+        WorkoutImpression.bad => 'Ruim',
+        WorkoutImpression.neutral => 'Neutro',
+        WorkoutImpression.good => 'Bom',
+      };
+      return Semantics(
+        inMutuallyExclusiveGroup: true,
+        selected: selected,
+        button: true,
+        child: Material(
+          color: c.fill,
+          shape: RoundedRectangleBorder(
+            borderRadius: const BorderRadius.all(Radius.circular(12)),
+            side: selected
+                ? BorderSide(color: c.accentBright, width: 2)
+                : BorderSide(color: c.label.withValues(alpha: 0.08)),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () => onChanged(v),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (selected) ...[
+                      Icon(Icons.check_rounded, size: 20, color: c.label),
+                      const SizedBox(width: 4),
+                    ],
+                    Flexible(
+                      child: Text(
+                        word,
+                        textAlign: TextAlign.center,
+                        style: text.bodyLarge!.copyWith(
+                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    const values = WorkoutImpression.values;
+    return FreyaChamferCard(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Como foi?', style: text.titleMedium),
+                const SizedBox(height: 10),
+                if (freyaBigText(context))
+                  for (final v in values) ...[
+                    if (v != values.first) const SizedBox(height: 8),
+                    choice(v),
+                  ]
+                else
+                  Row(
+                    children: [
+                      for (final v in values) ...[
+                        if (v != values.first) const SizedBox(width: 8),
+                        Expanded(child: choice(v)),
+                      ],
+                    ],
+                  ),
+              ],
+            ),
+          ),
+          Divider(height: 1, thickness: 1, color: c.separator),
+          details,
+        ],
+      ),
+    );
+  }
+}
