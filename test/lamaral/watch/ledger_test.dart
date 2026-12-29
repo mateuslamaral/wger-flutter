@@ -21,6 +21,7 @@
 
 import 'dart:io';
 
+import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wger/lamaral/watch/ledger.dart';
 import 'package:wger/lamaral/watch/paths.dart';
@@ -125,10 +126,106 @@ void main() {
 
   test('W-F9: the ledger schema has no column for reps, weights or names of exercises', () {
     final src = File('lib/lamaral/watch/ledger.dart').readAsStringSync();
-    final schema = RegExp(r'const _schema = \[(.*?)\];', dotAll: true).firstMatch(src)!.group(1)!;
-    for (final word in ['weight', 'repetition', 'reps', 'exercise', 'payload_json', 'body']) {
-      expect(schema.toLowerCase(), isNot(contains(word)), reason: word);
+    for (final name in ['_schema', '_linkSchema']) {
+      final schema = RegExp('const $name = \\[(.*?)\\];', dotAll: true).firstMatch(src)!.group(1)!;
+      for (final word in [
+        'weight',
+        'repetition',
+        'reps',
+        'rir',
+        'values',
+        'exercise',
+        'payload_json',
+        'body',
+      ]) {
+        expect(schema.toLowerCase(), isNot(contains(word)), reason: '$name: $word');
+      }
     }
+  });
+
+  group('the Together link (v2)', () {
+    const sid = '0193f1a2-7b00-7c3d-8e4f-1a2b3c4d5e6f';
+
+    test('the last applied seq per session never goes down', () async {
+      final l = await WatchLedger.memory();
+      expect(await l.linkSeq(sid), isNull);
+      await l.setLinkSeq(sid, 5, testNow);
+      await l.setLinkSeq(sid, 3, testNow);
+      expect(await l.linkSeq(sid), 5);
+      await l.setLinkSeq(sid, 6, testNow);
+      expect(await l.linkSeq(sid), 6);
+      await l.close();
+    });
+
+    test('held commands: once per (session, seq), listed per owner, dropped by id', () async {
+      final l = await WatchLedger.memory();
+      final c = WatchHeldCommand(
+        sessionId: sid,
+        seq: 4,
+        owner: fixtureOwner,
+        payload: 'cmd-$sid-4.json',
+        firstSeen: testNow,
+      );
+      expect(await l.holdCommand(c), isTrue);
+      expect(await l.holdCommand(c), isFalse);
+      expect(await l.isHeld(sid, 4), isTrue);
+      expect((await l.heldCommands(fixtureOwner)).map((h) => (h.sessionId, h.seq, h.payload)), [
+        (sid, 4, 'cmd-$sid-4.json'),
+      ]);
+      expect(await l.heldCommands('other@00000000'), isEmpty);
+      await l.dropHeldCommand(sid, 4);
+      expect(await l.heldCommands(fixtureOwner), isEmpty);
+      await l.close();
+    });
+
+    test(
+      'pruning: link seqs and rows untouched for 180 days go; held commands wait for the user',
+      () async {
+        final l = await WatchLedger.memory();
+        final old = testNow.subtract(const Duration(days: 181));
+        await l.setLinkSeq(sid, 2, old);
+        await l.setLinkRow(sid, '102:1', uuid(1), old);
+        await l.holdCommand(
+          WatchHeldCommand(
+            sessionId: sid,
+            seq: 3,
+            owner: fixtureOwner,
+            payload: 'x',
+            firstSeen: old,
+          ),
+        );
+        await l.prune(testNow);
+        expect(await l.linkSeq(sid), isNull);
+        expect(await l.linkRow(sid, '102:1'), isNull);
+        expect(await l.heldCommands(fixtureOwner), hasLength(1));
+        await l.close();
+      },
+    );
+
+    test('a v1 ledger upgrades: the link tables are added, every v1 row stays', () async {
+      // The v1 schema with one row and user_version 1, set up before drift opens it.
+      final l = await WatchLedger.open(
+        NativeDatabase.memory(
+          setup: (raw) {
+            raw.execute(
+              '''
+              CREATE TABLE subjects (id TEXT NOT NULL PRIMARY KEY, subject TEXT NOT NULL, owner TEXT NOT NULL,
+                rev INTEGER NOT NULL, state TEXT NOT NULL, session_id TEXT, payload TEXT, first_seen INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL, imported_at INTEGER, queue_clear_at INTEGER, reason TEXT)''',
+            );
+            raw.execute(
+              "INSERT INTO subjects VALUES ('${uuid(1)}', 'log', '$fixtureOwner', 1, 'imported', NULL, NULL, 1, 1, "
+              'NULL, NULL, NULL)',
+            );
+            raw.execute('PRAGMA user_version = 1');
+          },
+        ),
+      );
+      expect((await l.get(uuid(1)))!.state, WatchLedgerState.imported);
+      await l.setLinkSeq(sid, 1, testNow);
+      expect(await l.linkSeq(sid), 1);
+      await l.close();
+    });
   });
 
   test('event files: only native names, oldest receivedAt first', () async {

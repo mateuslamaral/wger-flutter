@@ -1,0 +1,348 @@
+/*
+ * This file is part of wger Workout Manager <https://github.com/wger-project>.
+ * Copyright (c) 2026 wger Team
+ *
+ * wger Workout Manager is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+// Freya (lamaral fork) — the phone's handler for the watch's Together commands (health review §4.2 "No duplicate
+// sets", rank 6). Synthetic data only (W-F10).
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:wger/database/powersync/database.dart';
+import 'package:wger/features/routines/providers/workout_logs_repository.dart';
+import 'package:wger/lamaral/watch/commands.dart';
+import 'package:wger/lamaral/watch/ledger.dart';
+import 'package:wger/lamaral/watch/link.dart';
+import 'package:wger/lamaral/watch/paths.dart';
+
+import '../../helpers/in_memory_drift.dart';
+
+const _sid = '0193f1a2-7b00-7c3d-8e4f-1a2b3c4d5e6f';
+const _owner = '7@3f2a9c1e';
+const _restEnd = 1797509250123;
+
+WatchLinkCommand _log(int seq, String key, {num reps = 10, String session = _sid}) =>
+    WatchLinkCommand.log(
+      sessionId: session,
+      seq: seq,
+      setKey: key,
+      values: WatchLinkValues(reps: reps, weight: 62.5, rir: 2),
+    );
+
+WatchLinkCommand _pause(int seq, {String session = _sid}) =>
+    WatchLinkCommand.pause(sessionId: session, seq: seq, paused: true);
+
+const _plan = {
+  '102:1': WatchSetPlan(
+    slotEntryId: 102,
+    exerciseId: 45,
+    routineId: 3,
+    iteration: 2,
+    repetitionsUnitId: 1,
+    weightUnitId: 1,
+    repetitionsTarget: 8,
+    weightTarget: 60,
+    rirTarget: 2,
+  ),
+  '102:2': WatchSetPlan(
+    slotEntryId: 102,
+    exerciseId: 45,
+    routineId: 3,
+    iteration: 2,
+    repetitionsUnitId: 1,
+    weightUnitId: 1,
+    repetitionsTarget: 8,
+    weightTarget: 60,
+    rirTarget: 2,
+  ),
+};
+
+/// Gym mode's side, recorded (wired in step 3).
+class _Gym implements WatchLinkGym {
+  @override
+  int? restEndsAt = _restEnd;
+  final calls = <String>[];
+
+  @override
+  void skipRest() => calls.add('skip');
+
+  @override
+  void addRest() => calls.add('add');
+
+  @override
+  void select(String setKey) => calls.add('select $setKey');
+
+  @override
+  void setPaused(bool paused) => calls.add('paused $paused');
+}
+
+void main() {
+  group('WatchCommandSequencer: seq order, gaps and replays', () {
+    test('applies in order and ignores anything at or below the last applied', () {
+      final s = WatchCommandSequencer(_sid);
+      expect(s.accept(_pause(1)).map((c) => c.seq), [1]);
+      expect(s.accept(_pause(2)).map((c) => c.seq), [2]);
+      expect(s.accept(_pause(2)), isEmpty, reason: 'the queued copy of an applied command');
+      expect(s.accept(_pause(1)), isEmpty);
+      expect((s.lastApplied, s.held), (2, 0), reason: 'a replay is not held either');
+    });
+
+    test('holds a command until the gap before it fills, then releases all in order', () {
+      final s = WatchCommandSequencer(_sid, lastApplied: 3);
+      expect(s.accept(_pause(6)), isEmpty);
+      expect(s.accept(_pause(5)), isEmpty);
+      expect(s.accept(_pause(6)), isEmpty, reason: 'a second copy of a held command');
+      expect(s.held, 2);
+      expect(s.accept(_pause(4)).map((c) => c.seq), [4, 5, 6]);
+      expect((s.lastApplied, s.held), (6, 0));
+    });
+
+    test("another session's command is not this sequence's", () {
+      final s = WatchCommandSequencer(_sid);
+      expect(s.accept(_pause(1, session: '0193f1a2-7b00-7c3d-8e4f-000000000001')), isEmpty);
+      expect(s.lastApplied, 0);
+    });
+
+    test('a flood of out-of-order commands stays bounded', () {
+      final s = WatchCommandSequencer(_sid);
+      for (var i = 2; i < 2 + watchHeldCommandsMax + 50; i++) {
+        s.accept(_pause(i));
+      }
+      expect(s.held, watchHeldCommandsMax);
+    });
+  });
+
+  group('WatchCommandHandler (Together: the phone is the only writer)', () {
+    late DriftPowersyncDatabase db;
+    late WatchLedger ledger;
+    late WatchPaths paths;
+    late Directory dir;
+    late _Gym gym;
+    final now = DateTime.utc(2026, 12, 17, 12, 5);
+
+    setUp(() async {
+      db = await openTestDatabase();
+      ledger = await WatchLedger.memory();
+      dir = await Directory.systemTemp.createTemp('freya-link-');
+      paths = WatchPaths(Directory('${dir.path}/$watchDirName'));
+      await paths.ensure();
+      gym = _Gym();
+    });
+
+    tearDown(() async {
+      await db.close();
+      await ledger.close();
+      await dir.delete(recursive: true);
+    });
+
+    Future<WatchCommandHandler> open() => WatchCommandHandler.open(
+      session: const WatchLinkSession(sessionId: _sid, owner: _owner, sets: _plan),
+      gym: gym,
+      repo: WorkoutLogRepository(db),
+      ledger: ledger,
+      paths: paths,
+      now: () => now,
+    );
+
+    Future<List<Map<String, Object?>>> rows() async => [
+      for (final r in await db.select(db.workoutLogTable).get())
+        {'id': r.id, 'reps': r.repetitions},
+    ];
+
+    test('a watch log writes one phone row from the plan, in the link session', () async {
+      final h = await open();
+      expect(await h.handle(_log(1, '102:1')), [(1, WatchCommandOutcome.applied)]);
+      final all = await db.select(db.workoutLogTable).get();
+      expect(all, hasLength(1));
+      final r = all.single;
+      expect(
+        (r.sessionId, r.exerciseId, r.slotEntryId, r.routineId, r.iteration),
+        (_sid, 45, 102, 3, 2),
+      );
+      expect((r.repetitions, r.weight, r.rir), (10, 62.5, 2));
+      expect((r.repetitionsTarget, r.weightTarget, r.rirTarget), (8, 60, 2));
+      expect(r.date.isAtSameMomentAs(now), isTrue);
+      expect(h.lastSeq, 1);
+    });
+
+    test(
+      'the same set logged on the watch and on the phone stays one row; the later values win',
+      () async {
+        final h = await open();
+        await h.handle(_log(1, '102:1', reps: 9));
+        await h.book.log('102:1', const WatchLinkValues(reps: 11, weight: 62.5, rir: 1), now);
+        final r = await rows();
+        expect(r, hasLength(1));
+        expect(r.single['reps'], 11);
+        // and the other way round: phone first, then the watch
+        await h.book.log('102:2', const WatchLinkValues(reps: 7, weight: 60, rir: 3), now);
+        await h.handle(_log(2, '102:2', reps: 8));
+        expect(await rows(), hasLength(2));
+        expect((await rows()).map((x) => x['reps']), containsAll([11, 8]));
+      },
+    );
+
+    test('a replayed log (the queued copy) writes nothing new', () async {
+      final h = await open();
+      await h.handle(_log(1, '102:1', reps: 9));
+      await h.book.log('102:1', const WatchLinkValues(reps: 11, weight: 62.5, rir: 1), now);
+      expect(await h.handle(_log(1, '102:1', reps: 9)), [(1, WatchCommandOutcome.replay)]);
+      expect((await rows()).single['reps'], 11, reason: 'the replay must not undo the phone edit');
+    });
+
+    test('commands after a gap wait, then apply in seq order', () async {
+      final h = await open();
+      expect(await h.handle(_log(2, '102:2')), [(2, WatchCommandOutcome.held)]);
+      expect(await rows(), isEmpty);
+      expect(await h.handle(_log(1, '102:1')), [
+        (1, WatchCommandOutcome.applied),
+        (2, WatchCommandOutcome.applied),
+      ]);
+      expect(await rows(), hasLength(2));
+      expect(h.lastSeq, 2);
+    });
+
+    test('a stale Pular or +30 s (another rest) is dropped; the current one applies', () async {
+      final h = await open();
+      final stale = await h.handle(
+        const WatchLinkCommand.skipRest(sessionId: _sid, seq: 1, rest: _restEnd - 1),
+      );
+      expect(stale, [(1, WatchCommandOutcome.staleRest)]);
+      expect(gym.calls, isEmpty);
+      await h.handle(const WatchLinkCommand.addRest(sessionId: _sid, seq: 2, rest: _restEnd));
+      await h.handle(const WatchLinkCommand.skipRest(sessionId: _sid, seq: 3, rest: _restEnd));
+      expect(gym.calls, ['add', 'skip']);
+      gym.restEndsAt = null;
+      expect(
+        await h.handle(const WatchLinkCommand.skipRest(sessionId: _sid, seq: 4, rest: _restEnd)),
+        [(4, WatchCommandOutcome.staleRest)],
+        reason: 'no rest runs any more',
+      );
+      expect(h.lastSeq, 4, reason: 'a dropped command still moves the sequence on');
+    });
+
+    test('select and pause reach gym mode with their target', () async {
+      final h = await open();
+      await h.handle(const WatchLinkCommand.select(sessionId: _sid, seq: 1, setKey: '102:2'));
+      await h.handle(const WatchLinkCommand.pause(sessionId: _sid, seq: 2, paused: false));
+      expect(gym.calls, ['select 102:2', 'paused false']);
+    });
+
+    test('a log for a set the plan does not have is refused and writes nothing', () async {
+      final h = await open();
+      expect(await h.handle(_log(1, '999:1')), [(1, WatchCommandOutcome.unknownSet)]);
+      expect(await rows(), isEmpty);
+      expect(h.lastSeq, 1);
+    });
+
+    test('the last applied seq survives a phone app restart', () async {
+      final h = await open();
+      await h.handle(_log(1, '102:1'));
+      await h.handle(_pause(2));
+      final again = await open();
+      expect(again.lastSeq, 2);
+      expect(await again.handle(_log(1, '102:1', reps: 3)), [(1, WatchCommandOutcome.replay)]);
+      expect((await rows()).single['reps'], 10);
+    });
+
+    test("another session's command is not applied here", () async {
+      final h = await open();
+      expect(
+        await h.handle(_log(1, '102:1', session: '0193f1a2-7b00-7c3d-8e4f-000000000001')),
+        isEmpty,
+      );
+      expect(await rows(), isEmpty);
+    });
+  });
+
+  group('late commands (after the phone finished that session) go to Revisar', () {
+    late WatchLedger ledger;
+    late WatchPaths paths;
+    late Directory dir;
+    final now = DateTime.utc(2026, 12, 18, 9);
+
+    setUp(() async {
+      ledger = await WatchLedger.memory();
+      dir = await Directory.systemTemp.createTemp('freya-link-');
+      paths = WatchPaths(Directory('${dir.path}/$watchDirName'));
+      await paths.ensure();
+      await writeWatchLinkPlan(
+        paths,
+        const WatchLinkSession(sessionId: _sid, owner: _owner, sets: _plan),
+      );
+      await ledger.setLinkSeq(_sid, 3, now);
+    });
+
+    tearDown(() async {
+      await ledger.close();
+      await dir.delete(recursive: true);
+    });
+
+    Future<bool> hold(WatchLinkCommand c) =>
+        holdLateWatchCommand(ledger: ledger, paths: paths, owner: _owner, command: c, now: now);
+
+    test(
+      'a log above the last applied seq is held, with its values only in the payload file',
+      () async {
+        expect(await hold(_log(4, '102:2', reps: 12)), isTrue);
+        final held = await ledger.heldCommands(_owner);
+        expect(held, hasLength(1));
+        final h = held.single;
+        expect((h.sessionId, h.seq, h.owner), (_sid, 4, _owner));
+        final payload =
+            jsonDecode(File('${paths.commands.path}/${h.payload}').readAsStringSync()) as Map;
+        expect((payload['command'] as Map)['values'], {'reps': 12, 'weight': 62.5, 'rir': 2});
+        expect((payload['plan'] as Map)['exerciseId'], 45);
+        expect(
+          await hold(_log(4, '102:2', reps: 12)),
+          isFalse,
+          reason: 'the second copy of a held command',
+        );
+        expect(await ledger.heldCommands(_owner), hasLength(1));
+      },
+    );
+
+    test('a log at or below the last applied seq was applied before: dropped', () async {
+      expect(await hold(_log(3, '102:2')), isFalse);
+      expect(await ledger.heldCommands(_owner), isEmpty);
+    });
+
+    test('a late Pular, +30 s, select or pause means nothing any more: dropped', () async {
+      expect(await hold(_pause(5)), isFalse);
+      expect(
+        await hold(const WatchLinkCommand.skipRest(sessionId: _sid, seq: 6, rest: _restEnd)),
+        isFalse,
+      );
+      expect(await ledger.heldCommands(_owner), isEmpty);
+    });
+
+    test('a log of a session the phone never knew is held without a plan', () async {
+      const other = '0193f1a2-7b00-7c3d-8e4f-000000000009';
+      expect(await hold(_log(1, '102:1', session: other)), isTrue);
+      final h = (await ledger.heldCommands(_owner)).single;
+      final payload =
+          jsonDecode(File('${paths.commands.path}/${h.payload}').readAsStringSync()) as Map;
+      expect(payload['plan'], isNull);
+    });
+  });
+
+  test('WatchSetPlan round-trips through its file', () {
+    final p = _plan['102:1']!;
+    expect(WatchSetPlan.fromJson(jsonDecode(jsonEncode(p.toJson())) as Map<String, Object?>), p);
+  });
+}

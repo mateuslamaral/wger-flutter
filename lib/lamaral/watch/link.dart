@@ -68,7 +68,8 @@ class WatchLinkRest {
   Map<String, Object?> toJson() => {'endsAt': endsAt, 'total': total};
 
   @override
-  bool operator ==(Object other) => other is WatchLinkRest && other.endsAt == endsAt && other.total == total;
+  bool operator ==(Object other) =>
+      other is WatchLinkRest && other.endsAt == endsAt && other.total == total;
 
   @override
   int get hashCode => Object.hash(endsAt, total);
@@ -165,16 +166,22 @@ final class WatchLinkCommand extends WatchLinkMessage {
   const WatchLinkCommand.addRest({required String sessionId, required int seq, required int rest})
     : this._(op: WatchLinkOp.addRest, sessionId: sessionId, seq: seq, rest: rest);
 
-  const WatchLinkCommand.select({required String sessionId, required int seq, required String setKey})
-    : this._(op: WatchLinkOp.select, sessionId: sessionId, seq: seq, setKey: setKey);
+  const WatchLinkCommand.select({
+    required String sessionId,
+    required int seq,
+    required String setKey,
+  }) : this._(op: WatchLinkOp.select, sessionId: sessionId, seq: seq, setKey: setKey);
 
   /// [paused]: the target state (the watch's pause is a toggle).
   const WatchLinkCommand.pause({required String sessionId, required int seq, required bool paused})
     : this._(op: WatchLinkOp.pause, sessionId: sessionId, seq: seq, paused: paused);
 
   /// Watch-led end, with the phone's Salvar no Saúde choice.
-  const WatchLinkCommand.end({required String sessionId, required int seq, required bool saveToHealth})
-    : this._(op: WatchLinkOp.end, sessionId: sessionId, seq: seq, saveToHealth: saveToHealth);
+  const WatchLinkCommand.end({
+    required String sessionId,
+    required int seq,
+    required bool saveToHealth,
+  }) : this._(op: WatchLinkOp.end, sessionId: sessionId, seq: seq, saveToHealth: saveToHealth);
 
   final WatchLinkOp op;
   final String sessionId;
@@ -293,7 +300,11 @@ String? watchLinkSetKey(String phonePageKey) {
 /// - [planned] > 0 → that rest; [planned] 0 → no rest (drop sets);
 /// - nothing planned → [defaultSeconds] when the default countdown is on (non-null and > 0), else no rest;
 /// - never between members of one superset round, only after the round's last member.
-int? watchRestRule({required int? planned, required int? defaultSeconds, required bool insideSupersetRound}) {
+int? watchRestRule({
+  required int? planned,
+  required int? defaultSeconds,
+  required bool insideSupersetRound,
+}) {
   if (insideSupersetRound) {
     return null;
   }
@@ -339,7 +350,18 @@ const _liveKeys = {
   'done',
   'lastSeq',
 };
-const _cmdKeys = {'v', 'kind', 'op', 'sessionId', 'seq', 'setKey', 'values', 'rest', 'paused', 'saveToHealth'};
+const _cmdKeys = {
+  'v',
+  'kind',
+  'op',
+  'sessionId',
+  'seq',
+  'setKey',
+  'values',
+  'rest',
+  'paused',
+  'saveToHealth',
+};
 
 Map<String, Object?> _object(Object? o, Set<String> keys) {
   if (o is! Map<String, Object?>) {
@@ -403,7 +425,11 @@ WatchLinkValues? _values(Object? o) {
     return null;
   }
   final m = _object(o, const {'reps', 'weight', 'rir'});
-  return WatchLinkValues(reps: _value(m['reps']), weight: _value(m['weight']), rir: _value(m['rir']));
+  return WatchLinkValues(
+    reps: _value(m['reps']),
+    weight: _value(m['weight']),
+    rir: _value(m['rir']),
+  );
 }
 
 WatchLinkRest? _rest(Object? o) {
@@ -411,7 +437,10 @@ WatchLinkRest? _rest(Object? o) {
     return null;
   }
   final m = _object(o, const {'endsAt', 'total'});
-  return WatchLinkRest(endsAt: _int(m['endsAt'], _endsAtMin, _endsAtMax), total: _int(m['total'], 0, 3600));
+  return WatchLinkRest(
+    endsAt: _int(m['endsAt'], _endsAtMin, _endsAtMax),
+    total: _int(m['total'], 0, 3600),
+  );
 }
 
 WatchLinkLive _live(Map<String, Object?> raw) {
@@ -464,7 +493,13 @@ WatchLinkCommand _command(Map<String, Object?> raw) {
     saveToHealth: _boolOrNull(m['saveToHealth']),
   );
   // Each op carries exactly its own fields; the others are null.
-  final has = (c.setKey != null, c.values != null, c.rest != null, c.paused != null, c.saveToHealth != null);
+  final has = (
+    c.setKey != null,
+    c.values != null,
+    c.rest != null,
+    c.paused != null,
+    c.saveToHealth != null,
+  );
   final ok = switch (op) {
     WatchLinkOp.log => has == (true, true, false, false, false),
     WatchLinkOp.skipRest || WatchLinkOp.addRest => has == (false, false, true, false, false),

@@ -135,8 +135,16 @@ void main() {
         setKey: '102:2',
         values: WatchLinkValues(reps: 10, weight: 62.5, rir: null),
       ),
-      'link_cmd_skip_rest': const WatchLinkCommand.skipRest(sessionId: _sid, seq: 6, rest: 1797509250123),
-      'link_cmd_add_rest': const WatchLinkCommand.addRest(sessionId: _sid, seq: 7, rest: 1797509250123),
+      'link_cmd_skip_rest': const WatchLinkCommand.skipRest(
+        sessionId: _sid,
+        seq: 6,
+        rest: 1797509250123,
+      ),
+      'link_cmd_add_rest': const WatchLinkCommand.addRest(
+        sessionId: _sid,
+        seq: 7,
+        rest: 1797509250123,
+      ),
       'link_cmd_pause': const WatchLinkCommand.pause(sessionId: _sid, seq: 9, paused: true),
       'link_cmd_end': const WatchLinkCommand.end(sessionId: _sid, seq: 10, saveToHealth: true),
       'link_end': WatchLinkEnd(
@@ -177,7 +185,10 @@ void main() {
       'skipRest without its rest': ('link_cmd_skip_rest', (m) => m['rest'] = null),
       'skipRest with a setKey': ('link_cmd_skip_rest', (m) => m['setKey'] = '102:2'),
       'pause without its target': ('link_cmd_pause', (m) => m['paused'] = null),
-      'select with values': ('link_cmd_select', (m) => m['values'] = {'reps': 1, 'weight': null, 'rir': null}),
+      'select with values': (
+        'link_cmd_select',
+        (m) => m['values'] = {'reps': 1, 'weight': null, 'rir': null},
+      ),
       'status with a key': ('link_status', (m) => m['sessionId'] = _sid),
       'idle with a key': ('link_idle', (m) => m['owner'] = '7@3f2a9c1e'),
     };
