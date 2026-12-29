@@ -381,6 +381,31 @@ void main() {
       expect(find.text('2 de 3\u00A0dias de treino'), findsOneWidget);
     });
 
+    testDash('the summary behind it says the same while a workout is open', (tester) async {
+      await seedTrainingDays(tester, {1, 2, 5});
+      Future<String> summary(WorkoutSession today) async {
+        await tester.pumpWidget(const SizedBox());
+        await pump(tester, sessions: [...dashSessions, today]);
+        await tester.tap(find.byKey(const ValueKey('freya-week-open')));
+        await tester.pumpAndSettle();
+        return tester.widget<Text>(find.byKey(const ValueKey('freya-week-headline'))).data!;
+      }
+
+      expect(await summary(dashSession(0, peito, sets: 7, open: true)), contains('1 de 3'));
+      expect(await summary(dashSession(0, peito)), contains('2 de 3'));
+    });
+
+    testDash('without training days an open workout is not counted, a finished one is', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        sessions: [...dashSessions, dashSession(0, peito, sets: 7, open: true)],
+      );
+      expect(find.text('1\u00A0treino nesta semana'), findsOneWidget);
+      expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    });
+
     testDash('a workout on another day is a plus, explained', (tester) async {
       await seedTrainingDays(tester, {5});
       await pump(tester);
