@@ -111,9 +111,11 @@ bool isTrainingDay(DayData d) => d.day?.id != null && !d.day!.isRest;
 Routine? freyaRoutineOf(List<Routine> routines, DateTime today) =>
     activeRoutineOn(routines, today) ?? routines.firstOrNull;
 
-/// A session the first set created and nothing has ended yet. After [sessionMaxDuration] it is just one without an end.
-bool freyaIsOpen(WorkoutSession s, DateTime now) =>
+/// A session the first set created and nothing has ended yet, the end page ([ended]) included. After
+/// [sessionMaxDuration] it is just one without an end.
+bool freyaIsOpen(WorkoutSession s, DateTime now, Set<String> ended) =>
     s.datetimeEnd == null &&
+    !ended.contains(s.id) &&
     s.logs.isNotEmpty &&
     now.difference(s.datetimeStart) <= sessionMaxDuration;
 
@@ -125,6 +127,7 @@ FreyaToday freyaTodayOf({
   required List<WorkoutSession> sessions,
   required GymModeState gym,
   required WorkoutProgress? stored,
+  required Set<String> ended,
   required DateTime now,
   required DateTime today,
   required String? zone,
@@ -179,7 +182,7 @@ FreyaToday freyaTodayOf({
   }
 
   final newestFirst = sessions.sorted((a, b) => b.datetimeStart.compareTo(a.datetimeStart));
-  final open = newestFirst.firstWhereOrNull((s) => freyaIsOpen(s, now));
+  final open = newestFirst.firstWhereOrNull((s) => freyaIsOpen(s, now, ended));
   if (open != null) {
     final own = all.firstWhereOrNull((r) => r.id != null && r.id == open.routineId);
     final iteration = own?.getIteration(date: open.localDayIn(zone)) ?? 1;

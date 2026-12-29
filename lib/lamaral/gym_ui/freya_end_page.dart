@@ -53,6 +53,7 @@ import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 
+import 'dashboard/freya_stored_workout.dart';
 import 'freya_gym.dart';
 import 'freya_rest_page.dart';
 
@@ -383,6 +384,9 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
     }
     // The page keeps what it shows while it slides away.
     setState(() => _saving = true);
+    unawaited(
+      ref.read(freyaEndedWorkoutsProvider.notifier).add(_loggedIn(ref.read(gymStateProvider))),
+    );
     ref.read(gymStateProvider.notifier).clear();
     ref.read(freyaEndEditsProvider.notifier).clear();
     Navigator.of(context).pop();

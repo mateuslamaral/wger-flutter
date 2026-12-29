@@ -20,6 +20,7 @@
 // whether it will, so that "Continuar treino" never opens an empty workout.
 
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:wger/core/shared_preferences.dart';
@@ -54,5 +55,34 @@ class FreyaStoredWorkout extends AsyncNotifier<WorkoutProgress?> {
       // Unreadable: gym mode discards it when opened.
       return null;
     }
+  }
+}
+
+const _endedKey = 'freyaEndedWorkouts';
+
+/// The sessions (ids) ended on this iPhone's end page. Ended without an end time they look just like one still running.
+final freyaEndedWorkoutsProvider = AsyncNotifierProvider<FreyaEndedWorkouts, Set<String>>(
+  FreyaEndedWorkouts.new,
+);
+
+class FreyaEndedWorkouts extends AsyncNotifier<Set<String>> {
+  @override
+  Future<Set<String>> build() async {
+    try {
+      return {...?await PreferenceHelper.asyncPref.getStringList(_endedKey)};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> add(Set<String> ids) async {
+    if (ids.isEmpty) {
+      return;
+    }
+    // Only the last few: a workout is open for five hours at most.
+    final all = [...(await future).difference(ids), ...ids];
+    final kept = all.sublist(max(0, all.length - 10));
+    state = AsyncData(kept.toSet());
+    await PreferenceHelper.asyncPref.setStringList(_endedKey, kept);
   }
 }

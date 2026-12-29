@@ -75,6 +75,7 @@ class FreyaTodayCard extends ConsumerWidget {
         : null;
     final sessions = ref.watch(workoutSessionProvider);
     final stored = ref.watch(freyaStoredWorkoutProvider);
+    final ended = ref.watch(freyaEndedWorkoutsProvider);
 
     Widget failed(VoidCallback retry) => FreyaNoteCard(
       title: 'Treino de hoje',
@@ -126,7 +127,7 @@ class FreyaTodayCard extends ConsumerWidget {
     if (sessions.hasError && !sessions.hasValue) {
       return failed(() => ref.invalidate(workoutSessionProvider));
     }
-    if (!sessions.hasValue || stored.isLoading) {
+    if (!sessions.hasValue || stored.isLoading || ended.isLoading) {
       return const FreyaLoadingCard(title: 'Treino de hoje');
     }
 
@@ -134,6 +135,7 @@ class FreyaTodayCard extends ConsumerWidget {
       routine: routine,
       routines: all,
       stored: stored.value,
+      ended: ended.value ?? const {},
       sessions: sessions.value!,
       gym: ref.watch(gymStateProvider),
       now: at ?? clock.now(),
@@ -208,8 +210,7 @@ class _Planned extends StatelessWidget {
                         [
                           freyaCount(size.exercises, 'exercício', 'exercícios'),
                           freyaCount(size.sets, 'série', 'séries'),
-                          if (today.last != null)
-                            'última vez ${freyaDurationText(today.last!)}',
+                          if (today.last != null) 'última vez ${freyaDurationText(today.last!)}',
                         ].join(' · '),
                         style: _quiet(context),
                       ),
@@ -442,10 +443,11 @@ class FreyaWeekCard extends ConsumerWidget {
     // The report counts every session. One still open isn't a day trained yet.
     final zone = ref.watch(ownerTimeZoneProvider);
     final now = at ?? clock.now();
+    final ended = ref.watch(freyaEndedWorkoutsProvider).value ?? const {};
     final ofToday = (ref.watch(workoutSessionProvider).value ?? const []).where(
       (s) => dateOnly(s.localDayIn(zone)) == today,
     );
-    final running = ofToday.where((s) => freyaIsOpen(s, now)).length;
+    final running = ofToday.where((s) => freyaIsOpen(s, now, ended)).length;
     final onlyRunning = running > 0 && running == ofToday.length;
     DayStatus statusOf(DayReport d) =>
         d.day != today || !onlyRunning ? d.status : (d.expected ? DayStatus.today : DayStatus.none);

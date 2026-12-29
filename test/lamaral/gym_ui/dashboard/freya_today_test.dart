@@ -40,6 +40,7 @@ void main() {
     List<Routine> others = const [],
     GymModeState? gym,
     WorkoutProgress? stored,
+    Set<String> ended = const {},
     DateTime? now,
     DateTime? today,
   }) => freyaTodayOf(
@@ -48,6 +49,7 @@ void main() {
     routines: others,
     gym: gym ?? GymModeState(),
     stored: stored,
+    ended: ended,
     now: now ?? dashNow,
     today: today ?? dashToday,
     zone: zone,
@@ -261,5 +263,11 @@ void main() {
     expect(freyaRoutineOf([later, now], dashToday)!.id, 1);
     expect(freyaRoutineOf([later], dashToday)!.id, 2);
     expect(freyaRoutineOf([], dashToday), isNull);
+  });
+
+  test('ended on the end page without an end time: done', () {
+    final s = dashSession(0, peito, sets: 7, open: true);
+    expect(at(sessions: [s]), isA<FreyaTodayOpen>());
+    expect(at(sessions: [s], ended: {s.id!}), isA<FreyaTodayDone>());
   });
 }
