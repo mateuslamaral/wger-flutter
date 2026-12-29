@@ -35,6 +35,7 @@ SIGN_SHA1=''                       # the Apple Distribution identity, by fingerp
 SIGN_PROFILES=()                   # "<bundle-id>=<profile-uuid>", in SIGN_BUNDLES order
 SIGN_SOURCE=''                     # op | dir (signing_source_check)
 SIGN_MIN_DAYS=''                   # fewest days left of the certificate and the four profiles (signing_setup)
+SIGN_RENEW_DAYS=60                 # release.sh --check-signing (monthly) fails below this: a month's run can't miss it
 
 signing_die() { echo "release (signing): $*" >&2; exit 1; }
 
@@ -62,6 +63,15 @@ signing_source_check() {
 # True when signing needs nobody at the Mac (the folder). 1Password asks for Touch ID, so op mode needs the screen.
 signing_unattended_ok() { [ -n "${FREYA_SIGNING_DIR:-}" ] && [ -z "${FREYA_SIGNING_OP_ITEM:-}" ]; }
 
+# Does signing need the unlocked screen? account: Xcode's sign-in. key from 1Password: Touch ID. key from the folder: no.
+signing_needs_screen() { # <account|key>
+  [ "$1" = key ] && signing_unattended_ok && return 1
+  return 0
+}
+
+# Is <days> enough for the monthly check? (SIGN_RENEW_DAYS)
+signing_days_ok() { [ "$1" -ge "$SIGN_RENEW_DAYS" ]; }
+
 signing_preflight() {
   signing_source_check
   xcrun --find altool >/dev/null 2>&1 || signing_die "xcrun altool not found"
@@ -84,6 +94,21 @@ signing_uuid() { # <bundle-id> → profile UUID
   local e
   for e in "${SIGN_PROFILES[@]}"; do [ "${e%%=*}" != "$1" ] || { echo "${e#*=}"; return 0; }; done
   signing_die "no profile for $1"
+}
+
+# A run killed with SIGKILL or a power cut leaves its work folder (AuthKey.p8, profiles) in TMPDIR: delete every
+# freya-sign.* folder of this user whose run (owner.pid) is gone. A folder of a run still going is left alone.
+signing_purge_stale_work() {
+  local d pid
+  for d in "${TMPDIR:-/tmp}"/freya-sign.*; do
+    [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || continue
+    pid=$(cat "$d/owner.pid" 2>/dev/null || true)
+    if [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then continue; fi
+    # No owner yet: a run that has just made its folder. Leave anything that young alone.
+    [ -n "$pid" ] || [ -z "$(find "$d" -maxdepth 0 -mmin -10 2>/dev/null)" ] || continue
+    rm -rf "$d" && echo "signing: removed a work folder left by an interrupted run" >&2
+  done
+  return 0
 }
 
 # A run killed with SIGKILL or a power cut leaves its temp keychain on the search list: drop and delete it.
@@ -128,8 +153,10 @@ signing_setup() {
   local kcpw p12pw b f out uuid name days l
   [ -n "$SIGN_SOURCE" ] || signing_source_check
   signing_purge_stale
-  SIGN_WORK=$(mktemp -d -t freya-sign)
+  signing_purge_stale_work
+  SIGN_WORK=$(mktemp -d "${TMPDIR:-/tmp}/freya-sign.XXXXXXXX")
   chmod 700 "$SIGN_WORK"
+  echo $$ >"$SIGN_WORK/owner.pid"
 
   # App Store Connect key: ID + issuer (not secret, validated), .p8 to a file.
   SIGN_KEY_ID=$(signing_value asc-key-id) || signing_die "could not read asc-key-id"
@@ -245,8 +272,10 @@ signing_refusal_hint() { # <log>
   fi
 }
 
-signing_cleanup() {
-  [ -n "$SIGN_WORK" ] || return 0
+# The temporary keychain, its place on the search list and the installed profiles go; the work folder (AuthKey.p8 for
+# the App Store Connect follow-up) stays until signing_cleanup. Called before a long wait so other builds on this Mac
+# never see the keychain.
+signing_drop_keychain() {
   if [ "$SIGN_LIST_CHANGED" = 1 ]; then
     security list-keychains -d user -s "${SIGN_KC_OLD[@]}" \
       || echo "WARNING: could not restore the keychain search list (Keychain Access → remove freya-release)" >&2
@@ -258,6 +287,12 @@ signing_cleanup() {
   local f
   for f in ${SIGN_INSTALLED[@]+"${SIGN_INSTALLED[@]}"}; do rm -f "$f"; done
   SIGN_INSTALLED=()
+  SIGN_KC=''
+}
+
+signing_cleanup() {
+  [ -n "$SIGN_WORK" ] || return 0
+  signing_drop_keychain
   rm -rf "$SIGN_WORK"
   SIGN_WORK=''
   SIGN_KC=''

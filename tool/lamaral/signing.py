@@ -18,6 +18,9 @@ and the public certificate, and writes the ExportOptions plist.
       Google Drive, holding exactly the item's fields as regular non-empty 0600 files of this user (no symlink, no
       other file; Finder's .DS_Store is ignored). Reads names, sizes and modes only, never the contents.
       Exit 1 with one line per problem.
+  signing.py check-path <dir>
+      Only the path rules of check-dir (absolute, no . or .., not inside iCloud Drive or Google Drive), for a folder
+      that doesn't exist yet: signing-fill.sh runs it before any secret is written.
 """
 from __future__ import annotations
 
@@ -101,14 +104,23 @@ def dir_fields(bundles: list[str]) -> list[str]:
     return [*VALUE_FIELDS, *FILE_FIELDS, *(f"{b}.mobileprovision" for b in bundles)]
 
 
+def path_problems(path: Path) -> list[str]:
+    if not path.is_absolute():
+        return [f"{path} is not an absolute path"]
+    problems = []
+    if any(part in (".", "..") for part in str(path).split("/")):
+        problems.append(f"{path} contains . or ..")
+    if any(s in str(path) + "/" for s in SYNCED):
+        problems.append(f"{path} is inside a synced folder (iCloud Drive or Google Drive)")
+    return problems
+
+
 def check_dir(path: Path, bundles: list[str], uid: int) -> list[str]:
     """Problems with the local signing folder; empty = usable. Never opens a file."""
     import stat
-    problems = []
+    problems = path_problems(path)
     if not path.is_absolute():
-        return [f"{path} is not an absolute path"]
-    if any(s in str(path) + "/" for s in SYNCED):
-        problems.append(f"{path} is inside a synced folder (iCloud Drive or Google Drive)")
+        return problems
     try:
         st = path.lstat()
     except FileNotFoundError:
@@ -185,6 +197,11 @@ def main(argv: list[str]) -> int:
             pairs[bundle] = uuid
         Path(argv[2]).write_bytes(export_plist(argv[3], argv[4], pairs))
         return 0
+    if len(argv) == 3 and argv[1] == "check-path":
+        problems = path_problems(Path(argv[2]))
+        for p in problems:
+            print(f"signing folder: {p}", file=sys.stderr)
+        return 1 if problems else 0
     if len(argv) >= 3 and argv[1] == "check-dir":
         import os
         problems = check_dir(Path(argv[2]), argv[3:], os.getuid())

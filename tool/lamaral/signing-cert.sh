@@ -7,9 +7,11 @@
 #            (Certificates → + → Apple Distribution). Nothing secret leaves <workdir>.
 #        tool/lamaral/signing-cert.sh p12 <workdir> <distribution.cer>
 #            the .cer Apple issued (DER) → PEM; checks it is an Apple Distribution certificate of HG522KG7YY whose
-#            public key matches key.pem; writes p12-password (random, 0600) and distribution.p12, passwords only
-#            through files (never on a command line); on macOS test-imports it into a scratch keychain (deleted after,
-#            search list restored), which must show one valid codesigning identity.
+#            public key matches key.pem; writes distribution.p12 with the password in <workdir>/p12-password, only
+#            ever through files (never on a command line). That file is normally the item's own field, read first
+#            with `op read --out-file` (runbook §1.4); if it isn't there, a random one is written (0600). On macOS it
+#            test-imports the .p12 into a scratch keychain (deleted after, search list restored), which must show one
+#            valid codesigning identity. Test hook: FREYA_TEST_NO_KEYCHAIN=1 skips that import (unit tests).
 #        tool/lamaral/signing-cert.sh clean <workdir>
 #            deletes <workdir> once the item (and the folder, signing-fill.sh) hold distribution.p12 and p12-password.
 # macOS uses its own /usr/bin/openssl (LibreSSL), whose .p12 the keychain imports; the test import decides anyway.
@@ -52,7 +54,12 @@ case "$CMD" in
     b=$("$OPENSSL" pkey -in "$W/key.pem" -pubout -outform DER 2>/dev/null | shasum -a 256 2>/dev/null \
         || "$OPENSSL" pkey -in "$W/key.pem" -pubout -outform DER 2>/dev/null | sha256sum)
     [ "${a%% *}" = "${b%% *}" ] || die "the certificate does not belong to key.pem (wrong .cer, or another request)"
-    ( umask 077; "$OPENSSL" rand -hex 24 | tr -d '\n' >"$W/p12-password" )
+    if [ -e "$W/p12-password" ]; then
+      [ -f "$W/p12-password" ] && [ ! -L "$W/p12-password" ] && [ -s "$W/p12-password" ] \
+        || die "$W/p12-password is not a non-empty file"
+    else
+      ( umask 077; "$OPENSSL" rand -hex 24 | tr -d '\n' >"$W/p12-password" )
+    fi
     chmod 600 "$W/p12-password"
     ( umask 077
       "$OPENSSL" pkcs12 -export -inkey "$W/key.pem" -in "$W/cert.pem" -name "Apple Distribution" \
@@ -60,7 +67,7 @@ case "$CMD" in
     chmod 600 "$W/distribution.p12"
     "$OPENSSL" pkcs12 -in "$W/distribution.p12" -passin "file:$W/p12-password" -noout 2>/dev/null \
       || die "the .p12 does not open with its password"
-    if [ "$(uname -s)" = Darwin ]; then
+    if [ "$(uname -s)" = Darwin ] && [ "${FREYA_TEST_NO_KEYCHAIN:-}" != 1 ]; then
       KC="$W/scratch.keychain-db"
       old=()
       while IFS= read -r l; do l=${l#*\"}; old+=("${l%\"*}"); done < <(security list-keychains -d user)

@@ -45,19 +45,57 @@ usage() {
 }
 die() { echo "release: $*" >&2; exit 1; }
 
+# Status line from the very start: every run, however early it stops (arguments, release.conf, network, branch),
+# ends with one line, also written to build/lamaral/status-last.txt and, once the number is known,
+# build/lamaral/status-<build>.txt. A run that ends without one counts as failed (runbook §5.3).
+mkdir -p build/lamaral
+LABEL='FREYA RELEASE'
+B=''
+TAG=''
+STEP=arguments                 # the step a failure is reported at
+STATUS_OK=''                   # the status line of a successful run, set where it ends
+TAG_SET=0
+TAG_KEEP=0
+# shellcheck source=tool/lamaral/signing.sh
+. tool/lamaral/signing.sh
+# EXIT (not ERR): also covers `exit` from die and failures inside functions. Removes the local tag while nothing can
+# have been uploaded (TAG_KEEP=0) and always deletes the key-mode signing material (temp keychain, files, profiles).
+on_exit() {
+  local rc=$? line
+  if [ "$TAG_SET" = 1 ] && [ "$rc" != 0 ]; then
+    if [ "$TAG_KEEP" = 0 ]; then
+      git tag -d "$TAG" >/dev/null 2>&1 || true
+      echo "release FAILED before the upload started: local tag $TAG removed" >&2
+    else
+      echo "release FAILED after the upload started: build $B may already be on App Store Connect." >&2
+      echo "  Verify in App Store Connect (TestFlight → builds). Delivered → tool/lamaral/release.sh $B --push-only" >&2
+      echo "  Not delivered → git tag -d $TAG, fix, and release again with a NEW build number." >&2
+    fi
+  fi
+  signing_cleanup
+  if [ "$rc" = 0 ]; then line=${STATUS_OK:-"$LABEL${B:+ $B} OK"}
+  else line="$LABEL${B:+ $B} FAILED at step '$STEP' (exit $rc): see the lines above and build/lamaral/"
+  fi
+  echo "$line" >build/lamaral/status-last.txt 2>/dev/null || true
+  [ -z "$B" ] || echo "$line" >"build/lamaral/status-$B.txt" 2>/dev/null || true
+  echo "$line"
+}
+trap on_exit EXIT
+trap 'exit 130' INT TERM
+
 [ $# -ge 1 ] || usage
 UNATTENDED=0
 MODE=release
-B=''
 case "$1" in
   --unattended)
     UNATTENDED=1; shift
     case "${1:-}" in '') ;; --dry-run) MODE=dry; shift ;; *) usage ;; esac
     [ $# -eq 0 ] || usage ;;
   --check-signing)
-    MODE=check; shift
+    MODE=check; LABEL='FREYA SIGNING CHECK'; shift
     [ $# -eq 0 ] || usage ;;
   *)
+    [[ "$1" =~ ^20[0-9]{8}$ ]] || usage
     B=$1; shift
     case "${1:-}" in
       '') ;;
@@ -65,12 +103,12 @@ case "$1" in
       --push-only) MODE=push ;;
       *) usage ;;
     esac
-    [ $# -le 1 ] || usage
-    [[ "$B" =~ ^20[0-9]{8}$ ]] || usage ;;
+    [ $# -le 1 ] || usage ;;
 esac
 
 # Unattended and the monthly check: settings from release.conf only (parsed, never sourced).
 if [ "$UNATTENDED" = 1 ] || [ "$MODE" = check ]; then
+  STEP=settings
   for v in FREYA_SIGNING FREYA_SIGNING_DIR FREYA_SIGNING_OP_ITEM FREYA_TESTFLIGHT_GROUP; do
     [ -z "${!v:-}" ] || die "$v is set in the environment: this mode reads its settings from release.conf only"
   done
@@ -81,7 +119,8 @@ if [ "$UNATTENDED" = 1 ] || [ "$MODE" = check ]; then
   done <<<"$conf_out"
 fi
 if [ "$UNATTENDED" = 1 ]; then
-  git fetch -q --tags origin || die "git fetch --tags origin failed"
+  STEP=build-number
+  git fetch -q --tags origin || die "git fetch --tags origin failed (network?)"
   # shellcheck disable=SC2046  # one tag per word
   B=$(python3 tool/lamaral/unattended.py next-build "$(TZ=America/Sao_Paulo date +%Y%m%d)" \
         $(git tag -l 'lamaral-20*' | sed 's/^lamaral-//')) || die "no build number (above)"
@@ -91,19 +130,25 @@ TAG="lamaral-$B"
 SIGNING=${FREYA_SIGNING:-account}
 case "$SIGNING" in account|key) ;; *) die "FREYA_SIGNING must be 'account' or 'key', not '$SIGNING'" ;; esac
 FLUTTER=${FLUTTER:-$HOME/sdk/flutter-3.47.9/bin/flutter}
-mkdir -p build/lamaral
-STATUS_FILE="build/lamaral/status-${B:-signing-check}.txt"
-STEP=start                     # the step a failure is reported at (status line)
-STATUS_OK=''                   # the status line of a successful run, set where it ends
 
+STEP=branch
 branch=$(git rev-parse --abbrev-ref HEAD)
 [ "$MODE" = check ] || [ "$branch" = lamaral ] || die "branch is '$branch', not lamaral"
 
 features_line() { grep -v '^#' tool/lamaral/features.conf | grep -v '^[[:space:]]*$' | paste -sd' ' -; }
 
-# Steps 7 + 8, shared by a full release and --push-only.
+# Steps 7 + 8, shared by a full release and --push-only. Unattended: the tag only (HEAD is origin/lamaral already,
+# so nothing else needs pushing, and nothing merged on GitHub or committed here during the run can go along or make
+# the push fail after the upload).
 push_and_summary() {
-  if [ "$MODE" = dry ]; then
+  if [ "$UNATTENDED" = 1 ]; then
+    if [ "$MODE" = dry ]; then
+      echo "dry run: would push: git push origin refs/tags/$TAG"
+    elif ! git push origin "refs/tags/$TAG"; then
+      echo "uploaded OK; tag push failed — run: git push origin refs/tags/$TAG" >&2
+      exit 1
+    fi
+  elif [ "$MODE" = dry ]; then
     echo "dry run: would push: git push --atomic origin lamaral $TAG"
   elif ! git push --atomic origin lamaral "$TAG"; then
     echo "uploaded OK; push failed — run: tool/lamaral/release.sh $B --push-only" >&2
@@ -118,47 +163,20 @@ push_and_summary() {
   echo "| $B | $TAG | $(git rev-parse --short HEAD) | $(features_line) | $counts | $ipa |"
 }
 
-# shellcheck source=tool/lamaral/signing.sh
-. tool/lamaral/signing.sh
-# EXIT (not ERR): also covers `exit` from die and failures inside functions. Removes the local tag while nothing can
-# have been uploaded (TAG_KEEP=0) and always deletes the key-mode signing material (temp keychain, files, profiles).
-TAG_SET=0
-TAG_KEEP=0
-on_exit() {
-  local rc=$? line
-  if [ "$TAG_SET" = 1 ] && [ "$rc" != 0 ]; then
-    if [ "$TAG_KEEP" = 0 ]; then
-      git tag -d "$TAG" >/dev/null 2>&1 || true
-      echo "release FAILED before the upload started: local tag $TAG removed" >&2
-    else
-      echo "release FAILED after the upload started: build $B may already be on App Store Connect." >&2
-      echo "  Verify in App Store Connect (TestFlight → builds). Delivered → tool/lamaral/release.sh $B --push-only" >&2
-      echo "  Not delivered → git tag -d $TAG, fix, and release again with a NEW build number." >&2
-    fi
-  fi
-  signing_cleanup
-  if [ "$rc" = 0 ]; then line=${STATUS_OK:-"FREYA RELEASE ${B:-signing check} OK"}
-  else line="FREYA RELEASE ${B:-signing check} FAILED at step '$STEP' (exit $rc): see the lines above and build/lamaral/"
-  fi
-  echo "$line" >"$STATUS_FILE" 2>/dev/null || true
-  echo "$line"
-}
-trap on_exit EXIT
-trap 'exit 130' INT TERM
-
 if [ "$MODE" = check ]; then
   STEP=signing-check
   signing_preflight
   signing_setup
-  if [ "$SIGN_MIN_DAYS" -lt 30 ]; then
-    STEP="renewal due ($SIGN_MIN_DAYS days left)"
+  if ! signing_days_ok "$SIGN_MIN_DAYS"; then
+    STEP="renewal due ($SIGN_MIN_DAYS days left, limit $SIGN_RENEW_DAYS)"
     die "renew the certificate and profiles now: the soonest expires in $SIGN_MIN_DAYS days (runbook §4)"
   fi
-  STATUS_OK="FREYA SIGNING CHECK OK: certificate and four profiles have $SIGN_MIN_DAYS or more days left"
+  STATUS_OK="FREYA SIGNING CHECK OK: the certificate and four profiles have $SIGN_MIN_DAYS or more days left"
   exit 0
 fi
 
 if [ "$MODE" = push ]; then
+  STEP=push
   git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || die "tag $TAG does not exist locally (see runbook: confirm the build in App Store Connect, recreate the tag at HEAD, then --push-only)"
   [ "$(git rev-parse "$TAG^{commit}")" = "$(git rev-parse HEAD)" ] || die "tag $TAG does not point at HEAD"
   push_and_summary
@@ -184,6 +202,7 @@ highest=$(git tag -l 'lamaral-20*' | sed 's/^lamaral-//' | grep -E '^[0-9]{10}$'
 [ -z "$highest" ] || [ "$B" -gt "$highest" ] || die "build $B is not greater than the highest tag (lamaral-$highest)"
 git fetch -q origin lamaral || die "git fetch origin lamaral failed"
 git merge-base --is-ancestor origin/lamaral HEAD || die "origin/lamaral is not an ancestor of HEAD (diverged)"
+START_HEAD=$(git rev-parse HEAD)          # the commit that is tested, built and tagged: checked again before the tag
 if [ "$UNATTENDED" = 1 ]; then
   STEP=unattended-checks
   # Only reviewed code: exactly origin/lamaral, so the push afterwards carries the tag and nothing else.
@@ -196,6 +215,11 @@ if [ "$UNATTENDED" = 1 ]; then
   python3 tool/lamaral/unattended.py lid <<<"$lid" || die "lid closed (above)"
   xcodebuild -checkFirstLaunchStatus >/dev/null 2>&1 \
     || die "Xcode needs its first launch after an update: Mateus runs 'xcodebuild -runFirstLaunch' (admin password)"
+  # The tag push at the end must work with nobody there: a credential prompt or a Touch ID (e.g. git signing in through
+  # 1Password) would stop it after the upload. Prove it now, with no prompt allowed and a 2-minute limit.
+  GIT_TERMINAL_PROMPT=0 perl -e 'alarm shift; exec @ARGV or exit 127' 120 \
+    git push --dry-run origin "HEAD:refs/tags/$TAG" >/dev/null 2>&1 \
+    || die "git push --dry-run to origin failed or waited for someone: the tag push after the upload would too (credentials, Touch ID, network)"
 fi
 STEP=preconditions
 python3 tool/lamaral/release_guard.py no-asc-key tool/lamaral/*.sh tool/lamaral/signing.py tool/lamaral/asc_status.py tool/lamaral/unattended.py tool/lamaral/watch/*.sh \
@@ -210,6 +234,12 @@ python3 tool/lamaral/release_guard.py no-signing-history origin/lamaral..HEAD \
   || die "a signing secret was committed since origin/lamaral (rewrite that history and rotate the secret)"
 [ "$SIGNING" = account ] || signing_preflight
 echo "signing: $SIGNING"
+if [ "$SIGNING" = key ]; then
+  # Certificate and profiles checked before the tests, not after them: an expired or wrong item stops the run now.
+  STEP=signing-precheck
+  ( trap signing_cleanup EXIT; signing_setup ) || die "the signing material is not usable (above); nothing was built"
+  STEP=preconditions
+fi
 xv=$(xcodebuild -version 2>/dev/null || true)
 [[ "$xv" == 'Xcode 27.2'* ]] || echo "WARNING: Xcode is not 27.2 (${xv%%$'\n'*})"
 
@@ -253,7 +283,7 @@ drift_check() { python3 tool/lamaral/manifest.py check "$HASHES" || die "patched
 # Signing needs the unlocked screen for Xcode's sign-in (account) and for 1Password's Touch ID (key from the item):
 # stop now rather than after the archive. Key mode from the local folder needs nobody at the Mac.
 STEP=signing
-if [ "$SIGNING" = key ] && signing_unattended_ok; then
+if ! signing_needs_screen "$SIGNING"; then
   echo "signing: local folder; screen at signing: $(python3 tool/lamaral/release_guard.py screen-state)"
 else
   python3 tool/lamaral/release_guard.py screen-lock || die "screen locked before signing (above); nothing was built"
@@ -414,9 +444,11 @@ fi
 
 # --- 5. Tag locally (before upload) -----------------------------------------------------------------------------------
 STEP=tag
+[ "$(git rev-parse HEAD)" = "$START_HEAD" ] \
+  || die "HEAD moved during the run ($START_HEAD → $(git rev-parse HEAD)): the tested build is not HEAD any more"
 UPSTREAM_REF=${FREYA_UPSTREAM_REF:-upstream/master}
 base=$(git merge-base HEAD "$UPSTREAM_REF") || die "no merge-base with $UPSTREAM_REF"
-git tag -a "$TAG" -m "Freya build $B · features: $(features_line) · base ${base:0:8} ($UPSTREAM_REF) · HEAD $(git rev-parse --short HEAD)"
+git tag -a "$TAG" -m "Freya build $B · features: $(features_line) · base ${base:0:8} ($UPSTREAM_REF) · HEAD $(git rev-parse --short "$START_HEAD")" "$START_HEAD"
 TAG_SET=1
 echo "tagged $TAG (local)"
 
@@ -456,11 +488,13 @@ if [ "$SIGNING" = key ]; then
   echo "uploaded build $B (key)"
   STEP=push
   push_and_summary
-  TAG_SET=0                    # branch and tag are pushed: nothing to undo from here on
-  # Uploaded is not delivered: Apple can still refuse the build (2026122801). Follow it to processed + internal group.
+  TAG_SET=0                    # the tag is pushed: nothing to undo from here on
+  # Uploaded is not delivered: Apple can still refuse the build (2026122801). Follow it to processed, the internal
+  # group and IN_BETA_TESTING. The keychain goes first, so other builds on this Mac never see it during the wait.
+  signing_drop_keychain
   STEP=processing
-  signing_asc_wait "$B" || die "build $B is uploaded and pushed, but App Store Connect did not finish it (above)"
-  STATUS_OK="FREYA RELEASE $B OK: uploaded, processed by Apple, in the internal TestFlight group"
+  signing_asc_wait "$B" || die "build $B is uploaded and its tag pushed, but App Store Connect did not finish it (above)"
+  STATUS_OK="FREYA RELEASE $B OK: uploaded, processed by Apple, in beta testing for the internal TestFlight group"
   exit 0
 fi
 WORK=$(mktemp -d -t freya-release)

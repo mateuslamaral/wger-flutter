@@ -6,10 +6,12 @@ TestFlight group has it. Used by tool/lamaral/release.sh (FREYA_SIGNING=key), wi
                      [--group <internal group name>] [--timeout <s>] [--interval <s>]
 
 Steps: find the build (app, CFBundleVersion) → wait while processingState is PROCESSING → VALID goes on, FAILED or
-INVALID stops → pick the internal group (the one named, or the only one) → the build is in it if the group has
-access to all builds or lists the build; otherwise it is added (a Developer key may manage internal groups).
-Prints one line per change and a last line "processed: …"; exit 0 when the build is VALID and in the group,
-1 otherwise (refused build, no group, refused call, timeout). Network errors and 5xx are retried until the timeout.
+INVALID stops → pick the internal group (the one named, or the only one; Apple must say isInternalGroup true) → the
+build is in it if the group has access to all builds or lists the build; otherwise it is added (a Developer key may
+manage internal groups) → wait until the build's internal beta state is IN_BETA_TESTING (testers can install it);
+PROCESSING_EXCEPTION, MISSING_EXPORT_COMPLIANCE or EXPIRED stops.
+Prints one line per change and a last line "in beta testing: …"; exit 0 then, 1 otherwise (refused build, no
+group, refused call, timeout). Network errors, 429 and 5xx are retried until the timeout.
 
 The key signs an ES256 token with `openssl dgst` (the .p8 is passed as a file path, never its contents); tokens
 live 20 minutes and are renewed. FREYA_ASC_BASE may point at http://127.0.0.1:<port> for tests only.
@@ -126,7 +128,7 @@ def find_build(c: Client, app: str, build: str) -> dict | None:
 def internal_group(c: Client, app: str, name: str | None) -> dict:
     got = c.call("GET", "/v1/betaGroups", {"filter[app]": app, "filter[isInternalGroup]": "true", "limit": "50",
                                            "fields[betaGroups]": "name,isInternalGroup,hasAccessToAllBuilds"})
-    groups = [g for g in got.get("data") or [] if (g.get("attributes") or {}).get("isInternalGroup") is not False]
+    groups = [g for g in got.get("data") or [] if (g.get("attributes") or {}).get("isInternalGroup") is True]
     if name:
         groups = [g for g in groups if (g.get("attributes") or {}).get("name") == name]
         if len(groups) != 1:
@@ -148,12 +150,39 @@ def ensure_in_group(c: Client, group: dict, build_id: str) -> str:
     return "added"
 
 
+BETA_DONE = "IN_BETA_TESTING"
+BETA_STOP = ("PROCESSING_EXCEPTION", "MISSING_EXPORT_COMPLIANCE", "EXPIRED")
+
+
+def internal_beta_state(c: Client, build_id: str) -> str:
+    got = c.call("GET", f"/v1/builds/{build_id}/buildBetaDetail",
+                 {"fields[buildBetaDetails]": "internalBuildState"})
+    return ((got.get("data") or {}).get("attributes") or {}).get("internalBuildState") or "?"
+
+
 def wait(c: Client, app: str, build: str, group: str | None, timeout: float, interval: float,
          say=print, sleep=time.sleep, clock=time.monotonic) -> None:
     end = clock() + timeout
     last = None
+    grouped = None          # (group name, how) once the build is in the internal group
     while True:
         try:
+            if grouped:
+                beta = internal_beta_state(c, grouped[2])
+                if beta != last:
+                    say(f"App Store Connect: build {build} {beta}")
+                    last = beta
+                if beta in BETA_STOP:
+                    raise AscError(f"build {build} stopped at {beta} for internal testing: see App Store Connect")
+                if beta == BETA_DONE:
+                    say(f"in beta testing: build {build} VALID; internal group \"{grouped[0]}\" {grouped[1]}; "
+                        f"{BETA_DONE}")
+                    return
+                if clock() >= end:
+                    raise AscError(f"build {build} not in beta testing after {int(timeout // 60)} minutes "
+                                   f"(last: {last})")
+                sleep(interval)
+                continue
             b = find_build(c, app, build)
             state = "NOT YET LISTED" if b is None else (b.get("attributes") or {}).get("processingState", "?")
             if state != last:
@@ -167,9 +196,11 @@ def wait(c: Client, app: str, build: str, group: str | None, timeout: float, int
             if state == "VALID":
                 g = internal_group(c, app, group)
                 how = ensure_in_group(c, g, b["id"])
-                say(f"processed: build {build} VALID; internal group "
-                    f"\"{(g.get('attributes') or {}).get('name', g['id'])}\" {how}")
-                return
+                name = (g.get("attributes") or {}).get("name", g["id"])
+                say(f"processed: build {build} VALID; internal group \"{name}\" {how}")
+                grouped = (name, how, b["id"])
+                last = None
+                continue
         except Retry as e:
             say(f"App Store Connect: {e}; trying again")
         if clock() >= end:

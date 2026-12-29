@@ -7,7 +7,10 @@
 #   (no flag)  fill: new folder <folder>.new (0700) → excluded from Time Machine BEFORE any secret goes in → every
 #              field read with `op read --out-file` (0600 files, nothing on stdout) → folder checked → proven with
 #              the release's own signing setup → old folder moved to <folder>.old, new one into place → proven again
-#              → <folder>.old deleted. Any failure deletes <folder>.new and puts the old folder back.
+#              → committed: <folder>.old renamed <folder>.trash and deleted. Before the commit, any failure or stop
+#              deletes <folder>.new (and the new folder if it was already in place) and puts the old one back; a
+#              failed move of the old folder touches it not at all. After the commit nothing is undone, and a stop
+#              while deleting leaves only <folder>.trash, which the next run deletes.
 #   --check    compares every field of the folder with the item by SHA-256 (in a temporary 0700 folder, deleted
 #              after); exit 1 if any differs or is missing. Changes nothing.
 # <folder> defaults to ~/Library/Application Support/Freya/release-signing (outside iCloud Drive and Google Drive).
@@ -25,7 +28,8 @@ CHECK=0
 TARGET=${1:-"$HOME/Library/Application Support/Freya/release-signing"}
 [[ "$TARGET" = /* ]] || die "the folder must be an absolute path"
 TARGET=${TARGET%/}
-[[ "$TARGET/" != */../* && "$TARGET/" != */./* ]] || die "the folder path must not contain . or .."
+# Path rules (absolute, no . or .., not iCloud Drive or Google Drive) before anything is created or read.
+python3 tool/lamaral/signing.py check-path "$TARGET" || die "choose another folder (above)"
 [[ "${FREYA_SIGNING_OP_ITEM:-}" =~ ^op://[^/]+/[^/]+$ ]] || die "set FREYA_SIGNING_OP_ITEM=op://<vault>/<item>"
 command -v op >/dev/null || die "1Password CLI (op) is not installed"
 case "$TARGET" in "$(pwd)"|"$(pwd)"/*) die "the folder must be outside the repository" ;; esac
@@ -86,25 +90,33 @@ prove() { # <folder>: the release's own signing setup reads it, imports, checks 
 
 NEW="$TARGET.new"
 OLD="$TARGET.old"
+TRASH="$TARGET.trash"
 [ ! -e "$OLD" ] && [ ! -L "$OLD" ] \
-  || die "$OLD exists: an earlier fill was interrupted. Check which of the two folders is good, delete the other, run again"
+  || die "$OLD exists: an earlier fill stopped mid-swap. Check which of $TARGET and $OLD is good (signing-fill.sh --check <folder>), delete the other, run again"
 mkdir -p "$(dirname "$TARGET")"
 chmod 700 "$(dirname "$TARGET")"
-[ ! -L "$TARGET" ] || die "$TARGET is a symlink"
-[ ! -L "$NEW" ] || die "$NEW is a symlink"
+for p in "$TARGET" "$NEW" "$TRASH"; do [ ! -L "$p" ] || die "$p is a symlink"; done
+rm -rf "$TRASH"                     # an old folder whose deletion was stopped after a committed fill
 rm -rf "$NEW"                       # left by an interrupted fill: it may hold secrets, never reused
-SWAPPED=0
+OLD_ASIDE=0                         # the good old folder is at $OLD (not at $TARGET)
+NEW_PLACED=0                        # $TARGET is the new folder, not yet committed
+COMMITTED=0
 on_exit() {
   local rc=$?
-  if [ "$rc" != 0 ]; then
-    rm -rf "$NEW"
-    if [ "$SWAPPED" = 1 ]; then
-      rm -rf "$TARGET"
-      if [ -e "$OLD" ]; then mv "$OLD" "$TARGET"; echo "signing-fill FAILED: the old folder is back in place" >&2
-      else echo "signing-fill FAILED: no folder in place now (there was none before)" >&2; fi
-    else
-      echo "signing-fill FAILED: nothing changed" >&2
-    fi
+  [ "$rc" != 0 ] || return 0
+  if [ "$COMMITTED" = 1 ]; then
+    echo "signing-fill: stopped while deleting the old folder; the new folder is in place, the next run deletes $TRASH" >&2
+    return 0
+  fi
+  rm -rf "$NEW"
+  [ "$NEW_PLACED" = 0 ] || rm -rf "$TARGET"
+  if [ "$OLD_ASIDE" = 1 ]; then
+    if mv "$OLD" "$TARGET"; then echo "signing-fill FAILED: the old folder is back in place" >&2
+    else echo "signing-fill FAILED: the old folder is at $OLD; move it back to $TARGET" >&2; fi
+  elif [ "$NEW_PLACED" = 1 ]; then
+    echo "signing-fill FAILED: no folder in place now (there was none before)" >&2
+  else
+    echo "signing-fill FAILED: the folder in place was not touched" >&2
   fi
 }
 trap on_exit EXIT
@@ -114,14 +126,24 @@ new_private_dir "$NEW"
 read_item "$NEW"
 python3 tool/lamaral/signing.py check-dir "$NEW" "${SIGN_BUNDLES[@]}" || die "the new folder is not usable (above)"
 prove "$NEW" || die "the new folder failed the signing setup (above); nothing changed"
-SWAPPED=1
-[ ! -e "$TARGET" ] || mv "$TARGET" "$OLD"
-mv "$NEW" "$TARGET"
+if [ -e "$TARGET" ]; then
+  mv "$TARGET" "$OLD" || die "could not move the old folder aside; it is untouched"
+  OLD_ASIDE=1
+fi
+mv "$NEW" "$TARGET" || die "could not move the new folder into place"
+NEW_PLACED=1
 if [ "$(uname -s)" = Darwin ]; then
   [[ "$(tmutil isexcluded "$TARGET")" == *'[Excluded]'* ]] || die "$TARGET lost its Time Machine exclusion"
 fi
 python3 tool/lamaral/signing.py check-dir "$TARGET" "${SIGN_BUNDLES[@]}" || die "the folder is not usable after the move"
 prove "$TARGET" || die "the folder failed the signing setup after the move (above)"
-rm -rf "$OLD"
-SWAPPED=0
+# Commit: from here the new folder stays, whatever happens. The old one is renamed before it is deleted, so a stop
+# while deleting leaves only $TRASH, which the next run removes.
+COMMITTED=1
+NEW_PLACED=0
+OLD_ASIDE=0
+if [ -e "$OLD" ]; then
+  { mv "$OLD" "$TRASH" && rm -rf "$TRASH"; } \
+    || echo "signing-fill: WARNING: could not delete the old folder ($OLD or $TRASH); delete it by hand" >&2
+fi
 echo "signing-fill: $TARGET filled from the item and proven (${#FIELDS[@]} fields)"
