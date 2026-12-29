@@ -361,9 +361,15 @@ public struct WipeCommand: Codable, Equatable {
   /// `"optIn": false`: the phone is signed in, but this account has not turned on `Usar o Apple
   /// Watch`; Hoje says how to turn it on (device check, build 2026122802).
   public var notOptedIn: Bool
-  public init(scope: WipeScope, notOptedIn: Bool = false) { self.scope = scope; self.notOptedIn = notOptedIn }
+  /// `Desligar relógio` only, and only to a watch that reported its queue (`QueueReport`): how many unsent events
+  /// the phone showed. A full wipe keeps a larger queue (it was never shown, so never agreed to be lost). Absent:
+  /// the wipe deletes the queue as before.
+  public var unsent: Int?
+  public init(scope: WipeScope, notOptedIn: Bool = false, unsent: Int? = nil) {
+    self.scope = scope; self.notOptedIn = notOptedIn; self.unsent = unsent
+  }
   public init(from d: Decoder) throws {
-    let o = try StrictObject(d, required: ["v", "kind", "scope"], optional: ["optIn"])
+    let o = try StrictObject(d, required: ["v", "kind", "scope"], optional: ["optIn", "unsent"])
     try o.expectVersion(); try o.expect("kind", "wipe")
     guard let s = WipeScope(rawValue: try o.str("scope", max: 10)) else { throw FreyaParseError.badValue("scope") }
     scope = s
@@ -376,10 +382,33 @@ public struct WipeCommand: Codable, Equatable {
     } else {
       notOptedIn = false
     }
+    unsent = c.contains(AnyKey("unsent")) ? try QueueReport.count(o, "unsent") : nil
   }
   public func encode(to e: Encoder) throws {
     var w = StrictWriter(e); try w.put("v", 1); try w.put("kind", "wipe"); try w.put("scope", scope.rawValue)
     if notOptedIn { try w.put("optIn", false) }
+    if let unsent { try w.put("unsent", unsent) }
+  }
+}
+
+/// Watch → phone, as the watch's application context under `freya_queue` (latest wins, kept by WatchConnectivity
+/// across launches): how many events wait on the watch for the server's confirmation. An older phone ignores it.
+public struct QueueReport: Codable, Equatable {
+  public static let key = "freya_queue"
+  public var count: Int
+  public init(count: Int) { self.count = count }
+  static func count(_ o: StrictObject, _ k: String) throws -> Int {
+    let v = try o.int(k)
+    guard (0...100_000).contains(v) else { throw FreyaParseError.badValue(k) }
+    return v
+  }
+  public init(from d: Decoder) throws {
+    let o = try StrictObject(d, required: ["v", "kind", "count"])
+    try o.expectVersion(); try o.expect("kind", "queue")
+    count = try QueueReport.count(o, "count")
+  }
+  public func encode(to e: Encoder) throws {
+    var w = StrictWriter(e); try w.put("v", 1); try w.put("kind", "queue"); try w.put("count", count)
   }
 }
 
