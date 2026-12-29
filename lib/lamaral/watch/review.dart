@@ -419,12 +419,16 @@ Future<String> _sessionOfDay(
   return created.id!;
 }
 
-/// Resolved: the seq moves past these, so a copy of them that arrives later (the watch's queued copy) is a replay,
-/// never a second item.
+/// Resolved: exactly these seqs are done, so a later copy of one (the watch's queued copy) is a replay, never a
+/// second item. An earlier seq still on its way is not decided on: it stays new and is held when it arrives.
 Future<void> _dropLate(WatchImporter imp, WatchLateCommandItem item) async {
   final all = [item.held, ...item.older];
-  final top = all.map((h) => h.seq).reduce((a, b) => a > b ? a : b);
-  await imp.ledger.setLinkSeq(item.held.sessionId, top, clock.now());
+  await imp.ledger.markLinkDone(
+    item.held.sessionId,
+    all.map((h) => h.seq),
+    item.held.owner,
+    clock.now(),
+  );
   for (final h in all) {
     await dropHeldWatchCommand(imp.ledger, imp.paths, h);
   }

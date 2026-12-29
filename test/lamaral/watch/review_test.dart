@@ -258,6 +258,30 @@ void main() {
     expect(await env.ledger.heldCommands(fixtureOwner), isEmpty);
   });
 
+  test(
+    'deciding on a later set does not drop an earlier one still on its way from the watch',
+    () async {
+      await holdLog(seq: 5);
+      await watchActDiscardLateCommand(env.importer(), (await late()).single);
+      await holdLog(seq: 4, values: const WatchLinkValues(reps: 9, weight: 62.5, rir: 1));
+      final items = await late();
+      expect(items, hasLength(1), reason: 'set 4 was never decided on');
+      expect((items.single.held.seq, items.single.values?.reps), (4, 9));
+      await holdLog(seq: 5);
+      expect(await late(), hasLength(1), reason: 'a copy of the discarded set 5 is a replay');
+    },
+  );
+
+  test('a copy of a held set fills in the values the app lost before writing them', () async {
+    await holdLog();
+    // The app stopped after the ledger row and before the file.
+    final name = env.names(env.paths.commands).firstWhere((n) => n.startsWith('cmd-'));
+    File('${env.paths.commands.path}/$name').deleteSync();
+    await holdLog();
+    final it = (await late()).single;
+    expect(it.values, const WatchLinkValues(reps: 12, weight: 62.5, rir: 1));
+  });
+
   test('a held row whose payload file is missing is dropped', () async {
     await holdLog();
     final name = env.names(env.paths.commands).firstWhere((n) => n.startsWith('cmd-'));

@@ -164,11 +164,24 @@ enum WatchSeqAdmit {
 /// `seq` order for one session: n only after n−1, later ones kept until the gap fills, anything at or below the last
 /// applied ignored. The caller applies [next] and only then [commit]s it, so a failed apply loses nothing. Pure.
 class WatchCommandSequencer {
-  WatchCommandSequencer(this.sessionId, {int lastApplied = 0}) : _last = lastApplied;
+  WatchCommandSequencer(this.sessionId, {int lastApplied = 0, Set<int> done = const {}})
+    : _last = lastApplied,
+      _done = {...done} {
+    _passDone();
+  }
 
   final String sessionId;
   int _last;
   final _held = <int, WatchLinkCommand>{};
+
+  /// Seqs decided on in Revisar: never applied, and the sequence passes them as if they were.
+  final Set<int> _done;
+
+  void _passDone() {
+    while (_done.contains(_last + 1)) {
+      _last++;
+    }
+  }
 
   int get lastApplied => _last;
 
@@ -176,7 +189,7 @@ class WatchCommandSequencer {
   int get held => _held.length;
 
   WatchSeqAdmit admit(WatchLinkCommand c) {
-    if (c.sessionId != sessionId || c.seq <= _last) {
+    if (c.sessionId != sessionId || c.seq <= _last || _done.contains(c.seq)) {
       return WatchSeqAdmit.replay;
     }
     if (_held.containsKey(c.seq)) {
@@ -198,6 +211,7 @@ class WatchCommandSequencer {
     final c = _held.remove(_last + 1);
     assert(c != null, 'commit without a next command');
     _last++;
+    _passDone();
   }
 
   /// Everything still kept, in seq order, and forgotten (the session is closing).
@@ -305,11 +319,31 @@ class WatchCommandHandler {
   }) async {
     await writeWatchLinkPlan(paths, session);
     final last = await ledger.linkSeq(session.sessionId) ?? 0;
-    final sequencer = WatchCommandSequencer(session.sessionId, lastApplied: last);
+    final sequencer = WatchCommandSequencer(
+      session.sessionId,
+      lastApplied: last,
+      done: await ledger.linkDone(session.sessionId),
+    );
     // Commands kept ahead of a gap before the app stopped.
     for (final c in await _readAhead(paths, session.sessionId)) {
       if (sequencer.admit(c) == WatchSeqAdmit.replay) {
         await _aheadFile(paths, c).delete();
+      }
+    }
+    // Commands of this session that went to Revisar while no handler ran (an app restart mid-workout, the scan's
+    // sweep) and nobody decided on yet: the workout runs again, so they apply here, in order, and leave Revisar.
+    // Otherwise they would be applied by the watch's next copy and still be offered in Revisar, where keeping the
+    // old copy could undo a newer edit.
+    for (final h in await ledger.heldCommands(session.owner)) {
+      if (h.sessionId != session.sessionId) {
+        continue;
+      }
+      if (await readHeldWatchCommand(paths, h) case WatchHeldOk(:final command)) {
+        // On disk before it leaves Revisar (even when it is next), so a stop in between loses nothing.
+        if (sequencer.admit(command) == WatchSeqAdmit.stored) {
+          await _writeAhead(paths, command);
+        }
+        await dropHeldWatchCommand(ledger, paths, h);
       }
     }
     final serial = _Serial();
@@ -454,7 +488,7 @@ Future<bool> holdLateWatchCommand({
     return false;
   }
   final last = await ledger.linkSeq(command.sessionId) ?? 0;
-  if (command.seq <= last) {
+  if (command.seq <= last || (await ledger.linkDone(command.sessionId)).contains(command.seq)) {
     return false;
   }
   return _holdForReview(ledger, paths, owner, command, now);
@@ -480,6 +514,7 @@ Future<bool> _holdForReview(
   }
   final plan = session?.sets[command.setKey];
   final name = 'cmd-${command.sessionId}-${command.seq}.json';
+  final file = File(p.join(paths.commands.path, name));
   final held = await ledger.holdCommand(
     WatchHeldCommand(
       sessionId: command.sessionId,
@@ -489,12 +524,14 @@ Future<bool> _holdForReview(
       firstSeen: now,
     ),
   );
-  if (!held) {
+  // A known row without its file: the app stopped between the two. This copy fills the values in, so the set isn't
+  // lost when Revisar drops a row it can't show.
+  if (!held && file.existsSync()) {
     return false;
   }
   await paths.commands.create(recursive: true);
   await _writeAtomic(
-    File(p.join(paths.commands.path, name)),
+    file,
     jsonEncode({'command': command.toJson(), 'plan': plan?.toJson()}),
   );
   _logger.info('watch link: late command ${command.seq} held for review');
@@ -684,6 +721,7 @@ Future<int> wipeWatchLinkFor(WatchLedger ledger, WatchPaths paths, String owner)
   for (final h in held) {
     await dropHeldWatchCommand(ledger, paths, h);
   }
+  await ledger.dropLinkDoneFor(owner);
   for (final f in await watchEventFiles(paths.cmdInbox)) {
     await f.delete();
   }

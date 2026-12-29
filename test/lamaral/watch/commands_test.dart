@@ -360,6 +360,34 @@ void main() {
       },
     );
 
+    test(
+      'a set swept to Revisar while its workout still ran leaves Revisar when the workout opens and applies in order',
+      () async {
+        // After an app restart, before gym mode opened again: the scan sweeps the kept set 2 to Revisar.
+        File(
+          '${paths.commands.path}/ahead-$_sid-2.json',
+        ).writeAsStringSync(encodeWatchLink(_log(2, '102:2', reps: 7)));
+        expect(await sweepWatchLinkAhead(ledger, paths, _owner, now), 1);
+        expect(await ledger.heldCommands(_owner), hasLength(1));
+        final h = await open();
+        expect(await ledger.heldCommands(_owner), isEmpty, reason: 'no stale copy left to keep');
+        expect(await h.handle(_log(1, '102:1')), [
+          (1, WatchCommandOutcome.applied),
+          (2, WatchCommandOutcome.applied),
+        ]);
+        expect((await rows()).map((r) => r['reps']), containsAll([10, 7]));
+      },
+    );
+
+    test('a seq decided on in Revisar is passed, so the ones after it still apply', () async {
+      await ledger.markLinkDone(_sid, [2], _owner, now);
+      final h = await open();
+      expect(await h.handle(_log(1, '102:1')), [(1, WatchCommandOutcome.applied)]);
+      expect(await h.handle(_pause(3)), [(3, WatchCommandOutcome.applied)]);
+      expect(await h.handle(_log(2, '102:2')), [(2, WatchCommandOutcome.replay)]);
+      expect(await rows(), hasLength(1));
+    });
+
     test('an ahead file that does not parse is quarantined, not deleted', () async {
       File('${paths.commands.path}/ahead-$_sid-4.json').writeAsStringSync('{');
       await open();

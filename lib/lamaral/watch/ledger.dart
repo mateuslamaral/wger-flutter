@@ -239,6 +239,15 @@ const _linkSchema = [
     log_id TEXT NOT NULL,
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (session_id, set_key))''',
+  // Seqs the user decided on in Revisar (kept or discarded): a later copy of one is a replay, an earlier seq that
+  // arrives after them is still new (only the seqs decided on are done, never everything below them).
+  '''
+  CREATE TABLE IF NOT EXISTS link_done (
+    session_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    owner TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (session_id, seq))''',
   // Late commands waiting in Revisar; the command and its plan are in freya_watch/commands/<payload>.
   '''
   CREATE TABLE IF NOT EXISTS link_held (
@@ -549,6 +558,35 @@ class WatchLedger {
         ),
     ];
   }
+
+  /// [seqs] of [sessionId] were decided on in Revisar.
+  Future<void> markLinkDone(
+    String sessionId,
+    Iterable<int> seqs,
+    String owner,
+    DateTime now,
+  ) async {
+    for (final s in seqs) {
+      await _db.customStatement(
+        'INSERT OR REPLACE INTO link_done (session_id, seq, owner, updated_at) VALUES (?, ?, ?, ?)',
+        [sessionId, s, owner, _ms(now)],
+      );
+    }
+  }
+
+  Future<Set<int>> linkDone(String sessionId) async {
+    final res = await _db
+        .customSelect(
+          'SELECT seq FROM link_done WHERE session_id = ?',
+          variables: [Variable(sessionId)],
+        )
+        .get();
+    return {for (final r in res) r.read<int>('seq')};
+  }
+
+  /// Logout: the account's decided seqs go with its held commands.
+  Future<void> dropLinkDoneFor(String owner) =>
+      _db.customStatement('DELETE FROM link_done WHERE owner = ?', [owner]);
 
   Future<void> dropHeldCommand(String sessionId, int seq) => _db.customStatement(
     'DELETE FROM link_held WHERE session_id = ? AND seq = ?',
