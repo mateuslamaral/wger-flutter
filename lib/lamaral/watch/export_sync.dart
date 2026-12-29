@@ -79,43 +79,44 @@ class WatchOptInStore {
   /// A wipe the watch has not received yet (W-F4): survives restarts until a send succeeds.
   static const wipeDueKey = 'freya_watch_wipe_due';
 
-  Future<WatchWipeScope?> readWipeDue() async {
+  /// The due wipe and its `unsent` (`Desligar relógio` to a watch that reports its queue) as one value, `all` or
+  /// `all:0`: written in one step, so a kill can never leave the scope without its `unsent` (a wipe resent after a
+  /// restart still never deletes events the phone did not show).
+  Future<({WatchWipeScope scope, int? unsent})?> readWipeDue() async {
     try {
-      return WatchWipeScope.values.asNameMap()[await _prefs.getString(wipeDueKey)];
+      final raw = await _prefs.getString(wipeDueKey);
+      final m = raw == null ? null : RegExp(r'^(routine|all)(?::(\d{1,6}))?$').firstMatch(raw);
+      if (m == null) {
+        return null;
+      }
+      final scope = WatchWipeScope.values.byName(m.group(1)!);
+      final unsent = m.group(2) == null ? await _legacyUnsent() : int.parse(m.group(2)!);
+      return (scope: scope, unsent: scope == WatchWipeScope.all ? unsent : null);
     } catch (e) {
       _logger.fine('wipe flag unreadable (${e.runtimeType})');
       return null;
     }
   }
 
-  Future<void> writeWipeDue(WatchWipeScope? scope) async {
+  Future<void> writeWipeDue(WatchWipeScope? scope, {int? unsent}) async {
     try {
-      await (scope == null ? _prefs.remove(wipeDueKey) : _prefs.setString(wipeDueKey, scope.name));
+      await (scope == null
+          ? _prefs.remove(wipeDueKey)
+          : _prefs.setString(wipeDueKey, unsent == null ? scope.name : '${scope.name}:$unsent'));
+      await _prefs.remove(legacyWipeDueUnsentKey);
     } catch (e) {
       _logger.warning('wipe flag not stored (${e.runtimeType})');
     }
   }
 
-  /// The due wipe's `unsent` (`Desligar relógio` to a watch that reports its queue): kept with it, so a wipe resent
-  /// after a restart still never deletes events the phone did not show.
-  static const wipeDueUnsentKey = 'freya_watch_wipe_due_unsent';
+  /// Where the first turn-off build kept `unsent`, apart from the scope (read once, then removed on the next write).
+  static const legacyWipeDueUnsentKey = 'freya_watch_wipe_due_unsent';
 
-  Future<int?> readWipeDueUnsent() async {
+  Future<int?> _legacyUnsent() async {
     try {
-      return await _prefs.getInt(wipeDueUnsentKey);
-    } catch (e) {
-      _logger.fine('wipe unsent unreadable (${e.runtimeType})');
+      return await _prefs.getInt(legacyWipeDueUnsentKey);
+    } catch (_) {
       return null;
-    }
-  }
-
-  Future<void> writeWipeDueUnsent(int? unsent) async {
-    try {
-      await (unsent == null
-          ? _prefs.remove(wipeDueUnsentKey)
-          : _prefs.setInt(wipeDueUnsentKey, unsent));
-    } catch (e) {
-      _logger.warning('wipe unsent not stored (${e.runtimeType})');
     }
   }
 }
@@ -353,8 +354,9 @@ class WatchSync {
         final store = _ref.read(freyaWatchOptInStoreProvider);
         _optInOwner = await store.read();
         _optInLoaded = true;
-        _wipeDue = await store.readWipeDue();
-        _wipeDueUnsent = _wipeDue == WatchWipeScope.all ? await store.readWipeDueUnsent() : null;
+        final due = await store.readWipeDue();
+        _wipeDue = due?.scope;
+        _wipeDueUnsent = due?.unsent;
         await _flushWipe(); // a cold start is like a resume
       }),
     );
@@ -478,7 +480,14 @@ class WatchSync {
   Future<void> exportNow() => _enqueue(_export);
 
   /// The watch's reported queue size (PROTOCOL §2), or null: a watch app that doesn't report it.
-  Future<int?> _watchUnsent() async => parseWatchQueueReport(await _channel.watchQueue());
+  Future<int?> _watchUnsent() async => (await _watchReport()).count;
+
+  /// The watch's queue report: none (an older watch app, which also rejects `unsent`), a count, or present but
+  /// unreadable (`count` null): an unknown count, so its queue must not be wiped.
+  Future<({bool reported, int? count})> _watchReport() async {
+    final raw = await _channel.watchQueue();
+    return (reported: raw != null, count: parseWatchQueueReport(raw));
+  }
 
   /// [unsent]: `Desligar relógio` only (see [encodeWatchWipe]).
   Future<void> _sendWipe(WatchWipeScope scope, {bool notOptedIn = false, int? unsent}) async {
@@ -507,13 +516,10 @@ class WatchSync {
     // any new export, and cleared only once a send succeeds.
     _wipeDueNotOptedIn = notOptedIn;
     final store = _ref.read(freyaWatchOptInStoreProvider);
-    if (merged != due) {
+    if (merged != due || mergedUnsent != _wipeDueUnsent) {
       _wipeDue = merged;
-      await store.writeWipeDue(merged);
-    }
-    if (mergedUnsent != _wipeDueUnsent) {
       _wipeDueUnsent = mergedUnsent;
-      await store.writeWipeDueUnsent(mergedUnsent);
+      await store.writeWipeDue(merged, unsent: mergedUnsent);
     }
     await _flushWipe();
   }
@@ -544,7 +550,6 @@ class WatchSync {
       _wipeDueUnsent = null;
       final store = _ref.read(freyaWatchOptInStoreProvider);
       await store.writeWipeDue(null);
-      await store.writeWipeDueUnsent(null);
     }
     return true;
   }
@@ -806,7 +811,10 @@ class WatchSync {
     if (owner == null) {
       return const WatchLogoutCount();
     }
-    return (await importer()).logoutCount(owner);
+    final n = await (await importer()).logoutCount(owner);
+    // Sets still on the watch never reached the phone's count: the watch's report shows them too.
+    final report = await _watchReport();
+    return n.withWatch(unsent: report.count ?? 0, unknown: report.reported && report.count == null);
   }
 
   /// A Revisar action, serialized with imports and confirmations (never concurrent with a scan).
@@ -854,20 +862,20 @@ class WatchSync {
       final owner = _owner;
       // Events still on the watch never reached the phone's count: the watch's own report covers them (a watch
       // that doesn't report gets the wipe as before).
-      final watchUnsent = await _watchUnsent();
+      final report = await _watchReport();
       result = WatchTurnOffResult(
-        unconfirmed: max(await imp.unconfirmedCount(), watchUnsent ?? 0),
+        unconfirmed: max(await imp.unconfirmedCount(), report.count ?? 0),
         sessionOpen: owner != null && await imp.sessionOpen(owner),
       );
       if (!result.done) {
         return;
       }
       // Still signed in: the watch says how to turn it back on, not "sign in". `unsent: 0` (what was shown) only
-      // to a watch that reported: it keeps whatever it logged since.
+      // to a watch that reported (an unreadable report too: the count is unknown): it keeps whatever it holds.
       await _sendWipe(
         WatchWipeScope.all,
         notOptedIn: owner != null,
-        unsent: watchUnsent == null ? null : 0,
+        unsent: report.reported ? 0 : null,
       );
       if (owner != null) {
         await _clearOptIn(owner);

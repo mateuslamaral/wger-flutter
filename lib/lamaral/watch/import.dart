@@ -1063,7 +1063,13 @@ class WatchImporter {
 /// What the confirmed logout deletes (W-D11).
 @immutable
 class WatchLogoutCount {
-  const WatchLogoutCount({this.sets = 0, this.sessions = 0, this.sessionOpen = false});
+  const WatchLogoutCount({
+    this.sets = 0,
+    this.sessions = 0,
+    this.sessionOpen = false,
+    this.watchUnsent = 0,
+    this.watchUnknown = false,
+  });
 
   final int sets;
   final int sessions;
@@ -1071,8 +1077,22 @@ class WatchLogoutCount {
   /// A watch workout is running (session_open seen, no close): its later sets are lost too.
   final bool sessionOpen;
 
+  /// The watch's own report (PROTOCOL §4): items it holds that the server has not confirmed, delivered or not.
+  final int watchUnsent;
+
+  /// The watch reported, but unreadably: how many it holds is unknown.
+  final bool watchUnknown;
+
   /// Nothing to warn about: no dialog.
-  bool get isEmpty => sets + sessions == 0 && !sessionOpen;
+  bool get isEmpty => sets + sessions == 0 && !sessionOpen && watchUnsent == 0 && !watchUnknown;
+
+  WatchLogoutCount withWatch({required int unsent, required bool unknown}) => WatchLogoutCount(
+    sets: sets,
+    sessions: sessions,
+    sessionOpen: sessionOpen,
+    watchUnsent: unsent,
+    watchUnknown: unknown,
+  );
 }
 
 class _Decision {

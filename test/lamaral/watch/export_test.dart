@@ -587,12 +587,53 @@ void main() {
       channel.watchQueueReport = '{"v":1,"kind":"queue","count":0}';
       channel.fail = true;
       expect((await s.turnOff()).done, isTrue);
-      expect(await SharedPreferencesAsync().getInt(WatchOptInStore.wipeDueUnsentKey), 0);
+      // One value: a kill can't separate the scope from its unsent.
+      expect(await SharedPreferencesAsync().getString(WatchOptInStore.wipeDueKey), 'all:0');
       c.dispose();
       channel = FakeWatchChannel();
       await boot();
       expect(channel.contexts.first, {...fixture('wipe_all'), 'unsent': 0});
-      expect(await SharedPreferencesAsync().getInt(WatchOptInStore.wipeDueUnsentKey), isNull);
+      expect(await SharedPreferencesAsync().getString(WatchOptInStore.wipeDueKey), isNull);
+    });
+
+    test(
+      'a wipe saved by the first turn-off build (unsent in its own key) still goes with it',
+      () async {
+        await SharedPreferencesAsync().setString(WatchOptInStore.wipeDueKey, 'all');
+        await SharedPreferencesAsync().setInt(WatchOptInStore.legacyWipeDueUnsentKey, 0);
+        await boot();
+        expect(channel.contexts.first, {...fixture('wipe_all'), 'unsent': 0});
+        expect(
+          await SharedPreferencesAsync().getInt(WatchOptInStore.legacyWipeDueUnsentKey),
+          isNull,
+        );
+      },
+    );
+
+    test(
+      'an unreadable watch report is an unknown count: the turn-off wipe keeps the queue',
+      () async {
+        final s = await boot();
+        await s.setOptIn(true);
+        await settle();
+        channel.watchQueueReport = '{"v":1,"kind":"queue","count":"lots"}';
+        expect((await s.turnOff()).done, isTrue);
+        expect(channel.contexts.last, fixture('wipe_all_optin_unsent'));
+      },
+    );
+
+    test("the logout count shows the watch's report, or that it can't be read", () async {
+      final s = await boot();
+      await s.setOptIn(true);
+      await settle();
+      channel.watchQueueReport = jsonEncode(fixture('queue_report'));
+      var n = await s.logoutCount();
+      expect((n.watchUnsent, n.watchUnknown, n.isEmpty), (2, false, false));
+      channel.watchQueueReport = 'not json';
+      n = await s.logoutCount();
+      expect((n.watchUnsent, n.watchUnknown, n.isEmpty), (0, true, false));
+      channel.watchQueueReport = null;
+      expect((await s.logoutCount()).isEmpty, isTrue, reason: 'an older watch: as before');
     });
 
     test('a confirmed logout still wipes everything, whatever the watch reported', () async {
