@@ -162,10 +162,9 @@ void main() {
   });
 
   test(
-    "built through PowerSync's own status merge: the stale error is the same object, and clears",
+    "PowerSync's own update merge keeps the stale error as the same object, which then clears",
     () async {
-      // ignore: invalid_use_of_internal_member
-      var raw = const SyncStatus.uninitialized();
+      late SyncStatus raw;
       Future<SyncStatus> apply(SyncStatusUpdate u) {
         raw = u.applyTo(raw);
         return send(raw);
