@@ -20,7 +20,6 @@
 // back (Mateus, build 2026122804). The measurements carousel has a fixed height and each chart card scrolls inside
 // it; a card ~100 px taller than its box took every vertical drag that started on it.
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
@@ -83,21 +82,20 @@ Future<List<String>> scrollDownAndBackUp(WidgetTester tester, double physicalWid
   return stuck;
 }
 
+/// Bouncing physics, as on the iPhone.
+final _iOS = TargetPlatformVariant.only(TargetPlatform.iOS);
+
 void main() {
   setUp(() {
     SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty();
-    debugDefaultTargetPlatformOverride = TargetPlatform.iOS; // bouncing physics, as on the iPhone
   });
-
-  tearDown(() => debugDefaultTargetPlatformOverride = null);
 
   for (final width in [1179.0, 1125.0]) {
     testWidgets('the Dashboard follows the finger down and back up (${width ~/ 3} pt wide)', (
       tester,
     ) async {
       expect(await scrollDownAndBackUp(tester, width), isEmpty);
-      debugDefaultTargetPlatformOverride = null;
-    });
+    }, variant: _iOS);
   }
 
   testWidgets('no card on the Dashboard scrolls inside the list', (tester) async {
@@ -111,6 +109,5 @@ void main() {
               '${s.widget.runtimeType} overflows by ${s.position.maxScrollExtent.toStringAsFixed(0)} px',
         );
     expect(inner, isEmpty);
-    debugDefaultTargetPlatformOverride = null;
-  });
+  }, variant: _iOS);
 }

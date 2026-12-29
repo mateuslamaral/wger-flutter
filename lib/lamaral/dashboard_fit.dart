@@ -18,6 +18,7 @@
 
 // Freya (lamaral fork) — hook H11 (tool/lamaral/patches/20_hooks.py)
 
+import 'package:flutter/foundation.dart' show precisionErrorTolerance;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -61,7 +62,11 @@ class FreyaFitCarouselCard extends ConsumerWidget {
       builder: (context, box) => NotificationListener<ScrollMetricsNotification>(
         onNotification: (n) {
           final overflow = n.metrics.maxScrollExtent - n.metrics.minScrollExtent;
-          if (n.metrics.axis == Axis.vertical && overflow > 0.5 && box.hasBoundedHeight) {
+          // depth 0: the card's own scroll view, not one nested further inside it.
+          if (n.depth == 0 &&
+              n.metrics.axis == Axis.vertical &&
+              overflow > precisionErrorTolerance &&
+              box.hasBoundedHeight) {
             ref
                 .read(freyaDashboardCarouselHeightProvider.notifier)
                 .fit((box.maxHeight + overflow).ceilToDouble());
