@@ -15,11 +15,12 @@ public struct LinkValues: Equatable {
   public init(reps: Double?, weight: Double?, rir: Double?) { self.reps = reps; self.weight = weight; self.rir = rir }
 }
 
-/// A rest, named by its end in whole milliseconds on the sender's clock (`RestClock`).
+/// A rest, named by its end in whole milliseconds on the sender's clock (`RestClock`). Int64: epoch milliseconds pass
+/// 2^31, and `Int` is 32 bits on the arm64_32 watches (Series 4–8, SE).
 public struct LinkRest: Equatable {
-  public var endsAt: Int
+  public var endsAt: Int64
   public var total: Int
-  public init(endsAt: Int, total: Int) { self.endsAt = endsAt; self.total = total }
+  public init(endsAt: Int64, total: Int) { self.endsAt = endsAt; self.total = total }
 }
 
 public struct LinkLive: Equatable {
@@ -62,17 +63,17 @@ public struct LinkCommand: Equatable {
   public var seq: Int
   public var setKey: String?
   public var values: LinkValues?
-  /// `skipRest` / `addRest`: the `endsAt` of the rest the sender saw.
-  public var rest: Int?
+  /// `skipRest` / `addRest`: the `endsAt` of the rest the sender saw (epoch ms, Int64 like `LinkRest.endsAt`).
+  public var rest: Int64?
   /// `pause`: the target state (the watch's pause is a toggle).
   public var paused: Bool?
   /// `end`: Salvar no Saúde.
   public var saveToHealth: Bool?
-  /// `log` only: when the set was logged on the sending device, in whole ms.
-  public var at: Int?
+  /// `log` only: when the set was logged on the sending device (epoch ms, Int64 like `rest`).
+  public var at: Int64?
 
   public init(op: LinkOp, sessionId: String, seq: Int, setKey: String? = nil, values: LinkValues? = nil,
-              rest: Int? = nil, paused: Bool? = nil, saveToHealth: Bool? = nil, at: Int? = nil) {
+              rest: Int64? = nil, paused: Bool? = nil, saveToHealth: Bool? = nil, at: Int64? = nil) {
     self.op = op; self.sessionId = sessionId; self.seq = seq; self.setKey = setKey; self.values = values
     self.rest = rest; self.paused = paused; self.saveToHealth = saveToHealth; self.at = at
   }
@@ -164,19 +165,20 @@ public enum LinkMessage: Equatable {
 }
 
 /// Rest ends travel as whole milliseconds. One function turns the watch's `Date` into them, both when it builds a
-/// `live` and when it checks a command's rest, so the two can't round differently.
+/// `live` and when it checks a command's rest, so the two can't round differently. Int64, never Int: on arm64_32
+/// `Int(…)` of an epoch in ms would trap.
 public enum RestClock {
-  public static func millis(_ d: Date) -> Int { Int((d.timeIntervalSince1970 * 1000).rounded()) }
+  public static func millis(_ d: Date) -> Int64 { Int64((d.timeIntervalSince1970 * 1000).rounded()) }
   /// Whether a command's `rest` names this rest.
-  public static func matches(_ endsAt: Int, _ d: Date) -> Bool { endsAt == millis(d) }
+  public static func matches(_ endsAt: Int64, _ d: Date) -> Bool { endsAt == millis(d) }
 }
 
 // MARK: - Strict wire format
 
 private let anyUUID = #"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"#
 private let setKeyPattern = #"^[0-9]{1,10}:[0-9]{1,4}$"#
-/// 2020-09-13 … 2100-01-01 in ms.
-private let endsAtRange = 1_600_000_000_000...4_102_444_800_000
+/// 2020-09-13 … 2100-01-01 in ms (Int64: past 2^31).
+private let endsAtRange: ClosedRange<Int64> = 1_600_000_000_000...4_102_444_800_000
 
 private extension StrictObject {
   func matching(_ k: String, _ pattern: String, max: Int = 40) throws -> String {
@@ -189,6 +191,12 @@ private extension StrictObject {
   }
   func ranged(_ k: String, _ r: ClosedRange<Int>) throws -> Int {
     let v = try int(k)
+    guard r.contains(v) else { throw FreyaParseError.badValue(k) }
+    return v
+  }
+  /// Epoch milliseconds: decoded as Int64 (an `Int` decode fails past 2^31 on arm64_32).
+  func ranged(_ k: String, _ r: ClosedRange<Int64>) throws -> Int64 {
+    let v = try c.decode(Int64.self, forKey: AnyKey(k))
     guard r.contains(v) else { throw FreyaParseError.badValue(k) }
     return v
   }
@@ -258,7 +266,7 @@ private struct Wire: Codable {
       let o = try StrictObject(d, required: Wire.cmdKeys)
       try Wire.version(o)
       guard let op = LinkOp(rawValue: try o.str("op", max: 20)) else { throw FreyaParseError.badValue("op") }
-      let restMs: Int? = try o.c.decodeNil(forKey: AnyKey("rest")) ? nil : try o.ranged("rest", endsAtRange)
+      let restMs: Int64? = try o.c.decodeNil(forKey: AnyKey("rest")) ? nil : try o.ranged("rest", endsAtRange)
       let c = LinkCommand(op: op, sessionId: try o.matching("sessionId", anyUUID), seq: try o.ranged("seq", 1...1_000_000),
                           setKey: try o.matchingOpt("setKey", setKeyPattern),
                           values: try o.objOpt("values", WireValues.self)?.v, rest: restMs,
