@@ -69,7 +69,7 @@ insert_after(GN, "import 'package:wger/features/routines/validators.dart';\n",
 replace(GN,
         "        if (state.showTimerPages) {\n",
         "        // lamaral:watch:rest-round no timer page between members of one superset round\n"
-        "        if (state.showTimerPages && !freyaRoundContinues(slotData.setConfigs, config)) {\n",
+        "        if (state.showTimerPages && !freyaRoundContinues(slotData, config)) {\n",
         'lamaral:watch:rest-round')
 insert_after(GN,
              "    if (isNewEntry && timerPage?.type == SlotPageType.timer) {\n"
@@ -106,11 +106,30 @@ replace(GN,
         "      _saveProgress();\n"
         "    }\n",
         'lamaral:watch:rest-skip')
+# Both writes are issued before the first await, as upstream's single write was: a clear() right after (finishing
+# the workout) then removes them, instead of a late save writing the old progress back.
 replace(GN,
         "    final progress = WorkoutProgress(\n      dayId: state.dayId,\n",
-        "    await freyaSaveRest(state); // lamaral:watch:rest-save\n\n"
+        "    final freyaRestSaved = freyaSaveRest(state); // lamaral:watch:rest-save\n\n"
         "    final progress = WorkoutProgress(\n      dayId: state.dayId,\n",
         'lamaral:watch:rest-save')
+insert_after(GN, "    _logger.finer('Saved $progress');\n",
+             "    await freyaRestSaved; // lamaral:watch:rest-save-wait\n",
+             'lamaral:watch:rest-save-wait')
+insert_after(GN, "    await PreferenceHelper.asyncPref.remove(PREFS_WORKOUT_PROGRESS);\n",
+             "    await PreferenceHelper.asyncPref.remove(freyaStoredRestKey); // lamaral:watch:rest-clear-saved\n",
+             'lamaral:watch:rest-clear-saved')
+# A finished (clear) or fresh (initData reset) workout has no rest: nothing buzzes after it.
+replace(GN,
+        "      progress: const {},\n      addedExercises: const [],\n",
+        "      progress: const {},\n      addedExercises: const [],\n"
+        "      clearFreyaRest: true, // lamaral:watch:rest-clear\n",
+        'lamaral:watch:rest-clear')
+replace(GN,
+        "      addedExercises: shouldReset ? const [] : null,\n",
+        "      addedExercises: shouldReset ? const [] : null,\n"
+        "      clearFreyaRest: shouldReset, // lamaral:watch:rest-reset\n",
+        'lamaral:watch:rest-reset')
 replace(GN,
         "      progress: progress,\n    );\n\n    _logger.fine('Restored workout progress",
         "      progress: progress,\n    );\n"
@@ -123,8 +142,10 @@ insert_after(TIMER, "import 'package:wger/l10n/generated/app_localizations.dart'
              REST_IMPORT.format('timer'), 'lamaral:watch:rest-import-timer')
 replace(TIMER,
         "      if (gymState.alertOnCountdownEnd) {\n        // Strongest built-in haptic",
-        "      // lamaral:watch:rest-alert the stored rest's alarm (FreyaRestAlarm) vibrates instead, on any page\n"
-        "      if (gymState.alertOnCountdownEnd && !freyaRestAlertsElsewhere) {\n        // Strongest built-in haptic",
+        "      // lamaral:watch:rest-alert gym mode's one alarm (FreyaRestAlarm) vibrates instead: the stored rest on any\n"
+        "      // page, else this countdown (also when reached by swiping, without a logged set)\n"
+        "      if (gymState.alertOnCountdownEnd && !freyaRestAlertsElsewhere) {\n"
+        "        // Strongest built-in haptic",
         'lamaral:watch:rest-alert')
 
 # Before the relative imports: 90_gym_ui puts its own lamaral import right after l10n, so both stay sorted.

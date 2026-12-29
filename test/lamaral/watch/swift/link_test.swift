@@ -182,6 +182,21 @@ struct LinkTests {
       check(s.rest == nil, "no rest set → no rest on the watch (the phone resolves its default into the copy)")
     }
 
+    run("two entries in a slot that is not a superset keep their rest (the phone's rule too)") {
+      var c = basicCopy()
+      var pages = c.days[0].pages
+      // e.g. the same exercise twice in one plain slot: same slot, same set number, but no superset
+      pages[1].isSuperset = false; pages[2].isSuperset = false; pages[2].slotIndex = pages[1].slotIndex
+      pages[2].setNr = pages[1].setNr; pages[1].restSeconds = 90
+      c.days[0].pages = pages
+      let ids = FakeIDs()
+      var (s, _) = try SessionEngine.start(copy: c, dayId: 11, now: iso("2026-12-17T12:00:00.000Z"), ids: ids.next)
+      SessionEngine.select(&s, index: 1)
+      SessionEngine.log(&s, values: SetValues(reps: 8, weight: 60, rir: 2), now: iso("2026-12-17T12:01:00.000Z"),
+                        ids: ids.next)
+      check(s.rest?.total == 90 && s.index == 2, "rest kept between the two entries")
+    }
+
     finish()
   }
 }

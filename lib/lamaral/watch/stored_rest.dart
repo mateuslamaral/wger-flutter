@@ -32,6 +32,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
 import 'package:wger/core/shared_preferences.dart';
 import 'package:wger/features/routines/models/set_config_data.dart';
+import 'package:wger/features/routines/models/slot_data.dart';
 import 'package:wger/features/routines/providers/gym_state.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/lamaral/watch/link.dart' show watchRestRule;
@@ -83,9 +84,14 @@ class FreyaStoredRest {
   String toString() => 'FreyaStoredRest($setKey, ends $endsAt)';
 }
 
-/// Whether the set after [config] in [configs] (one slot, gym mode's order) is the next member of the same superset
-/// round: another exercise with the same set number. No rest, and no timer page, goes between them.
-bool freyaRoundContinues(List<SetConfigData> configs, SetConfigData config) {
+/// Whether the set after [config] in [slot] (gym mode's order) is the next member of the same superset round: the slot
+/// is a superset and the next set is another entry with the same set number. No rest, and no timer page, goes between
+/// them. The watch's rule (Session.swift `restSeconds`): two entries in a slot that is not a superset keep their rest.
+bool freyaRoundContinues(SlotData slot, SetConfigData config) {
+  if (!slot.isSuperset) {
+    return false;
+  }
+  final configs = slot.setConfigs;
   final i = configs.indexWhere((c) => identical(c, config));
   if (i < 0 || i + 1 >= configs.length) {
     return false;
@@ -106,15 +112,14 @@ FreyaStoredRest? freyaRestAfter(GymModeState s, SlotPageEntry logPage, DateTime 
   if (config == null || setKey == null) {
     return null;
   }
-  final slot = s.pages.where((p) => p.slotPages.any((e) => identical(e, logPage))).firstOrNull;
-  final configs = [
-    for (final e in slot?.slotPages ?? const <SlotPageEntry>[])
-      if (e.type == SlotPageType.log && e.setConfigData != null) e.setConfigData!,
-  ];
+  final slot = s.routine.dayDataGym
+      .expand((d) => d.slots)
+      .where((sl) => sl.setConfigs.any((c) => identical(c, config)))
+      .firstOrNull;
   final seconds = watchRestRule(
     planned: config.restTime?.round(),
     defaultSeconds: s.useCountdownBetweenSets ? s.countdownDuration.inSeconds : null,
-    insideSupersetRound: freyaRoundContinues(configs, config),
+    insideSupersetRound: slot != null && freyaRoundContinues(slot, config),
   );
   return seconds == null
       ? null
@@ -189,11 +194,12 @@ class _FreyaRestAlarmState extends ConsumerState<FreyaRestAlarm> {
   @override
   void initState() {
     super.initState();
-    _arm(ref.read(gymStateProvider).freyaRest, firstSight: true);
+    _arm(ref.read(gymStateProvider).restEndsAt);
   }
 
-  void _arm(FreyaStoredRest? rest, {bool firstSight = false}) {
-    final end = rest?.endsAt;
+  /// [end]: the state's `restEndsAt`, i.e. the stored rest on any page, else the countdown page on screen (one reached
+  /// by swiping, without a logged set, alerts too).
+  void _arm(DateTime? end) {
     if (end == _armedFor) {
       return;
     }
@@ -205,12 +211,8 @@ class _FreyaRestAlarmState extends ConsumerState<FreyaRestAlarm> {
     }
     final left = end.difference(clock.now());
     if (left <= Duration.zero) {
-      // Over before gym mode saw it (opened again later): no late buzz.
-      if (firstSight) {
-        _done.add(end.millisecondsSinceEpoch);
-      } else {
-        _fire(end);
-      }
+      // Over before the alarm saw it (gym mode opened again later, an old countdown page swiped back to): no late buzz.
+      _done.add(end.millisecondsSinceEpoch);
       return;
     }
     _timer = Timer(left, () => _fire(end));
@@ -221,7 +223,7 @@ class _FreyaRestAlarmState extends ConsumerState<FreyaRestAlarm> {
       return;
     }
     final s = ref.read(gymStateProvider);
-    if (s.freyaRest?.endsAt != end || !s.alertOnCountdownEnd) {
+    if (s.restEndsAt != end || !s.alertOnCountdownEnd) {
       return;
     }
     HapticFeedback.vibrate();
@@ -236,7 +238,7 @@ class _FreyaRestAlarmState extends ConsumerState<FreyaRestAlarm> {
 
   @override
   Widget build(BuildContext context) {
-    ref.listen(gymStateProvider.select((s) => s.freyaRest), (_, rest) => _arm(rest));
+    ref.listen(gymStateProvider.select((s) => s.restEndsAt), (_, end) => _arm(end));
     return widget.child;
   }
 }

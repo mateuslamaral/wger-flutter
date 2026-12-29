@@ -53,8 +53,8 @@ SetConfigData _config(int entry, Exercise exercise, {num? rest = 90}) => SetConf
   textRepr: '8x40kg',
 );
 
-/// One slot holding [configs], in gym mode's order (a superset when more than one exercise).
-Routine _routine(List<SetConfigData> configs) => getTestRoutine()
+/// One slot holding [configs], in gym mode's order (a superset when more than one entry, unless [superset] says).
+Routine _routine(List<SetConfigData> configs, {bool? superset}) => getTestRoutine()
   ..dayDataGym = [
     DayData(
       iteration: 1,
@@ -62,7 +62,7 @@ Routine _routine(List<SetConfigData> configs) => getTestRoutine()
       day: Day(id: 1, routineId: 1, name: 'Rest day'),
       slots: [
         SlotData(
-          isSuperset: configs.map((c) => c.slotEntryId).toSet().length > 1,
+          isSuperset: superset ?? configs.map((c) => c.slotEntryId).toSet().length > 1,
           exerciseIds: configs.map((c) => c.exerciseId).toSet().toList(),
           setConfigs: configs,
         ),
@@ -83,7 +83,12 @@ void main() {
     notifier = container.read(gymStateProvider.notifier);
   });
 
-  void start(List<SetConfigData> configs, {bool timerPages = true, bool countdown = false}) {
+  void start(
+    List<SetConfigData> configs, {
+    bool timerPages = true,
+    bool countdown = false,
+    bool? superset,
+  }) {
     notifier.state = notifier.state.copyWith(
       showExercisePages: false,
       showTimerPages: timerPages,
@@ -91,7 +96,7 @@ void main() {
       countdownDuration: 120,
       dayId: 1,
       iteration: 1,
-      routine: _routine(configs),
+      routine: _routine(configs, superset: superset),
       isInitialized: true,
     );
     notifier.calculatePages();
@@ -128,17 +133,27 @@ void main() {
       final a = _config(1, exercises[0]);
       final b = _config(2, exercises[1]);
       final a2 = _config(1, exercises[0]);
-      expect(freyaRoundContinues([a, b, a2], a), isTrue);
-      expect(freyaRoundContinues([a, b, a2], b), isFalse);
-      expect(freyaRoundContinues([a, b, a2], a2), isFalse);
+      SlotData slot(List<SetConfigData> c, {bool superset = true}) =>
+          SlotData(isSuperset: superset, exerciseIds: const [], setConfigs: c);
+      expect(freyaRoundContinues(slot([a, b, a2]), a), isTrue);
+      expect(freyaRoundContinues(slot([a, b, a2]), b), isFalse);
+      expect(freyaRoundContinues(slot([a, b, a2]), a2), isFalse);
       final c = _config(1, exercises[0]);
       final c2 = _config(1, exercises[0]);
       expect(
-        freyaRoundContinues([c, c2], c),
+        freyaRoundContinues(slot([c, c2]), c),
         isFalse,
         reason: 'no superset: the same exercise again',
       );
     });
+  });
+
+  test('two entries in a slot that is not a superset keep their rest, as on the watch', () {
+    // e.g. the same exercise twice (warm-up entry, then work sets): not a round (Session.swift restSeconds)
+    start([_config(1, exercises[0]), _config(2, exercises[0])], superset: false);
+    expect(keys(), ['log:1:1', 'timer:1:1', 'log:2:1', 'timer:2:1']);
+    log('log:1:1', t0);
+    expect(notifier.state.freyaRest?.setKey, '1:1');
   });
 
   group('the stored rest', () {
@@ -254,6 +269,30 @@ void main() {
     });
   });
 
+  test(
+    'finishing the workout leaves no rest and no progress behind, even right after a log',
+    () async {
+      start([_config(1, exercises[0]), _config(1, exercises[0])]);
+      log('log:1:1', t0); // its save is still running when the workout ends
+      notifier.clear();
+      expect(notifier.state.freyaRest, isNull);
+      await pumpEventQueue();
+      expect(await PreferenceHelper.asyncPref.getString(freyaStoredRestKey), isNull);
+      expect(await PreferenceHelper.asyncPref.getString(PREFS_WORKOUT_PROGRESS), isNull);
+    },
+  );
+
+  test('a fresh workout (initData resets) starts without the last rest', () {
+    start([_config(1, exercises[0]), _config(1, exercises[0])]);
+    log('log:1:1', t0);
+    notifier.state = notifier.state.copyWith(validUntil: t0);
+    withClock(
+      Clock.fixed(t0.add(const Duration(minutes: 1))),
+      () => notifier.initData(notifier.state.routine, 1, 1),
+    );
+    expect(notifier.state.freyaRest, isNull);
+  });
+
   group('FreyaRestAlarm, the one rest-end vibration', () {
     late List<MethodCall> haptics;
 
@@ -311,6 +350,20 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(seconds: 31));
       expect(haptics, hasLength(2), reason: '+30 s after the end: a new end alerts again');
+    });
+
+    testWidgets('a countdown page reached by swiping, without a logged set, alerts too', (
+      tester,
+    ) async {
+      start([_config(1, exercises[0], rest: 60), _config(1, exercises[0])]);
+      await pumpAlarm(tester);
+      notifier.setCurrentPage(notifier.state.pageIndexOf('timer:1:1')!);
+      await tester.pump();
+      expect(notifier.state.freyaRest, isNull);
+      await tester.pump(const Duration(seconds: 59));
+      expect(haptics, isEmpty);
+      await tester.pump(const Duration(seconds: 2));
+      expect(haptics, hasLength(1));
     });
 
     testWidgets('a rest already over when gym mode opens does not buzz late', (tester) async {
