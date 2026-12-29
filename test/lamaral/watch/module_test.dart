@@ -134,18 +134,48 @@ void main() {
       expect(sync.wipes, [true]);
     });
 
-    testWidgets('sets only on the watch still warn, with their count; sign-out wipes as before', (
+    testWidgets(
+      'sets only on the watch: the notice says they stay, and only the routine is wiped',
+      (
+        tester,
+      ) async {
+        final r = await logout(tester, 0, watchUnsent: 10, tap: 'watch-logout-confirm');
+        expect(find.text(watchLogoutWatchKeeps(true, 10)), findsNothing, reason: 'dialog closed');
+        expect(r, isTrue);
+        expect(sync.wipes, [false]);
+      },
+    );
+
+    testWidgets('the notice for sets only on the watch: no "delete" wording', (tester) async {
+      await logout(tester, 0, watchUnsent: 10);
+      expect(find.text(watchLogoutWatchKeeps(true, 10)), findsOneWidget);
+      expect(find.text(watchLogoutPlain(true)), findsOneWidget);
+      expect(find.text(watchLogoutConfirm(true)), findsNothing);
+    });
+
+    testWidgets('an unreadable report with nothing on the phone keeps the watch too', (
       tester,
     ) async {
-      await logout(tester, 0, watchUnsent: 10);
-      expect(find.byKey(const ValueKey('watch-logout-warning')), findsOneWidget);
-      expect(find.text(watchLogoutOnWatch(true, 10)), findsOneWidget);
+      await logout(tester, 0, watchUnknown: true);
+      expect(find.text(watchLogoutWatchKeepsUnknown(true)), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('watch-logout-confirm')));
+      await tester.pumpAndSettle();
+      expect(sync.wipes, [false]);
+    });
+
+    testWidgets('phone sets and a watch count: the watch line, and the full wipe as before', (
+      tester,
+    ) async {
+      await logout(tester, 3, watchUnsent: 5);
+      expect(find.text(watchLogoutOnWatch(true, 5)), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('watch-logout-confirm')));
       await tester.pumpAndSettle();
       expect(sync.wipes, [true]);
     });
 
-    testWidgets('an unreadable watch report warns that the count is unknown', (tester) async {
+    testWidgets('an unreadable watch report with phone sets says the count is unknown', (
+      tester,
+    ) async {
       await logout(tester, 3, watchUnknown: true);
       expect(find.text(watchLogoutOnWatchUnknown(true)), findsOneWidget);
     });

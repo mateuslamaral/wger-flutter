@@ -103,8 +103,10 @@ Log: `{ "id", "sessionId", "pageKey": "123:2", "slotEntryId": int, "exerciseId":
   (n 0–100000: events waiting for the server's confirmation, including those not yet delivered), updated when the
   count changes and after activation. WatchConnectivity keeps the latest across launches; an older phone ignores it.
   The phone's `Desligar relógio` counts the larger of its own unconfirmed items and `count`, so it waits for sets
-  still on the watch. The logout warning (W-D11) adds a line with `count`, or says the count is unknown when the
-  report can't be read; the logout wipe itself is unchanged. A stale report (the watch out of reach since) only makes the phone wait longer; the watch
+  still on the watch. The logout warning (W-D11) adds a line with `count` (which can include the phone's own items:
+  they are not added up), or says the count is unknown when the report can't be read. Only what the phone itself
+  would delete makes the logout wipe `all`: when only the watch reports items, the dialog says they stay on the watch
+  and the logout wipes just the routine, as it did before the report. A stale report (the watch out of reach since) only makes the phone wait longer; the watch
   checks its real queue against the wipe's `unsent` (§2).
 
 ## 5. Phone checks (import, §3.3)

@@ -47,6 +47,9 @@ Future<bool> watchConfirmLogout(BuildContext context, WidgetRef ref) async {
     return false;
   }
   final pt = _ptOf(context);
+  // Only what the phone itself would delete turns the logout into `wipe:"all"`. Sets that only the watch reports
+  // stay there, as before the report existed: the dialog then says so and the logout wipes just the routine.
+  final wipeAll = n.sets + n.sessions > 0 || n.sessionOpen;
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
@@ -60,9 +63,12 @@ Future<bool> watchConfirmLogout(BuildContext context, WidgetRef ref) async {
             Padding(
               padding: EdgeInsets.only(top: n.sets + n.sessions > 0 ? 8 : 0),
               child: Text(
-                n.watchUnknown
-                    ? watchLogoutOnWatchUnknown(pt)
-                    : watchLogoutOnWatch(pt, n.watchUnsent),
+                switch ((wipeAll, n.watchUnknown)) {
+                  (true, true) => watchLogoutOnWatchUnknown(pt),
+                  (true, false) => watchLogoutOnWatch(pt, n.watchUnsent),
+                  (false, true) => watchLogoutWatchKeepsUnknown(pt),
+                  (false, false) => watchLogoutWatchKeeps(pt, n.watchUnsent),
+                },
                 key: const ValueKey('watch-logout-on-watch'),
               ),
             ),
@@ -81,7 +87,7 @@ Future<bool> watchConfirmLogout(BuildContext context, WidgetRef ref) async {
         TextButton(
           key: const ValueKey('watch-logout-confirm'),
           onPressed: () => Navigator.of(ctx).pop(true),
-          child: Text(watchLogoutConfirm(pt)),
+          child: Text(wipeAll ? watchLogoutConfirm(pt) : watchLogoutPlain(pt)),
         ),
       ],
     ),
@@ -89,7 +95,7 @@ Future<bool> watchConfirmLogout(BuildContext context, WidgetRef ref) async {
   if (ok != true) {
     return false;
   }
-  await sync.onLogoutConfirmed(wipeAll: true);
+  await sync.onLogoutConfirmed(wipeAll: wipeAll);
   return true;
 }
 
