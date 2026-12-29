@@ -41,7 +41,10 @@ Future<bool> freyaConfirmUnsentTargets(
     context: context,
     builder: (ctx) => AlertDialog(
       content: Text(
-        n == 1
+        n == null
+            ? 'Não deu para verificar as mudanças de meta guardadas neste aparelho. '
+                  'As que ainda não foram enviadas serão apagadas.'
+            : n == 1
             ? '1 mudança de meta ainda não foi enviada e será apagada.'
             : '$n mudanças de meta ainda não foram enviadas e serão apagadas.',
       ),

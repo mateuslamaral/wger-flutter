@@ -201,10 +201,13 @@ class FreyaProgression {
   /// The logout was confirmed: when this account's session ends, its queue and saved copies go too.
   void signingOut() => _signingOut = _owner;
 
-  /// Changes that a logout would delete unsent.
-  Future<int> unsentCount() async {
+  /// Changes that a logout would delete unsent. Null: the stored queue can't be read.
+  Future<int?> unsentCount() async {
     await _loaded;
-    return _data.unsent;
+    if (_owner != null && !_readable) {
+      await (_loaded = _switchTo(_owner, null));
+    }
+    return _owner != null && !_readable ? null : _data.unsent;
   }
 
   /// Changes the server refused to take over a newer number.
@@ -362,13 +365,13 @@ class FreyaProgression {
       for (final b in _data.blocks)
         if (b.block.changes.any((c) => c.id == changeId && !c.undone)) b,
     ];
-    if (touched.isEmpty || touched.any((b) => b.block.changes.last.id != changeId)) {
+    if (touched.isEmpty || touched.any((b) => _standing(b)!.id != changeId)) {
       return false;
     }
     var data = _data;
     final reverts = <ProgressionJob>[];
     for (final b in touched) {
-      final change = b.block.changes.last;
+      final change = _standing(b)!;
       final apply = data.jobs.firstWhereOrNull(
         (j) => j.entryId == b.entryId && j.changeId == changeId,
       );
@@ -396,7 +399,12 @@ class FreyaProgression {
         data = data.withJobs([...data.jobs, _undoJob(b, changeId, rows)]);
         continue;
       }
-      final back = _undoJob(b, changeId, [for (final r in apply.rows.reversed) r.reversed()]);
+      var back = _undoJob(b, changeId, [for (final r in apply.rows.reversed) r.reversed()]);
+      if (!apply.rows.any((r) => r.tried)) {
+        // Only the history can be there, the plan's numbers were never touched
+        reverts.add(back);
+        back = back.copyWith(rows: const []);
+      }
       data = data.withJobs([
         for (final j in data.jobs)
           if (identical(j, apply)) back else j,
@@ -407,6 +415,10 @@ class FreyaProgression {
     unawaited(send());
     return true;
   }
+
+  /// The newest change of the entry that isn't undone.
+  static ProgressionChange? _standing(StoredBlock b) =>
+      b.block.changes.lastWhereOrNull((c) => !c.undone);
 
   ProgressionJob _undoJob(
     StoredBlock b,
@@ -543,8 +555,22 @@ class FreyaProgression {
       ]);
     }
     await _set(data);
-    await undo(changeId);
+    await _undoOtherHalves();
     unawaited(send());
+  }
+
+  /// A change dismissed in one of its two entries goes from the other too, once no later one stands on it there.
+  Future<void> _undoOtherHalves() async {
+    bool more;
+    do {
+      final undone = {
+        for (final b in _data.blocks)
+          for (final c in b.block.changes)
+            if (c.undone) c.id,
+      };
+      final half = _data.blocks.map((b) => _standing(b)?.id).firstWhereOrNull(undone.contains);
+      more = half != null && await undo(half);
+    } while (more);
   }
 
   // --- a full load of a routine ----------------------------------------------------------------------------------
@@ -750,16 +776,34 @@ class FreyaProgression {
       var block = server == null ? phone : ProgressionBlock.merge(server, phone);
       if (server != null && !job.rows.any((r) => r.state == RowState.sent)) {
         // The plan as it was before what is waiting: does it show reps edited outside Freya?
-        final waiting = {for (final j in _data.jobsOf(job.entryId)) ?j.changeId};
-        final start = block.without(waiting).historyFor(entry).startReps;
+        final waiting = _data.jobsOf(job.entryId);
+        final start = block
+            .beforeWaiting(
+              applying: {
+                for (final j in waiting)
+                  if (!j.undo) ?j.changeId,
+              },
+              undoing: {
+                for (final j in waiting)
+                  if (j.undo) ?j.changeId,
+              },
+            )
+            .historyFor(entry)
+            .startReps;
         block = ProgressionBlock.merge(server, phone, startReps: start);
       }
       if (!block.sameAs(phone)) {
         await _set(_data.withBlock(job.entryId, job.routineId, block));
       }
       if (!block.sameAs(server)) {
+        // The block carries every waiting change of the entry, not only this one
         job = _current(owner, job).copyWith(blockTried: true);
-        await _set(_data.withJob(job));
+        await _set(
+          _data.withJobs([
+            for (final j in _data.jobs)
+              if (j.entryId == job.entryId) j.copyWith(blockTried: true) else j,
+          ]),
+        );
         _current(owner, job);
         await repo.writeConfig(job.entryId, {
           ...?entry.config as Map<String, dynamic>?,

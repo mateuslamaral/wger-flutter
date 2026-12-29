@@ -438,6 +438,74 @@ void main() {
       expect(server.changes(1).single['undone'], isTrue);
     });
 
+    test('leaves the start reps alone, also with an earlier change', () async {
+      final server = withStart();
+      server.freya(1)!['changes'] = [
+        {
+          'id': 'z',
+          'at': '2026-04-01T18:00:00.000-03:00',
+          'routine': 7,
+          'before': {'weight': 37.5, 'reps': 14},
+          'after': {'weight': 40, 'reps': 12},
+        },
+      ];
+      final h = await start(server);
+      final id = await h.take(heavier);
+      await h.progression.undo(id);
+      await h.settle();
+      expect((server.repsOf(1), server.weightOf(1)), (12, 40));
+      expect(server.freya(1)!['start_reps'], 8);
+      expect((await h.offer([set(10, 45)]))!.startReps, 8);
+    });
+
+    test(
+      'of a change that only reached the history: undone there too, then the one below',
+      () async {
+        final server = withStart();
+        final h = await start(server);
+        h.online(false);
+        final a = await h.take(heavier);
+        late String b;
+        await withClock(Clock.fixed(DateTime.now().add(const Duration(days: 2))), () async {
+          b = await h.take([set(10, 45, session: 's2')], session: 's2');
+        });
+        server.beforeWrite = (p, _) => p == _reps ? throw http.ClientException('gone') : null;
+        h.online(true);
+        await h.settle();
+        expect(server.changes(1), hasLength(2));
+        expect(await h.progression.undo(b), isTrue);
+        expect(h.shown(1), (10, 42.5));
+        expect(await h.progression.undo(a), isTrue);
+        expect(h.shown(1), (12, 40));
+        server.beforeWrite = null;
+        await h.progression.send();
+        await h.settle();
+        expect([for (final c in server.changes(1)) c['undone']], [true, true]);
+        expect((server.repsOf(1), server.weightOf(1)), (12, 40));
+        expect(h.progression.conflicts, isEmpty);
+        expect(await h.progression.undo(b), isFalse);
+      },
+    );
+
+    test('of two sent changes, one after the other', () async {
+      final server = withStart();
+      final h = await start(server);
+      final a = await h.take(heavier);
+      late String b;
+      await withClock(Clock.fixed(DateTime.now().add(const Duration(days: 2))), () async {
+        b = await h.take([set(9, 45, session: 's2')], session: 's2');
+      });
+      expect(await h.progression.undo(a), isFalse, reason: 'the later one stands on it');
+      h.online(false);
+      expect(await h.progression.undo(b), isTrue);
+      expect(await h.progression.undo(a), isTrue);
+      expect(h.shown(1), (12, 40));
+      h.online(true);
+      await h.settle();
+      expect((server.repsOf(1), server.weightOf(1)), (12, 40));
+      expect(server.freya(1)!['start_reps'], 8);
+    });
+
     test('of a change whose sending was tried: the server is checked and put back', () async {
       final server = withStart();
       final h = await start(server);
@@ -541,6 +609,26 @@ void main() {
       expect(await h.progression.undo(id), isFalse);
     });
 
+    test('in one of two entries with two changes waiting: both go from the other', () async {
+      final server = FakeWger([entryJson(sets: 1), entryJson(id: 2, sets: 2)]);
+      final h = await start(server);
+      h.online(false);
+      final a = await h.take([set(12, 42.5)]);
+      late String b;
+      await withClock(Clock.fixed(DateTime.now().add(const Duration(days: 2))), () async {
+        b = await h.take([set(12, 45, session: 's2')], session: 's2');
+      });
+      server.setValue(1, 'weight_configs', 50);
+      h.online(true);
+      await h.settle();
+      await h.progression.dismissConflict(a);
+      await h.settle();
+      await h.progression.dismissConflict(b);
+      await h.settle();
+      expect((server.weightOf(1), server.weightOf(2)), (50, 40));
+      expect(h.progression.conflicts, isEmpty);
+    });
+
     test(
       'a recreated number can be used anyway; one with progression rules only dismissed',
       () async {
@@ -628,6 +716,7 @@ void main() {
       await b.settle();
       await b.load();
       expect(await b.offer([set(10, 45)]), isNull);
+      expect(await b.progression.unsentCount(), isNull, reason: 'the logout still warns');
       b.container.dispose();
       final c = await start(server, online: false);
       expect(await c.progression.unsentCount(), 1);
