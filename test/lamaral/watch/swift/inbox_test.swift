@@ -54,6 +54,10 @@ enum InboxTest {
     check(cleared.count == 1 && cleared["freya"] as? String == "{copy2}", "IN15 nil removes a key")
     check(FreyaWatchContext.with(["freya_queue": "x", "freya": 1], "freya_live", "{l}").count == 1,
           "IN16 only the three string keys are kept")
+    check(FreyaWatchContext.same(copy, FreyaWatchContext.with(FreyaWatchContext.with(copy, "freya_live", nil), "freya_end", nil)),
+          "IN17 removing link keys that aren't there changes nothing")
+    check(!FreyaWatchContext.same(live, FreyaWatchContext.with(live, "freya_live", nil)), "IN18 removing a live is a change")
+    check(!FreyaWatchContext.same(live, FreyaWatchContext.with(live, "freya_live", "{live2}")), "IN19 a new live is a change")
     print("inbox: \(failures) failures")
     exit(failures == 0 ? 0 : 1)
   }
