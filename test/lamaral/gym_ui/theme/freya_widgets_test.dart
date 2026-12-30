@@ -42,7 +42,9 @@ void main() {
               dimension: 200,
               child: RepaintBoundary(
                 key: shot,
-                child: FreyaScrollMore(child: Container(height: height, color: Colors.red)),
+                child: FreyaScrollMore(
+                  child: Container(height: height, color: Colors.red),
+                ),
               ),
             ),
           ),
