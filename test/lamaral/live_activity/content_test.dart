@@ -28,6 +28,7 @@ import 'package:wger/features/routines/providers/gym_state.dart';
 import 'package:wger/lamaral/live_activity/live_activity.dart';
 import 'package:wger/lamaral/privacy.dart';
 import 'package:wger/lamaral/router.dart';
+import 'package:wger/lamaral/watch/stored_rest.dart';
 
 import '../../../test_data/routines.dart' show makeSlotData;
 import 'helpers.dart';
@@ -497,6 +498,46 @@ void main() {
         'Série 3 de 3 · 10 rep.',
         'Série 3 de 3 · 12 rep.',
       ]);
+    });
+  });
+
+  group("the watch link's stored rest (80_watch): shown on any page while it runs", () {
+    FreyaStoredRest stored(SlotPageEntry log, {int seconds = 90}) => FreyaStoredRest(
+      setKey: log.key.replaceFirst('log:', ''),
+      startedAt: t0,
+      total: Duration(seconds: seconds),
+    );
+
+    test(
+      'on the next set (timer pages off, or swiped past the countdown): resting, that set next',
+      () {
+        f.markDone(1);
+        f.onPage(f.logs[1]);
+        f.notifier.state = f.state.copyWith(freyaRest: stored(f.logs[0]));
+        final c = build(now: t0.add(const Duration(seconds: 10)))!;
+        expect(c.state.phase, FreyaActivityPhase.resting);
+        expect(c.state.restStart, t0);
+        expect(c.state.restEnd, t0.add(const Duration(seconds: 90)));
+        expect(c.staleDate, c.state.restEnd);
+        expect(c.state.nextSetLine, 'Série 2 de 4 · 10 rep.');
+      },
+    );
+
+    test('on an exercise overview: the first set after it is next', () {
+      f.onPage(f.overviews[1]);
+      f.notifier.state = f.state.copyWith(freyaRest: stored(f.logs[0]));
+      final c = build(now: t0.add(const Duration(seconds: 10)))!;
+      expect(c.state.phase, FreyaActivityPhase.resting);
+      expect(c.state.nextTitle, isNotNull);
+    });
+
+    test('once it is over, the page on screen again', () {
+      f.markDone(1);
+      f.onPage(f.logs[1]);
+      f.notifier.state = f.state.copyWith(freyaRest: stored(f.logs[0]));
+      final c = build(now: t0.add(const Duration(seconds: 91)))!;
+      expect(c.state.phase, FreyaActivityPhase.working);
+      expect(c.state.setLine, 'Série 2 de 4 · 10 rep.');
     });
   });
 

@@ -19,9 +19,9 @@
 // Freya (lamaral fork) — health runbooks/freya-phone-watch-interaction-REVIEW.md §4.2 and rank 9: gym mode's stored
 // rest, apart from the page on screen. 80_watch patches upstream gym state to hold one (`freyaRest`), set when a set
 // is logged under the shared rest rule ([watchRestRule]) or a countdown page is reached with no rest running, moved
-// by +30 s, cleared by Pular (which also ends its page's countdown), saved with the workout. The rest getters (`restStartedAt`/`restEndsAt`) read it first;
-// [FreyaRestAlarm] is the one rest-end vibration, on any gym-mode page. The notification and the Live Activity still
-// follow the countdown page on screen (they move to the stored rest in step 3b).
+// by +30 s, cleared by Pular (which also ends its page's countdown), saved with the workout. The rest getters
+// (`restStartedAt`/`restEndsAt`) read it first; [FreyaRestAlarm] is the one rest-end vibration, on any gym-mode page.
+// The notification (80_watch WN) and the Live Activity follow it on any page too, through those getters.
 
 import 'dart:async';
 import 'dart:convert';
@@ -35,6 +35,7 @@ import 'package:wger/core/shared_preferences.dart';
 import 'package:wger/features/routines/models/day_data.dart';
 import 'package:wger/features/routines/models/set_config_data.dart';
 import 'package:wger/features/routines/models/slot_data.dart';
+import 'package:wger/features/routines/notifications/workout_notification_content.dart';
 import 'package:wger/features/routines/providers/gym_state.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/lamaral/watch/link.dart' show watchRestRule;
@@ -194,6 +195,17 @@ Map<String, DateTime> freyaSkippedTimers(GymModeState s, DateTime now) {
     }
   }
   return out;
+}
+
+/// Whether a notification's +30 s or Pular is for the rest running now. One that names its rest by its end
+/// (`restEndsAt`) acts only on that rest, on any page, as on the watch, so a late action can't move or skip a newer
+/// rest; one from before that field acts on the countdown page it names, as upstream.
+bool freyaActsOnRest(GymModeState s, WorkoutNotificationPayload p) {
+  final named = p.restEndsAt;
+  if (named != null) {
+    return s.restEndsAt?.millisecondsSinceEpoch == named;
+  }
+  return s.getSlotEntryPageByIndex()?.key == p.restSlotKey;
 }
 
 /// [s] with [rest] stored (null clears it).

@@ -182,3 +182,103 @@ replace(GYMW,
         "              ),\n"
         "            ),\n",
         'lamaral:watch:rest-alarm')
+
+# WN — the notification follows the stored rest (health review §4.2, rank 9; step 3b). Off its countdown page (timer
+# pages off, swiped away) a running stored rest gets the rest alarm and controls as on that page, with the set on
+# screen next when it is still to do. The payload names the rest by its end (`restEndsAt`, whole ms, the link's name
+# for it): +30 s and Pular act only on that rest, as on the watch, and the watch can tell the phone's copy of a rest it
+# knows (§4.2 "Who signals").
+NOTIF = 'lib/features/routines/notifications/workout_notification_content.dart'
+NOTIF_CTRL = 'lib/features/routines/notifications/workout_notification_controller.dart'
+insert_after(NOTIF, "  /// The timer page the \"skip rest\" action leaves\n  final String? restSlotKey;\n",
+             "\n  // lamaral:watch:notif-field the rest's end in whole ms (PROTOCOL §8): +30 s and Pular act only on it\n"
+             "  final int? restEndsAt;\n",
+             'lamaral:watch:notif-field')
+replace(NOTIF,
+        "    this.restSlotKey,\n  });\n\n  /// Whether this belongs",
+        "    this.restSlotKey,\n    this.restEndsAt, // lamaral:watch:notif-ctor\n  });\n\n  /// Whether this belongs",
+        'lamaral:watch:notif-ctor')
+replace(NOTIF,
+        "    'restSlotKey': restSlotKey,\n  });\n",
+        "    'restSlotKey': restSlotKey,\n    'restEndsAt': restEndsAt, // lamaral:watch:notif-encode\n  });\n",
+        'lamaral:watch:notif-encode')
+replace(NOTIF,
+        "        restSlotKey: json['restSlotKey'] as String?,\n      );\n",
+        "        restSlotKey: json['restSlotKey'] as String?,\n"
+        "        restEndsAt: json['restEndsAt'] as int?, // lamaral:watch:notif-decode\n      );\n",
+        'lamaral:watch:notif-decode')
+replace(NOTIF,
+        "  List<Object?> get props => [routineId, dayId, iteration, workoutStart, logSlotKey, restSlotKey];\n",
+        "  List<Object?> get props => [\n    routineId,\n    dayId,\n    iteration,\n    workoutStart,\n    logSlotKey,\n"
+        "    restSlotKey,\n    restEndsAt, // lamaral:watch:notif-props\n  ];\n",
+        'lamaral:watch:notif-props')
+replace(NOTIF,
+        "  WorkoutNotificationPayload payload({String? logSlotKey, String? restSlotKey}) =>\n"
+        "      WorkoutNotificationPayload(\n",
+        "  WorkoutNotificationPayload payload({\n    String? logSlotKey,\n    String? restSlotKey,\n"
+        "    int? restEndsAt, // lamaral:watch:notif-param\n  }) => WorkoutNotificationPayload(\n",
+        'lamaral:watch:notif-param')
+replace(NOTIF,
+        "        restSlotKey: restSlotKey,\n      );\n\n  if (current?.type == SlotPageType.timer) {\n",
+        "        restSlotKey: restSlotKey,\n        restEndsAt: restEndsAt,\n      );\n\n"
+        "  // lamaral:watch:notif-stored the stored rest off its countdown page, while it runs: alarm and controls as there\n"
+        "  final freyaEnd = state.restEndsAt;\n"
+        "  if (current != null &&\n"
+        "      current.type != SlotPageType.timer &&\n"
+        "      state.restStartedAt != null &&\n"
+        "      freyaEnd != null &&\n"
+        "      freyaEnd.isAfter(now)) {\n"
+        "    final next = current.type == SlotPageType.log && !state.progressOf(current.key).done ? current : null;\n"
+        "    final following = next ?? state.getNextLogPage(current.pageIndex);\n"
+        "    final actionPayload = payload(logSlotKey: next?.key, restEndsAt: freyaEnd.millisecondsSinceEpoch);\n"
+        "    final nextText = following == null ? '' : i18n.workoutNotificationNext(setText(following));\n"
+        "    return WorkoutNotificationTarget(\n"
+        "      alarm: state.alertOnCountdownEnd || withControls\n"
+        "          ? RestAlarm(\n"
+        "              at: freyaEnd,\n"
+        "              title: next == null ? i18n.workoutNotificationRestOver : exerciseName(next),\n"
+        "              body: next == null ? nextText : setOf(next),\n"
+        "              subtitle: next == null ? null : i18n.workoutNotificationRestOver,\n"
+        "              canLogSet: next != null && canLog(next),\n"
+        "              canExtendRest: true,\n"
+        "              payload: actionPayload,\n"
+        "              quickLogs: next == null ? const [] : quickLogs(next),\n"
+        "              image: image(following),\n"
+        "              silent: !state.alertOnCountdownEnd,\n"
+        "            )\n"
+        "          : null,\n"
+        "      controls: withControls\n"
+        "          ? WorkoutControls(\n"
+        "              title: i18n.pause,\n"
+        "              body: nextText,\n"
+        "              chronometerAt: freyaEnd,\n"
+        "              chronometerCountsDown: true,\n"
+        "              canSkipRest: true,\n"
+        "              canExtendRest: true,\n"
+        "              payload: actionPayload,\n"
+        "              image: image(following),\n"
+        "            )\n"
+        "          : null,\n"
+        "    );\n"
+        "  }\n\n"
+        "  if (current?.type == SlotPageType.timer) {\n",
+        'lamaral:watch:notif-stored')
+replace(NOTIF,
+        "    final actionPayload = payload(logSlotKey: next?.key, restSlotKey: current.key);\n",
+        "    final actionPayload = payload(\n      logSlotKey: next?.key,\n      restSlotKey: current.key,\n"
+        "      restEndsAt: state.restEndsAt?.millisecondsSinceEpoch, // lamaral:watch:notif-timer\n    );\n",
+        'lamaral:watch:notif-timer')
+insert_after(NOTIF_CTRL, "import 'package:wger/lamaral/surfaces.dart'; // lamaral:hooks:h2-import\n",
+             REST_IMPORT.format('ctrl'), 'lamaral:watch:rest-import-ctrl')
+replace(NOTIF_CTRL,
+        "          case WORKOUT_NOTIFICATION_ACTION_SKIP_REST:\n"
+        "            if (state.getSlotEntryPageByIndex()?.key == payload.restSlotKey) {\n",
+        "          case WORKOUT_NOTIFICATION_ACTION_SKIP_REST:\n"
+        "            if (freyaActsOnRest(state, payload)) { // lamaral:watch:notif-skip the rest it names, on any page\n",
+        'lamaral:watch:notif-skip')
+replace(NOTIF_CTRL,
+        "          case WORKOUT_NOTIFICATION_ACTION_EXTEND_REST:\n"
+        "            if (state.getSlotEntryPageByIndex()?.key == payload.restSlotKey) {\n",
+        "          case WORKOUT_NOTIFICATION_ACTION_EXTEND_REST:\n"
+        "            if (freyaActsOnRest(state, payload)) { // lamaral:watch:notif-extend the rest it names, on any page\n",
+        'lamaral:watch:notif-extend')
