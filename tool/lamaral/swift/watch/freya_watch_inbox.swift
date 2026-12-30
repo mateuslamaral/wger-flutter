@@ -108,4 +108,11 @@ enum FreyaWatchContext {
     out[key] = value
     return out
   }
+
+  /// Whether [next] holds the same Freya keys and strings as [base] (then no update is sent: an unchanged context still
+  /// wakes the watch, and the switch-off cleanup runs at every launch).
+  static func same(_ base: [String: Any], _ next: [String: Any]) -> Bool {
+    let a = base.filter { keys.contains($0.key) && $0.value is String }
+    return a.count == next.count && next.allSatisfy { (a[$0.key] as? String) == ($0.value as? String) }
+  }
 }

@@ -573,7 +573,13 @@ void main() {
         values: const WatchLinkValues(reps: 8, weight: 60, rir: 2),
         date: now,
       );
-      await h.phoneWrite('102:2', phone, () => WorkoutLogRepository(db).addLocalDrift(phone));
+      await h.phoneWrite(
+        '102:2',
+        phone,
+        extra: false,
+        add: () => WorkoutLogRepository(db).addLocalDrift(phone),
+        update: () => WorkoutLogRepository(db).updateLocalDrift(phone),
+      );
       expect(ensured, 2);
     });
 
@@ -584,12 +590,18 @@ void main() {
         date: now,
       );
 
-      Future<void> write(WatchCommandHandler h, String key, Log log) => h.phoneWrite(
+      Future<void> write(
+        WatchCommandHandler h,
+        String key,
+        Log log, {
+        bool extra = false,
+        Future<void> Function()? add,
+      }) => h.phoneWrite(
         key,
         log,
-        () => log.id == null
-            ? WorkoutLogRepository(db).addLocalDrift(log)
-            : WorkoutLogRepository(db).updateLocalDrift(log),
+        extra: extra,
+        add: add ?? () => WorkoutLogRepository(db).addLocalDrift(log),
+        update: () => WorkoutLogRepository(db).updateLocalDrift(log),
       );
 
       test('a set logged on the phone first, then on the watch, stays one row', () async {
@@ -621,6 +633,71 @@ void main() {
         expect(await rows(), hasLength(1));
         await h.handle(_log(1, '102:1', reps: 11));
         expect(await rows(), hasLength(2), reason: 'no link row was recorded for 999:1');
+      });
+
+      test('"Adicionar série" on a logged set adds a row, the first one stays', () async {
+        final h = await open();
+        final first = draft('102:1', 8);
+        await write(h, '102:1', first);
+        final second = draft('102:1', 6);
+        await write(h, '102:1', second, extra: true);
+        final r = await rows();
+        expect(r, hasLength(2));
+        expect(r.firstWhere((e) => e['id'] == first.id)['reps'], 8, reason: 'not overwritten');
+        expect(r.firstWhere((e) => e['id'] == second.id)['reps'], 6);
+        await h.handle(_log(1, '102:1', reps: 5));
+        expect(
+          (await rows()).firstWhere((e) => e['id'] == second.id)['reps'],
+          5,
+          reason: 'a watch log updates the set the phone shows, the newest',
+        );
+      });
+
+      test("a new set's row id is recorded before the row is written (crash in between)", () async {
+        final h = await open();
+        final log = draft('102:1', 8);
+        String? recorded;
+        await expectLater(
+          write(
+            h,
+            '102:1',
+            log,
+            add: () async {
+              recorded = await ledger.linkRow(_sid, '102:1');
+              throw StateError('the app stops here');
+            },
+          ),
+          throwsStateError,
+        );
+        expect(recorded, isNotNull, reason: 'recorded before the write');
+        expect(log.id, isNull, reason: 'a retry of the tap adds the row again');
+        expect(await rows(), isEmpty);
+        await h.handle(_log(1, '102:1', reps: 9));
+        expect(
+          (await rows()).single['id'],
+          recorded,
+          reason: 'the watch log writes it under that id',
+        );
+      });
+
+      test('a retried tap after a stop writes the recorded row under its id', () async {
+        final h = await open();
+        final log = draft('102:1', 8);
+        await expectLater(
+          write(h, '102:1', log, add: () async => throw StateError('stop')),
+          throwsStateError,
+        );
+        final recorded = await ledger.linkRow(_sid, '102:1');
+        await write(h, '102:1', log);
+        expect((await rows()).single['id'], recorded);
+      });
+
+      test("the link's storage failing doesn't stop the phone's set", () async {
+        final h = await open();
+        await ledger.close();
+        final log = draft('102:1', 8);
+        await write(h, '102:1', log);
+        expect((await rows()).single['reps'], 8);
       });
     });
 
