@@ -241,13 +241,19 @@ gives what `restsAfter` gave before.
   payload that can't be read is shown with only Descartar; a late `log` of another account's plan isn't held.
 
 **Gym mode drives the watch** (Together, step 3b; `lib/lamaral/watch/gym_link.dart`). **Off** (`freyaTogetherProvider`
-is false) until the watch's follow mode, step 3c: today's watch starts a Watch-alone workout on `startWatchApp`, has
+is false) until the watch's follow mode (a later step): today's watch starts a Watch-alone workout on `startWatchApp`, has
 no `live` handler and drops a context with more than one key. One switch gates all of it (start, `live`, `end`, the
-context keys and the chip), so with it off gym mode never reaches the watch.
+context keys and the chip), so with it off gym mode never reaches the watch; at launch with it off, `freya_live` and
+`freya_end` are taken out of the context (a context that would not change is never sent).
 - **Start:** gym mode shown and initialized, iOS, opted in, signed in. The session id is the workout's own (the
   `sessionId` of a set already logged in it), else the one saved for this `workoutStart` (`freya_link_session`, so an
-  app restart keeps it), else a new UUID v7. The workout session row is created before the session's first new set
-  (the watch's or the phone's), not at the start. Then `startWatchApp`; anything but `started` → Phone alone.
+  app restart keeps it), else the workout session the app would join (one covering now, or the latest open one that
+  started at most 5 h ago), else a new UUID v7. The workout session row is created before the session's first new set
+  (the watch's or the phone's), not at the start. Then `startWatchApp`; anything but `started` → Phone alone. Gym
+  mode's state when the link is ready counts, so a start moved meanwhile (Dashboard, restore) opens it anyway.
+- **Same workout, new start:** "Começar treino" and the restore move `workoutStart` within the same day before the
+  workout expires: the session stays (saved under the new start). Another day, an expired workout or a set of
+  another session is another workout: the old session ends, a new one opens.
 - **Live:** sent on every change of what it carries (`sendLink` + `updateLinkContext(live:)`), resent every 5 s up to
   12 times until a reply settles it. `setKey` is the set on screen, on a rest or an overview the next one; `draft` its
   logged or planned values; `rest` the stored rest (`total` capped to 3600); `paused` false (gym mode has no pause);
@@ -259,7 +265,15 @@ context keys and the chip), so with it off gym mode never reaches the watch.
   page done with that row, dated by its `at`, and gym mode moves on when it shows that set; `skipRest` /
   `addRest` act as gym mode's own Pular / +30 s; `select` opens that set; `pause` stays on the watch.
 - **The phone's own sets** are written on the same queue as the watch's commands (`phoneWrite`, 80_watch
-  `link-write`): a set logged on both devices is one row, the later values win.
-- **Finish:** gym mode cleared (or another workout started) → `end` with `save: true` (the phone has no Health choice)
-  by `updateLinkContext(end:)`, `transferEnd` and `sendLink`; the handler closes, so later commands go to Revisar.
+  `link-write`): a set logged on both devices is one row, the later values win. "Adicionar série" on a set already
+  done is a new row (the watch's later `log` of that set updates the newest). A new row's id is recorded before the
+  row is written, as for the watch's logs. A set logged while the link opens waits for it (at most 10 s). The link's
+  storage failing never stops the phone's write.
+- **Late watch log:** dated by its `at`, it never replaces a stored rest that started after it.
+- **Finish:** gym mode cleared (or another workout started) → `end` by `updateLinkContext(end:)` (the `live` leaves
+  the context), `transferEnd` and `sendLink`; `save: true` when the end page saved it, `false` when it was left without
+  saving (gym mode hidden first). The handler closes, so later commands go to Revisar. A watch busy with its own
+  workout gets no `end`, only the `live` taken out of the context; a watch that never answered gets the `end` too.
+- **Logout, `Desligar relógio`:** the running session closes without an `end`; `freya_live`, `freya_end` and
+  `freya_link_session` are cleared. Signed out, its waiting commands go with the account (not to Revisar).
 

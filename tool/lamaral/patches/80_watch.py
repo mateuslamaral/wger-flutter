@@ -76,9 +76,10 @@ insert_after(GN,
              "    if (isNewEntry && timerPage?.type == SlotPageType.timer) {\n"
              "      _updateProgress(timerPage!.key, (p) => p.copyWith(timerStartedAt: clock.now()));\n"
              "    }\n",
-             "\n    // lamaral:watch:rest-on-log a new set (re)starts the stored rest under the shared rule; a correction keeps it\n"
+             "\n    // lamaral:watch:rest-on-log a new set (re)starts the stored rest under the shared rule; a correction keeps it,\n"
+             "    // and so does a newer rest (a late watch log)\n"
              "    if (isNewEntry && isDone) {\n"
-             "      state = freyaWithRest(state, freyaRestAfter(state, slotPage, clock.now()));\n"
+             "      state = freyaRestOnLog(state, slotPage, clock.now());\n"
              "      _saveProgress();\n"
              "    }\n",
              'lamaral:watch:rest-on-log')
@@ -299,12 +300,13 @@ replace(GN,
         "      }\n",
         "      final logs = ref.read(workoutLogProvider);\n"
         "      // lamaral:watch:link-write on the watch link's queue while it runs (one row per set)\n"
-        "      await freyaLinkWrite(ref, slotPage.key, log, () async {\n"
-        "        if (log.id == null) {\n"
-        "          await logs.addEntry(log, dayId: state.dayId);\n"
-        "        } else {\n"
-        "          await logs.updateEntry(log);\n"
-        "        }\n"
-        "      });\n",
+        "      await freyaLinkWrite(\n"
+        "        ref,\n"
+        "        slotPage.key,\n"
+        "        log,\n"
+        "        wasDone: wasDone,\n"
+        "        add: () => logs.addEntry(log, dayId: state.dayId),\n"
+        "        update: () => logs.updateEntry(log),\n"
+        "      );\n",
         'lamaral:watch:link-write')
 insert_before(GN, REST_IMPORT.format('notifier'), LINK_IMPORT.format('notifier'), 'lamaral:watch:link-import-notifier')

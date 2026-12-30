@@ -424,29 +424,65 @@ class WatchCommandHandler {
   /// `lastSeq` for the `live` reply.
   int get lastSeq => _sequencer.lastApplied;
 
-  /// Gym mode's own write of the set [setKey] ([write] adds or updates [log] as upstream does), on the same queue as
-  /// the watch's commands: when the watch already logged that set, [log] takes its row, so the set stays one row.
-  /// [log] gets the session's id, and a new row is recorded as the set's row for later watch logs.
-  Future<void> phoneWrite(String setKey, Log log, Future<void> Function() write) => _serial.run(
-    () async {
-      final known = session.sets.containsKey(setKey)
-          ? await _ledger.linkRow(session.sessionId, setKey)
-          : null;
-      if (log.id == null && known != null && (await book._repo.getLogsByIds([known])).isNotEmpty) {
-        log.id = known;
+  /// Gym mode's own write of the set [setKey] on the same queue as the watch's commands: [add] inserts [log] as a new
+  /// row, [update] saves the row [log] names (both as upstream does). When the watch already logged that set, [log]
+  /// takes its row, so the set stays one row; an [extra] set ("Adicionar série" on a set already done) is always a new
+  /// row. A new row's id is minted and recorded as the set's row before the row is written (as for the watch's logs),
+  /// so after a crash in between the next log of that set writes it under the same id. [log] gets the session's id.
+  /// The link's own storage failing never stops the phone's write: the set is then saved as without the link.
+  Future<void> phoneWrite(
+    String setKey,
+    Log log, {
+    required bool extra,
+    required Future<void> Function() add,
+    required Future<void> Function() update,
+  }) => _serial.run(() async {
+    if (_closed) {
+      return log.id == null ? add() : update();
+    }
+    log.sessionId ??= session.sessionId;
+    final inPlan = session.sets.containsKey(setKey);
+    String? known;
+    if (inPlan) {
+      try {
+        known = await _ledger.linkRow(session.sessionId, setKey);
+      } catch (e) {
+        _logger.warning('watch link: set row not read (${e.runtimeType})');
       }
-      log.sessionId ??= session.sessionId;
-      if (log.id == null) {
-        await book._beforeNewRow?.call();
+    }
+    if (log.id != null) {
+      await update();
+      if (inPlan && known != log.id) {
+        await _recordRow(setKey, log.id!);
       }
-      await write();
-      final id = log.id;
-      if (_closed || !session.sets.containsKey(setKey) || id == null || known == id) {
-        return;
-      }
+      return;
+    }
+    if (!extra && known != null && (await book._repo.getLogsByIds([known])).isNotEmpty) {
+      log.id = known;
+      return update();
+    }
+    // A recorded row that was never written (a stop in between) is written now, under its id.
+    final id = !extra && known != null ? known : ps.uuid.v7();
+    if (inPlan && id != known) {
+      await _recordRow(setKey, id);
+    }
+    log.id = id;
+    try {
+      await book._beforeNewRow?.call();
+      await add();
+    } catch (_) {
+      log.id = null; // a retry of the tap adds again, it never updates a row that isn't there
+      rethrow;
+    }
+  });
+
+  Future<void> _recordRow(String setKey, String id) async {
+    try {
       await _ledger.setLinkRow(session.sessionId, setKey, id, _now());
-    },
-  );
+    } catch (e) {
+      _logger.warning('watch link: set row not recorded (${e.runtimeType})');
+    }
+  }
 
   /// What happened to each command this one released (empty for another session's command).
   Future<List<(int, WatchCommandOutcome)>> handle(WatchLinkCommand c) => _serial.run(() async {
@@ -499,13 +535,14 @@ class WatchCommandHandler {
   }
 
   /// The session ended on the phone: every `log` still waiting for an earlier seq goes to Revisar (late commands),
-  /// the rest means nothing any more. Returns how many were held.
-  Future<int> close() => _serial.run(() async {
+  /// the rest means nothing any more. Returns how many were held. Without [hold] (the account signed out) nothing
+  /// goes to Revisar: the waiting commands are deleted with the account's other link data.
+  Future<int> close({bool hold = true}) => _serial.run(() async {
     _closed = true;
     _openLinkSessions.remove(session.sessionId);
     var n = 0;
     for (final c in _sequencer.takeHeld()) {
-      if (await _holdForReview(_ledger, _paths, session.owner, c, _now())) {
+      if (hold && await _holdForReview(_ledger, _paths, session.owner, c, _now())) {
         n++;
       }
       final f = _aheadFile(_paths, c);

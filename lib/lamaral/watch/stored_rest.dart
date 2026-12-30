@@ -208,6 +208,13 @@ bool freyaActsOnRest(GymModeState s, WorkoutNotificationPayload p) {
   return s.getSlotEntryPageByIndex()?.key == p.restSlotKey;
 }
 
+/// The stored rest after the set of [logPage] was logged at [at]: the rest after it, unless a rest that started later
+/// runs (a watch log that reached the phone late never replaces the rest of a set logged after it).
+GymModeState freyaRestOnLog(GymModeState s, SlotPageEntry logPage, DateTime at) =>
+    s.freyaRest?.startedAt.isAfter(at) ?? false
+    ? s
+    : freyaWithRest(s, freyaRestAfter(s, logPage, at));
+
 /// [s] with [rest] stored (null clears it).
 GymModeState freyaWithRest(GymModeState s, FreyaStoredRest? rest) =>
     rest == null ? s.copyWith(clearFreyaRest: true) : s.copyWith(freyaRest: rest);
