@@ -669,20 +669,20 @@ void main() {
       expect(seen, hasLength(1));
       await g.close();
     });
-
-    testGym('the number is not the one he just did: the card says why', (t) async {
-      final g = await GymHarness.open(t, _bench());
-      await g.log(9, 60);
-      await g.skipRest();
-      await g.log(11, 60);
-      expect(g.texts, contains('Usar 9 repetições daqui pra frente'));
-      expect(g.texts, contains('9 é o menor número de repetições de hoje com essa carga.'));
-      await g.skipRest();
-      await g.log(8, 63);
-      expect(g.texts, contains('A carga da rotina muda de 2,5 em 2,5 kg.'));
-      await g.close();
-    });
   }
+
+  testGym('the number is not the one he just did: the card says why', (t) async {
+    final g = await GymHarness.open(t, _bench());
+    await g.log(9, 60);
+    await g.skipRest();
+    await g.log(11, 60);
+    expect(g.texts, contains('Usar 9 repetições daqui pra frente'));
+    expect(g.texts, contains('9 é o menor número de repetições de hoje com essa carga.'));
+    await g.skipRest();
+    await g.log(8, 63);
+    expect(g.texts, contains('A carga da rotina muda de 2,5 em 2,5 kg.'));
+    await g.close();
+  });
 
   testGym('a rep range is shown whole, and only the load changes', (t) async {
     final g = await GymHarness.open(
@@ -708,38 +708,38 @@ void main() {
       expect((g.draft.weight, g.draft.weightUnitId, g.draft.weightTarget), (60, 2, 65));
       await g.close();
     });
-
-    group('a finished page done once more counts both its sets', () {
-      Future<GymHarness> again(WidgetTester t, List<num> reps, num more) async {
-        final g = await GymHarness.open(t, _bench(sets: 3));
-        for (final r in reps) {
-          await g.log(r, 60);
-          await g.skipRest();
-        }
-        final key = 'log:1:${reps.length}';
-        final gym = g.h.container.read(gymStateProvider.notifier);
-        final page = g.state.pages.expand((p) => p.slotPages).firstWhere((p) => p.key == key);
-        gym.setCurrentPage(page.pageIndex);
-        await g.settle();
-        await g.tap('Adicionar séries');
-        await g.log(more, 60);
-        expect(g.logs, hasLength(reps.length + 1));
-        return g;
-      }
-
-      testGym('the lowest of the day counts', (t) async {
-        final g = await again(t, [8], 11);
-        expect(g.shows(_use), isFalse);
-        await g.close();
-      });
-
-      testGym('after the last planned set, the best planned number of them', (t) async {
-        final g = await again(t, [10, 10, 10], 6);
-        expect(g.texts, contains('Usar 10 repetições daqui pra frente'));
-        await g.close();
-      });
-    });
   }
+
+  group('a finished page done once more counts both its sets', () {
+    Future<GymHarness> again(WidgetTester t, List<num> reps, num more) async {
+      final g = await GymHarness.open(t, _bench(sets: 3));
+      for (final r in reps) {
+        await g.log(r, 60);
+        await g.skipRest();
+      }
+      final key = 'log:1:${reps.length}';
+      final gym = g.h.container.read(gymStateProvider.notifier);
+      final page = g.state.pages.expand((p) => p.slotPages).firstWhere((p) => p.key == key);
+      gym.setCurrentPage(page.pageIndex);
+      await g.settle();
+      await g.tap('Adicionar séries');
+      await g.log(more, 60);
+      expect(g.logs, hasLength(reps.length + 1));
+      return g;
+    }
+
+    testGym('the lowest of the day counts', (t) async {
+      final g = await again(t, [8], 11);
+      expect(g.shows(_use), isFalse);
+      await g.close();
+    });
+
+    testGym('after the last planned set, the best planned number of them', (t) async {
+      final g = await again(t, [10, 10, 10], 6);
+      expect(g.texts, contains('Usar 10 repetições daqui pra frente'));
+      await g.close();
+    });
+  });
 
   testGym('after a refused change was undone, the next set is offered', (t) async {
     final g = await GymHarness.open(t, _bench());
