@@ -30,6 +30,7 @@ import 'package:shared_preferences_platform_interface/in_memory_shared_preferenc
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:shared_preferences_platform_interface/types.dart';
 import 'package:wger/core/shared_preferences.dart';
+import 'package:wger/database/powersync/database.dart';
 import 'package:wger/features/exercises/models/exercise.dart';
 import 'package:wger/features/routines/models/day.dart';
 import 'package:wger/features/routines/models/day_data.dart';
@@ -48,6 +49,7 @@ import 'package:wger/lamaral/watch/stored_rest.dart';
 import '../../../test_data/exercises.dart';
 import '../../../test_data/routines.dart';
 import '../../features/routines/notifications/workout_notification_controller_test.mocks.dart';
+import '../../helpers/in_memory_drift.dart';
 import '../../helpers/pump_app.dart';
 
 SetConfigData _config(int entry, Exercise exercise, {num? rest = 90}) => SetConfigData(
@@ -682,8 +684,15 @@ void main() {
       when(service.showControls(any, any)).thenAnswer((_) async {});
       when(service.actionHandled()).thenAnswer((_) async {});
       when(service.initialize(any)).thenAnswer((_) async {});
+      // The controller watches the set's earlier logs: an in-memory database, never the real PowerSync one (its
+      // delayed open read the provider after the container was disposed, failing the test after it completed).
+      final db = await openTestDatabase();
+      addTearDown(db.close);
       final c = ProviderContainer.test(
-        overrides: [workoutNotificationServiceProvider.overrideWithValue(service)],
+        overrides: [
+          workoutNotificationServiceProvider.overrideWithValue(service),
+          driftPowerSyncDatabase.overrideWithValue(db),
+        ],
       );
       final controller = c.read(workoutNotificationControllerProvider);
       container = c;

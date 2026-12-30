@@ -61,3 +61,39 @@ struct AcompanharView: View {
     .navigationTitle(m.L.t("Hoje"))
   }
 }
+
+/// A Health save failed (an end, or a switch's old part): the workout is kept. Tentar de novo / Não salvar.
+struct HealthFailedView: View {
+  @EnvironmentObject private var m: AppModel
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: Theme.stackSpacing) {
+        Text(m.L.t("O Saúde não salvou o treino.")).font(.title3.bold())
+        Text(m.L.t("As séries registradas são mantidas.")).font(.footnote).foregroundStyle(Theme.secondary)
+        Button { m.answerHealthFailed(retry: true) } label: { Text(m.L.t("Tentar de novo")) }
+          .freyaButton()
+        Button(role: .destructive) { m.answerHealthFailed(retry: false) } label: { Text(m.L.t("Não salvar")) }
+          .freyaButton(.secondary)
+      }
+    }
+    .navigationBarBackButtonHidden(true)
+  }
+}
+
+/// Health permission is off: the workout was not saved to Health. Said once.
+struct HealthDeniedView: View {
+  @EnvironmentObject private var m: AppModel
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: Theme.stackSpacing) {
+        Text(m.L.t("Sem permissão do Saúde")).font(.title3.bold())
+        Text(m.L.t("O treino não foi salvo no Saúde.")).font(.footnote).foregroundStyle(Theme.secondary)
+        Button { m.dismissHealthDenied() } label: { Text(m.L.t("OK")) }
+          .freyaButton()
+      }
+    }
+    .navigationBarBackButtonHidden(true)
+  }
+}

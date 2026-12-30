@@ -42,6 +42,7 @@ import 'package:wger/features/routines/models/routine.dart';
 import 'package:wger/features/routines/models/session.dart';
 import 'package:wger/features/routines/models/set_config_data.dart';
 import 'package:wger/features/routines/models/slot_data.dart';
+import 'package:wger/features/routines/models/workout_progress.dart';
 import 'package:wger/features/routines/notifications/workout_notification_controller.dart';
 import 'package:wger/features/routines/providers/gym_log_notifier.dart';
 import 'package:wger/features/routines/providers/gym_state.dart';
@@ -218,9 +219,10 @@ void main() {
 
   List<String> methods() => [for (final (m, _) in sent) m];
 
-  /// Waits (real time: the link's database work isn't microtasks only) until [done], at most 2 s.
+  /// Waits (real time: the link's database work isn't microtasks only) until [done], at most 10 s: a loaded machine
+  /// (the whole suite's files at once) took longer than 2 s to open a link.
   Future<void> until(bool Function() done) async {
-    for (var i = 0; i < 200 && !done(); i++) {
+    for (var i = 0; i < 1000 && !done(); i++) {
       await Future<void>.delayed(const Duration(milliseconds: 10));
     }
     expect(done(), isTrue, reason: 'timed out');
@@ -1313,6 +1315,139 @@ void main() {
         expect(c.read(freyaLinkQueueProvider), isNull, reason: 'the link closed');
       },
     );
+
+    /// Gym mode's own tap on the set 1:1, its form opened at [opened], saved at [saved].
+    Future<void> phoneTap(
+      ProviderContainer c, {
+      required DateTime opened,
+      required DateTime saved,
+    }) {
+      final n = c.read(gymStateProvider.notifier);
+      n.setCurrentPage(n.state.pageIndexOf('log:1:1')!);
+      // The form dates its set when it opens.
+      withClock(
+        Clock.fixed(opened),
+        () =>
+            c.read(gymLogProvider.notifier).setLog(Log.fromSetConfigData(_config(1, exercises[0]))),
+      );
+      expect(c.read(gymLogProvider)!.date, opened);
+      return withClock(Clock.fixed(saved), n.logCurrentSet);
+    }
+
+    test(
+      'a set saved on the phone after the tap, its form opened before it: the phone asks',
+      () async {
+        final c = containerWith();
+        addTearDown(c.dispose);
+        startGym(c);
+        final id = await following(c);
+        await phoneTap(
+          c,
+          opened: tap.subtract(const Duration(minutes: 5)),
+          saved: tap.add(const Duration(minutes: 2)),
+        );
+        await fromNative('linkMessage', watchEnd(id));
+        await until(() => ui.isNotEmpty);
+        expect(ui, ['ask']);
+        expect(c.read(gymStateProvider).isInitialized, isTrue, reason: 'the workout goes on');
+      },
+    );
+
+    group('a late end of a workout gym mode does not open again', () {
+      /// The app stopped mid-workout ([phoneAfter]: after a set saved on the phone after the tap); its workout
+      /// session row is stored, and gym mode saved its progress.
+      Future<String> stopped({bool phoneAfter = false}) async {
+        final first = containerWith();
+        startGym(first);
+        final id = await following(first);
+        if (phoneAfter) {
+          await phoneTap(
+            first,
+            opened: tap.subtract(const Duration(minutes: 5)),
+            saved: tap.add(const Duration(minutes: 2)),
+          );
+        }
+        first.dispose();
+        await WorkoutSessionRepository(db).addLocalDrift(
+          WorkoutSession(id: id, routineId: 1, dayId: 1, datetimeStart: workoutStart),
+        );
+        await PreferenceHelper.asyncPref.setString(
+          PREFS_WORKOUT_PROGRESS,
+          jsonEncode(
+            WorkoutProgress(
+              dayId: 1,
+              iteration: 1,
+              currentPageKey: 'log:1:2',
+              workoutStart: workoutStart,
+              validUntil: workoutStart.add(const Duration(days: 2)),
+            ).toJson(),
+          ),
+        );
+        sent.clear();
+        return id;
+      }
+
+      test('it ends the stored workout at the tap, and gym mode will not bring it back', () async {
+        final id = await stopped();
+        final c = containerWith();
+        addTearDown(c.dispose);
+        File('${paths.cmdInbox.path}/100-a.json').writeAsStringSync(watchEnd(id));
+        await c.read(freyaGymLinkProvider).drain();
+        expect((await sessionRow()).datetimeEnd?.isAtSameMomentAs(tap), isTrue);
+        expect(File('${paths.commands.path}/end-$id.json').existsSync(), isFalse);
+        expect(await ledger.linkDone(id), {1}, reason: 'a later copy of it is a replay');
+        expect(await c.read(freyaEndedWorkoutsProvider.future), contains(id));
+        expect(await PreferenceHelper.asyncPref.getString(PREFS_WORKOUT_PROGRESS), isNull);
+        expect(await PreferenceHelper.asyncPref.getString(freyaLinkSessionKey), isNull);
+        expect(ui, isEmpty);
+        expect(c.read(freyaLinkQueueProvider), isNull, reason: 'no handler opened');
+      });
+
+      test('kept before the app stopped, it applies at the start', () async {
+        final id = await stopped();
+        File('${paths.commands.path}/end-$id.json').writeAsStringSync(watchEnd(id));
+        final c = containerWith();
+        addTearDown(c.dispose);
+        await until(() => !File('${paths.commands.path}/end-$id.json').existsSync());
+        await idle();
+        expect((await sessionRow()).datetimeEnd?.isAtSameMomentAs(tap), isTrue);
+      });
+
+      test(
+        'a set saved on the phone after the tap: the phone asks; Encerrar ends it then',
+        () async {
+          final id = await stopped(phoneAfter: true);
+          final c = containerWith();
+          addTearDown(c.dispose);
+          File('${paths.cmdInbox.path}/100-a.json').writeAsStringSync(watchEnd(id));
+          await c.read(freyaGymLinkProvider).drain();
+          await until(() => ui.isNotEmpty);
+          expect(ui, ['ask']);
+          expect((await sessionRow()).datetimeEnd, isNull);
+          final pressed = tap.add(const Duration(minutes: 10));
+          withClock(Clock.fixed(pressed), endHere!);
+          for (var i = 0; i < 1000 && (await sessionRow()).datetimeEnd == null; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+          expect((await sessionRow()).datetimeEnd?.isAtSameMomentAs(pressed), isTrue);
+        },
+      );
+
+      test('a workout the phone already ended stays as it is', () async {
+        final id = await stopped();
+        final ended = workoutStart.add(const Duration(minutes: 30));
+        await WorkoutSessionRepository(db).editLocalDrift(
+          (await sessionRow()).copyWith(datetimeEnd: ended),
+        );
+        final c = containerWith();
+        addTearDown(c.dispose);
+        File('${paths.cmdInbox.path}/100-a.json').writeAsStringSync(watchEnd(id));
+        await c.read(freyaGymLinkProvider).drain();
+        expect((await sessionRow()).datetimeEnd?.isAtSameMomentAs(ended), isTrue);
+        expect(File('${paths.commands.path}/end-$id.json').existsSync(), isFalse);
+        expect(ui, isEmpty);
+      });
+    });
   });
 
   testWidgets('leaving gym mode pops the gym screen and what is above it, nothing below', (

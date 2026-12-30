@@ -45,6 +45,7 @@ import 'package:wger/database/powersync/database.dart';
 import 'package:wger/features/routines/models/log.dart';
 import 'package:wger/features/routines/models/session.dart';
 import 'package:wger/features/routines/models/set_config_data.dart';
+import 'package:wger/features/routines/models/workout_progress.dart';
 import 'package:wger/features/routines/notifications/workout_notification_content.dart'
     show REST_EXTENSION;
 import 'package:wger/features/routines/notifications/workout_notification_controller.dart'
@@ -63,6 +64,7 @@ import 'package:wger/lamaral/watch/export_sync.dart';
 import 'package:wger/lamaral/watch/ledger.dart';
 import 'package:wger/lamaral/watch/link.dart';
 import 'package:wger/lamaral/watch/paths.dart';
+import 'package:wger/lamaral/watch/stored_rest.dart' show freyaStoredRestKey;
 import 'package:wger/lamaral/watch/strings.dart';
 
 final _logger = Logger('FreyaGymLink');
@@ -628,6 +630,8 @@ class FreyaGymLink implements WatchLinkGym {
     );
     _onAccount();
     _commands = _channel.commandsChanged.listen((_) => unawaited(drain()));
+    // Late ends kept before the app stopped, for workouts gym mode may never open again.
+    unawaited(applyLateEnds());
   }
 
   void dispose() {
@@ -1002,12 +1006,12 @@ class FreyaGymLink implements WatchLinkGym {
     final m = parseWatchLink(json).message;
     if (session == null) {
       if (m is WatchLinkCommand) {
-        await _route(m);
+        await _routeMessage(m);
       }
       return null;
     }
     if (m is WatchLinkCommand) {
-      await _route(m);
+      await _routeMessage(m);
     } else if (m is! WatchLinkStatus) {
       return null;
     }
@@ -1044,6 +1048,14 @@ class FreyaGymLink implements WatchLinkGym {
     return true;
   }
 
+  /// A command by message; a late end of another workout applies to its stored session at once.
+  Future<void> _routeMessage(WatchLinkCommand c) async {
+    await _route(c);
+    if (c.op == WatchLinkOp.end && c.sessionId != _session?.id) {
+      unawaited(applyLateEnds());
+    }
+  }
+
   bool _draining = false;
 
   /// The watch's queued commands (`cmd_inbox/`), oldest first.
@@ -1056,11 +1068,161 @@ class FreyaGymLink implements WatchLinkGym {
       final backend = _session?.backend ?? await _ref.read(freyaLinkBackendProvider)();
       if (backend != null) {
         await drainQueuedWatchCommands(backend.paths, _route);
+        await applyLateEnds();
       }
     } catch (e) {
       _logger.warning('watch link: queued commands not drained (${e.runtimeType})');
     } finally {
       _draining = false;
+    }
+  }
+
+  Future<void> _lateEnds = Future.value();
+
+  /// The watch's late ends (kept for workouts no handler runs) applied to their stored workout sessions (PROTOCOL §8):
+  /// one pass, after any that runs. A workout session not stored yet keeps its end for its handler, at most
+  /// [watchLateEndRetention].
+  Future<void> applyLateEnds() => _lateEnds = _lateEnds
+      .then((_) => _lateEndsPass())
+      .catchError(
+        (Object e) => _logger.warning('watch link: late ends not applied (${e.runtimeType})'),
+      );
+
+  Future<void> _lateEndsPass() async {
+    if (!_ref.mounted) {
+      return;
+    }
+    final backend = await _ref.read(freyaLinkBackendProvider)();
+    if (backend == null || !_ref.mounted || backend.owner != _currentAccount()) {
+      return;
+    }
+    for (final end in await keptWatchLateEnds(backend.paths)) {
+      // The open handler's own, or one a handler that is opening takes: applied there, in its sequence. Another
+      // account's stays for its own account.
+      if (!_ref.mounted ||
+          _opening ||
+          _switching ||
+          end.sessionId == _session?.id ||
+          end.owner != backend.owner) {
+        continue;
+      }
+      try {
+        await _endStored(backend, end);
+      } catch (e) {
+        _logger.warning('watch link: late end not applied (${e.runtimeType})');
+      }
+    }
+  }
+
+  Future<WorkoutSession?> _storedSession(String sessionId) {
+    final db = _ref.read(driftPowerSyncDatabase);
+    return (db.select(
+      db.workoutSessionTable,
+    )..where((t) => t.id.equals(sessionId))).getSingleOrNull();
+  }
+
+  /// Gym mode holds the workout [sessionId] in memory (shown or not): its handler takes the end when it shows.
+  Future<bool> _gymHolds(String sessionId, FreyaLinkBackend backend) async =>
+      _state.isInitialized && await _idFor(_state, backend) == sessionId;
+
+  /// A set of [sessionId] saved on the phone after [at]: through the link (its save time), or dated after it (saved
+  /// without the link; a watch set is dated by its own tap, before the end).
+  Future<bool> _phoneSavedAfter(FreyaLinkBackend backend, String sessionId, DateTime at) async {
+    if (await watchPhoneSavedAfter(backend.ledger, sessionId, at)) {
+      return true;
+    }
+    final db = _ref.read(driftPowerSyncDatabase);
+    final logs = await (db.select(
+      db.workoutLogTable,
+    )..where((t) => t.sessionId.equals(sessionId))).get();
+    return logs.any((l) => l.date.isAfter(at));
+  }
+
+  /// The watch's late [end] of a workout no handler runs, on its stored workout session: with no phone set saved
+  /// after the tap it ends there (never before its start); with one, the phone asks. A session the phone already
+  /// ended stays as it is. Not stored yet, or held by gym mode: kept.
+  Future<void> _endStored(FreyaLinkBackend backend, WatchLinkCommand end) async {
+    final sessionId = end.sessionId;
+    final row = await _storedSession(sessionId);
+    if (row == null || await _gymHolds(sessionId, backend)) {
+      return;
+    }
+    final at = end.loggedAt!;
+    if (row.datetimeEnd == null) {
+      if (await _phoneSavedAfter(backend, sessionId, at)) {
+        await dropWatchLateEnd(backend.ledger, backend.paths, end, clock.now());
+        _ref
+            .read(freyaLinkUiProvider)
+            .askToEnd(
+              freyaIsPt(Locale(_language)),
+              () => unawaited(_endStoredHere(sessionId)),
+            );
+        return;
+      }
+      await _closeStored(backend, row, at);
+    }
+    await dropWatchLateEnd(backend.ledger, backend.paths, end, clock.now());
+  }
+
+  /// "Encerrar" on the phone for a stored workout the watch ended: it ends now, if it still runs.
+  Future<void> _endStoredHere(String sessionId) async {
+    try {
+      if (_session?.id == sessionId) {
+        return await _endHere(sessionId); // gym mode opened it meanwhile
+      }
+      final backend = await _ref.read(freyaLinkBackendProvider)();
+      if (backend == null || !_ref.mounted || backend.owner != _currentAccount()) {
+        return;
+      }
+      final row = await _storedSession(sessionId);
+      if (row == null || row.datetimeEnd != null || await _gymHolds(sessionId, backend)) {
+        return;
+      }
+      await _closeStored(backend, row, clock.now());
+    } catch (e) {
+      _logger.warning('workout not ended (${e.runtimeType})');
+    }
+  }
+
+  /// The stored workout session [row] ends at [at] (never before its start) and counts as ended; gym mode's saved
+  /// progress of it goes, so a restore never brings it back as running.
+  Future<void> _closeStored(FreyaLinkBackend backend, WorkoutSession row, DateTime at) async {
+    final sessionId = row.id!;
+    await _ref
+        .read(workoutSessionRepositoryProvider)
+        .editLocalDrift(
+          row.copyWith(datetimeEnd: at.isBefore(row.datetimeStart) ? row.datetimeStart : at),
+        );
+    try {
+      await _ref.read(freyaEndedWorkoutsProvider.notifier).add({sessionId});
+    } catch (e) {
+      _logger.warning('ended workout not noted (${e.runtimeType})');
+    }
+    await _forgetStoredWorkout(backend, sessionId);
+  }
+
+  /// Gym mode's saved progress, when it is the workout [sessionId]'s (by its saved link session or a set's row), goes
+  /// as gym mode's own clear removes it; another workout's stays.
+  Future<void> _forgetStoredWorkout(FreyaLinkBackend backend, String sessionId) async {
+    try {
+      final prefs = PreferenceHelper.asyncPref;
+      final raw = await prefs.getString(PREFS_WORKOUT_PROGRESS);
+      if (raw != null && !_state.isInitialized) {
+        final saved = WorkoutProgress.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+        final logIds = saved.pages.values.map((p) => p.logId).nonNulls.toList();
+        final ours =
+            await _loadLinkSession(saved.workoutStart) == sessionId ||
+            (logIds.isNotEmpty &&
+                (await backend.repo.getLogsByIds(logIds)).any((l) => l.sessionId == sessionId));
+        if (ours) {
+          await prefs.remove(PREFS_WORKOUT_PROGRESS);
+          await prefs.remove(freyaStoredRestKey);
+          _ref.invalidate(freyaStoredWorkoutProvider);
+        }
+      }
+      await _forgetLinkSession(sessionId);
+    } catch (e) {
+      _logger.warning('saved workout not cleared (${e.runtimeType})');
     }
   }
 
@@ -1088,7 +1250,8 @@ class FreyaGymLink implements WatchLinkGym {
   void setPaused(bool paused) {}
 
   /// A set of this workout whose row is dated after [at]: the watch logs are dated by their own taps, before the
-  /// watch's end, so only a set logged on the phone afterwards counts.
+  /// watch's end, so only a set logged on the phone afterwards counts. A row's date is when its form opened; the
+  /// handler also asks the link's record of when the phone saved its sets.
   @override
   bool phoneLoggedAfter(DateTime at) =>
       _state.progress.values.any((p) => p.done && (p.loggedEntry?.date.isAfter(at) ?? false));

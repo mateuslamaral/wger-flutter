@@ -73,8 +73,9 @@ public struct FollowState: Codable, Equatable {
   /// The Health save of `ending` was started (`finishWorkout` called). A relaunch that finds no HealthKit session
   /// then knows it finished: it never saves a second workout.
   public var saveStarted = false
-  /// Failed Health saves of `ending`; after `maxSaveTries` the workout is discarded, so the watch never stays stuck.
-  public var failedSaves = 0
+  /// The Health save of `ending` failed: "O Saúde não salvou o treino" shows (Tentar de novo / Não salvar). Nothing
+  /// retries or discards it alone.
+  public var saveFailed = false
 
   /// The end the watch picks itself (timeouts, a split, a wipe, Encerrar): the later of the last contact and the
   /// last use.
@@ -121,8 +122,9 @@ public enum FollowWaitScreen: Equatable {
 }
 
 public enum LedStartAction: Equatable {
-  /// Start the HealthKit session now (no builder collection yet) and wait for a `live`.
-  case startHealthKit
+  /// Start the HealthKit session now (no builder collection yet) and wait for a `live`. `askStatus`: the start waited
+  /// its turn (behind a save or the summary), so the phone's `live`s may be too old: ask it.
+  case startHealthKit(askStatus: Bool)
   /// A followed workout or a waiting one is already there: bring it forward.
   case bringForward
   /// A workout is ending: this start runs once the save finished.
@@ -149,6 +151,36 @@ public enum FollowEndEffect: Equatable {
   case finish(save: Bool, endedAt: Date)
   /// A wipe during "Aguardando o iPhone": end the led start's HealthKit session unsaved.
   case stopWaiting
+}
+
+/// How a pending end reaches Health (`FollowData.endRoute`).
+public enum FollowEndRoute: Equatable {
+  /// Finish the HealthKit session (save or discard).
+  case healthKit
+  /// Recovery may still bring the session back: it runs the end.
+  case wait
+  /// No session, never saved: save from the recorded start, without heart rate.
+  case withoutSession
+  /// No session and nothing to do: a save had started (it finished before a crash), or it is a discard. Clear it,
+  /// never save again.
+  case clear
+}
+
+/// A switch's old part whose Health save failed: kept, the same question as a failed end.
+public struct FollowHeldPart: Codable, Equatable {
+  public var start: Date
+  public var endedAt: Date
+  /// Where the new session's Health workout starts once this is settled.
+  public var nextStart: Date
+}
+
+public enum FollowPartEffect: Equatable {
+  /// Kept: the question shows.
+  case hold
+  /// Try the old part's save again, then start the new part at `nextStart`.
+  case retry(endedAt: Date, nextStart: Date)
+  /// Discard the old part, then start the new part.
+  case discardThenStart(nextStart: Date)
 }
 
 public enum FollowTimeout: Equatable {
@@ -183,6 +215,10 @@ public struct FollowData: Codable, Equatable {
   public var ledStartPending = false
   public var book = FollowBook()
   public var outbox: [FollowPending] = []
+  /// A switch's old part whose save failed (see `FollowHeldPart`).
+  public var heldPart: FollowHeldPart?
+  /// A workout was discarded because Health permission is off: say so once ("O Saúde não tem permissão…").
+  public var healthDeniedNotice = false
   public init() {}
 
   public static let fileName = "follow.json"
@@ -197,8 +233,6 @@ public struct FollowData: Codable, Equatable {
   public static let resendAfter: TimeInterval = 24 * 3600
   /// A rest is known (alert, tap) only when it ends more than this ahead.
   public static let restLead: TimeInterval = 2
-  /// Failed Health saves before the workout is discarded (Health permission off, a broken builder).
-  public static let maxSaveTries = 2
 
   /// Waiting commands count in the unsent report (`QueueReport`, `live`/`idle` `unsent`).
   public var unsentCount: Int { outbox.count }
@@ -208,14 +242,14 @@ public struct FollowData: Codable, Equatable {
   // MARK: starting
 
   /// `handle(_ workoutConfiguration:)` with the led marker.
-  public mutating func ledStart(now: Date) -> LedStartAction {
+  public mutating func ledStart(now: Date, waited: Bool = false) -> LedStartAction {
     switch current?.phase {
     case .ending?, .stopped?: ledStartPending = true; return .waitTurn
     default: break
     }
     if current != nil || waitingSince != nil { return .bringForward }
     waitingSince = now
-    return .startHealthKit
+    return .startHealthKit(askStatus: waited)
   }
 
   public func waitScreen(now: Date) -> FollowWaitScreen? {
@@ -380,20 +414,71 @@ public struct FollowData: Codable, Equatable {
     current?.saveStarted = true
   }
 
-  /// The Health save failed. It is tried again (the next check); after `maxSaveTries` failures the workout is
-  /// discarded instead, so `ending` always clears and a new workout can start.
-  public mutating func saveFailed() -> FollowEndEffect {
+  /// The Health save failed. The workout is kept and the question shows (Tentar de novo / Não salvar); only when
+  /// Health permission is off (`denied`) is it discarded alone, and then the watch says so.
+  public mutating func saveFailed(denied: Bool) -> FollowEndEffect {
     guard var s = current, case .ending(let save, let at) = s.phase else { return .ignored }
     s.saveStarted = false
-    s.failedSaves += 1
-    if save && s.failedSaves >= FollowData.maxSaveTries {
+    if save && denied {
       s.phase = .ending(save: false, endedAt: at)
+      s.saveFailed = false
+      healthDeniedNotice = true
       current = s
       return .finish(save: false, endedAt: at)
     }
+    s.saveFailed = true
     current = s
     return .ignored
   }
+
+  /// "Tentar de novo".
+  public mutating func retrySave() -> FollowEndEffect {
+    guard var s = current, case .ending(true, let at) = s.phase, s.saveFailed else { return .ignored }
+    s.saveFailed = false
+    current = s
+    return .finish(save: true, endedAt: at)
+  }
+
+  /// The end to carry out without a tap (a check, a relaunch, recovery): never one whose save failed, which waits for
+  /// the question's answer.
+  public var autoEnd: (save: Bool, endedAt: Date)? {
+    guard let s = current, !s.saveFailed, heldPart == nil else { return nil }
+    return pendingEnd
+  }
+
+  /// How the pending end reaches Health. With no HealthKit session it never saves once a save had started.
+  public func endRoute(hasSession: Bool, recovering: Bool) -> FollowEndRoute {
+    guard let s = current, case .ending(let save, _) = s.phase else { return .clear }
+    // A switch's old part still holds the HealthKit session: this end waits for its answer.
+    if heldPart != nil { return .wait }
+    if hasSession { return .healthKit }
+    if recovering { return .wait }
+    if s.saveStarted || !save { return .clear }
+    return .withoutSession
+  }
+
+  // MARK: a switch's old part
+
+  /// The old part's save failed on a switch: kept and asked, like a failed end; discarded alone only without
+  /// permission.
+  public mutating func partSaveFailed(start: Date, endedAt: Date, nextStart: Date, denied: Bool) -> FollowPartEffect {
+    if denied {
+      healthDeniedNotice = true
+      return .discardThenStart(nextStart: nextStart)
+    }
+    heldPart = FollowHeldPart(start: start, endedAt: endedAt, nextStart: nextStart)
+    return .hold
+  }
+
+  /// The question's answer for a held part: Tentar de novo (`retry`) or Não salvar.
+  public mutating func answerPart(retry: Bool) -> FollowPartEffect? {
+    guard let p = heldPart else { return nil }
+    if retry { return .retry(endedAt: p.endedAt, nextStart: p.nextStart) }
+    heldPart = nil
+    return .discardThenStart(nextStart: p.nextStart)
+  }
+
+  public mutating func partSaved() { heldPart = nil }
 
   /// The end still to carry out (relaunch, recovery, a retry after a failed save).
   public var pendingEnd: (save: Bool, endedAt: Date)? {
@@ -442,9 +527,12 @@ public struct FollowData: Codable, Equatable {
     FollowStop(stopWatch: true, tellPhone: true, keepCommands: true, endedAt: now, json: nil)
   }
 
-  /// "Encerrar agora?" is asked only while the followed day has sets left.
+  /// "Encerrar agora?" is asked only while sets are left: in the followed day, or the phone's set on screen when it
+  /// isn't done (an exercise added on the phone has no page here).
   public var encerrarAsks: Bool {
-    guard let v = current?.view else { return false }
+    guard let s = current else { return false }
+    let v = s.view
+    if let key = s.setKey, v.logs[key] == nil { return true }
     return v.pages.contains { v.logs[$0.key] == nil }
   }
 
@@ -478,6 +566,7 @@ public struct FollowData: Codable, Equatable {
     if case .ending(true, let at) = s.phase, !save {
       s.phase = .ending(save: false, endedAt: at)
       s.saveStarted = false
+      s.saveFailed = false
       current = s
       return .finish(save: false, endedAt: at)
     }

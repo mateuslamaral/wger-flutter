@@ -25,6 +25,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
@@ -345,7 +346,7 @@ class WatchCommandHandler {
     // instead of writing a second one. A row the link already knows stays.
     for (final MapEntry(:key, :value) in phoneRows.entries) {
       if (session.sets.containsKey(key) && await ledger.linkRow(session.sessionId, key) == null) {
-        await ledger.setLinkRow(session.sessionId, key, value, (now ?? DateTime.now)());
+        await ledger.setLinkRow(session.sessionId, key, value, (now ?? clock.now)());
       }
     }
     // Open before its kept and held commands are read, so the scan's sweep never moves one of them meanwhile.
@@ -419,7 +420,7 @@ class WatchCommandHandler {
       sequencer,
       WatchSetBook._(repo, ledger, session, serial, beforeNewRow),
       serial,
-      now ?? DateTime.now,
+      now ?? clock.now,
     );
     // A kept command that is already next (its gap filled before the app stopped) applies now.
     await serial.run(h._applyReady);
@@ -469,17 +470,36 @@ class WatchCommandHandler {
   /// takes its row, so the set stays one row; an [extra] set ("Adicionar série" on a set already done) is always a new
   /// row. A new row's id is minted and recorded as the set's row before the row is written (as for the watch's logs),
   /// so after a crash in between the next log of that set writes it under the same id. [log] gets the session's id.
-  /// The link's own storage failing never stops the phone's write: the set is then saved as without the link.
+  /// The link's own storage failing never stops the phone's write: the set is then saved as without the link. The
+  /// time of the call is noted as the session's latest phone save (the watch's end asks when one came after its tap).
   Future<void> phoneWrite(
     String setKey,
     Log log, {
     required bool extra,
     required Future<void> Function() add,
     required Future<void> Function() update,
-  }) => _serial.run(() async {
-    if (_closed) {
-      return log.id == null ? add() : update();
-    }
+  }) {
+    final savedAt = _now();
+    return _serial.run(() async {
+      if (_closed) {
+        return log.id == null ? add() : update();
+      }
+      await _phoneWrite(setKey, log, extra: extra, add: add, update: update);
+      try {
+        await _ledger.notePhoneSaved(session.sessionId, savedAt);
+      } catch (e) {
+        _logger.warning('watch link: phone save not noted (${e.runtimeType})');
+      }
+    });
+  }
+
+  Future<void> _phoneWrite(
+    String setKey,
+    Log log, {
+    required bool extra,
+    required Future<void> Function() add,
+    required Future<void> Function() update,
+  }) async {
     log.sessionId ??= session.sessionId;
     final inPlan = session.sets.containsKey(setKey);
     String? known;
@@ -514,7 +534,7 @@ class WatchCommandHandler {
       log.id = null; // a retry of the tap adds again, it never updates a row that isn't there
       rethrow;
     }
-  });
+  }
 
   Future<void> _recordRow(String setKey, String id) async {
     try {
@@ -630,9 +650,11 @@ class WatchCommandHandler {
       case WatchLinkOp.end:
         // The watch's end (Together): every earlier command of the session applied first (seq order). The phone's
         // workout ends at the watch's tap, unless a set was logged here after it: then the phone asks. Only this
-        // session and its account reach here, so it never ends another workout.
+        // session and its account reach here, so it never ends another workout. A set's date is when its form
+        // opened: the time it was saved decides.
         final at = c.loggedAt!;
-        if (_gym.phoneLoggedAfter(at)) {
+        if (await watchPhoneSavedAfter(_ledger, session.sessionId, at) ||
+            _gym.phoneLoggedAfter(at)) {
           _gym.askToEnd(session.sessionId);
         } else {
           await _gym.endWorkout(session.sessionId, at);
@@ -665,6 +687,17 @@ Future<bool> holdLateWatchCommand({
     return _keepLateEnd(paths, command);
   }
   return _holdForReview(ledger, paths, command, now);
+}
+
+/// Whether gym mode saved a set of [sessionId] through the link after [at] (the watch's end tap). Unknown (the
+/// ledger can't be read) counts as no.
+Future<bool> watchPhoneSavedAfter(WatchLedger ledger, String sessionId, DateTime at) async {
+  try {
+    return (await ledger.phoneSavedAt(sessionId))?.isAfter(at) ?? false;
+  } catch (e) {
+    _logger.warning('watch link: phone saves not read (${e.runtimeType})');
+    return false;
+  }
 }
 
 /// A late watch `end` is kept this long; one whose session never opens again on the phone (it was closed here) ages
@@ -719,6 +752,26 @@ Future<List<File>> _lateEndFiles(WatchPaths paths) async {
     await for (final e in paths.commands.list(followLinks: false))
       if (e is File && RegExp(r'^end-.+\.json$').hasMatch(p.basename(e.path))) e,
   ];
+}
+
+/// The late ends kept for sessions no handler runs (gym mode applies each to its stored workout session).
+Future<List<WatchLinkCommand>> keptWatchLateEnds(WatchPaths paths) async => [
+  for (final f in await _lateEndFiles(paths)) ?await _readLateEnd(paths, f),
+];
+
+/// The kept late [end] was applied: it goes, and its seq is done (a later copy of it is a replay, the
+/// sequence passes it if that session's handler opens again; earlier seqs still apply).
+Future<void> dropWatchLateEnd(
+  WatchLedger ledger,
+  WatchPaths paths,
+  WatchLinkCommand end,
+  DateTime now,
+) async {
+  await ledger.markLinkDone(end.sessionId, [end.seq!], end.owner, now);
+  final f = _lateEndFile(paths, end.sessionId);
+  if (await _readLateEnd(paths, f) case final kept? when kept.seq! <= end.seq!) {
+    await f.delete(); // not a newer end kept meanwhile
+  }
 }
 
 /// Late ends kept longer than [watchLateEndRetention] go: their session was closed on the phone for good.

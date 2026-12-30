@@ -73,7 +73,11 @@ struct RootView: View {
   var body: some View {
     NavigationStack {
       Group {
-        if m.followWaitScreen != nil {
+        if m.followHealthDenied {
+          HealthDeniedView()
+        } else if m.followHealthFailed {
+          HealthFailedView()
+        } else if m.followWaitScreen != nil {
           FollowWaitView()
         } else if m.followPrompt {
           FollowPromptView()

@@ -368,8 +368,9 @@ session.
     the phone shows them. Both changed at once → both end up with the phone's.
 22. (Part 2) Watch out of reach, reps changed on it, then the set logged on the phone → the Watch's change is never
     applied; the Watch shows the phone's logged values when it reconnects.
-23. Health permission off, then Encerrar and Salvar → the Watch leaves the summary (the save is discarded after two
-    tries) and the next workout starts normally.
+23. Health permission off, then Encerrar and Salvar → "Sem permissão do Saúde: o treino não foi salvo no Saúde", and
+    the next workout starts normally. With permission on but the save failing → "O Saúde não salvou o treino" with
+    Tentar de novo / Não salvar; nothing is discarded until a tap.
 
 ## Files
 - **Watch:**
@@ -469,10 +470,12 @@ always syncing and on the same exercise and on the same rep", "end in one, it sy
   never ends a newer workout (Começar treino after the end gets a new id) or another account's.
   - No phone set after `at`: the phone closes its workout as its end page's Salvar does (`datetimeEnd` = `at`), and
     the usual `end` goes back.
-  - A phone set after `at` (the user went on on the phone while apart): the phone asks instead ("O relógio encerrou o
-    treino. Encerrar aqui também?").
-  - A late `end` (gym mode not open, the app restarted) is kept on disk, out of Revisar, until that workout's handler
-    opens, then applied by the same rules; the logout wipe deletes it; it ages out after 2 days.
+  - A phone set **saved** after `at` (the user went on on the phone while apart): the phone asks instead ("O relógio
+    encerrou o treino. Encerrar aqui também?"). The time a set was saved counts, not when its form opened.
+  - A late `end` (gym mode not open, the app restarted) is applied to the stored workout when it arrives, with the
+    same check for later phone sets, and gym mode's restore doesn't bring that workout back. Only when the workout
+    isn't stored yet is it kept on disk, out of Revisar, until that workout's handler opens; the logout wipe deletes
+    it; 2 days are the last resort.
 - **Watch code:** `FollowData.encerrar(now:outstanding:)` returns `FollowStop(stopWatch: true, tellPhone: true,
   keepCommands: true, endedAt: tap, json:)`. The "left" mark and its Acompanhar exception are gone.
 
@@ -480,8 +483,8 @@ always syncing and on the same exercise and on the same rep", "end in one, it sy
 | Finding | Fix |
 |---|---|
 | 1 A failed Health save spoils the next workout | Watch alone: a failed save still clears the session (`finish` discards after a failure) |
-| 2 Stuck on the summary | A failing save is tried again, then discarded (`maxSaveTries` 2); "Não salvar" replaces a failing save; no HealthKit session → saved from the recorded start |
-| 3 Health twice after a crash | `saveStarted` is on disk before HealthKit finishes; a relaunch with it and no session clears without saving |
+| 2 Stuck on the summary | Second review: a failed save keeps the workout and asks ("O Saúde não salvou o treino": Tentar de novo / Não salvar); discarded alone only without Health permission, and said ("Sem permissão do Saúde"); nothing retries it by itself |
+| 3 Health twice after a crash | `saveStarted` is on disk before HealthKit finishes. Second review: one route (`FollowData.endRoute`) for every end: never a save without a session once one had started; recovery counts as running from its first `recover()`, and an end waits for it |
 | 4 Wrong end time after a crash | Contact is counted from the `live`'s `sentAt`, never its arrival |
 | 5 A seq reused after following again | `book.highestSeq` per session (2 days); `nextSeq` is above it |
 | 6 A reopened workout refused | A `live` built after the end is followed again |
@@ -489,7 +492,11 @@ always syncing and on the same exercise and on the same rep", "end in one, it sy
 | 8 Phone: no `live` after reopening | `_detach` clears `_lastLiveContent` |
 | The prompt stays after the phone answers | A fresh `live` closes it |
 | A led start lost while the summary shows | It waits its turn, as while ending |
-| A switch doesn't set `followSaving` | It does; a failed save of the old part discards it |
+| A switch doesn't set `followSaving` | It does. Second review: a failed save of the old part is kept and asked like an end (`heldPart`); the new part's Health workout starts after the answer, and its end waits for it |
+| (second review) A set's date is when its form opened | The phone compares the time a set was saved |
+| (second review) A late end lost if gym mode never reopens | Applied to the stored workout when it arrives |
+| (second review) A led start after the summary | Asks the phone for `status` (its `live`s may be too old) |
+| (second review) An added exercise's sets don't count as left | "Encerrar agora?" also asks while the phone's set on screen isn't done |
 
 ### Same set, same values (part 2: its own PR, after #28 is merged)
 What doesn't hold today, as the review found:
@@ -507,15 +514,29 @@ What part 2 does:
 - **The phone's numbers:** `live.draft` = `gymLogProvider`'s values with their set key, once the form has loaded its
   last values; RIR changes notify; the unit goes with them. `done` carries each logged set's values, and a set
   undone on the phone leaves `done` (the Watch drops it).
-- **Who wins: the phone, by a counter.** The phone keeps `draftRev`, raised on every change it accepts (its own or
-  the Watch's), sent in `live`. A Watch edit is `cmd draft` with `setKey`, `values` and the `draftRev` it was based
-  on; no seq, by message only, never queued or saved as a set; only for the set on screen and not yet done. The phone
-  applies it only if its `draftRev` is still that base, else drops it and its `live` corrects the Watch. Not
-  `sentAt`: clocks don't decide this.
-- **No flicker:** while the Crown turns, the Watch sends at most a few edits a second (the last one always). A `live`
-  whose `draftRev` doesn't yet include the Watch's pending edit doesn't overwrite it. "Ajustar" updates while open.
+- **Who wins: the phone, by a counter per set.** The phone keeps a `draftRev` for each set, raised **only by the
+  phone's own changes** to that set's values. `live` carries the shown set's `draftRev` and `draftEpoch` (a random id
+  made when the phone's link opens; a phone restart makes a new one, since the counters live in memory).
+- **A Watch edit:** `cmd draft` with `setKey`, `values`, the `draftEpoch`/`draftRev` it was based on and `edit` (the
+  Watch's own counter for that set, raised on every edit). No seq, by message only, never queued or saved as a set;
+  only for the set on screen and not yet done. The phone applies it when epoch and rev still match (the phone made no
+  change since) and the `edit` is newer than the last it applied; else it drops it. Watch edits don't raise
+  `draftRev`, so fast Crown turns based on the same rev all apply, in `edit` order; none is dropped.
+- **`live` says which Watch edit it includes:** `watchEdit`, the last `edit` the phone applied for that set. The
+  Watch keeps showing its own value while `watchEdit` is below its newest edit and the rev hasn't moved; a `live` that
+  moved the rev (a phone change) or the epoch (a phone restart) wins, and the Watch drops its unapplied edits.
+- **No reply to an edit** (the message failed, or no `live` came back): the Watch keeps its value and marks nothing;
+  when the phone is reachable again it sends `status`. If the answer's epoch and rev still match its base, the Watch
+  sends its newest edit again, once; otherwise the phone's values win. An edit is never queued for later.
+- **No flicker:** while the Crown turns, the Watch sends at most a few edits a second (the last one always). "Ajustar"
+  updates while open.
+- **`done` with values stays under 16 KiB:** `done` stays the keys (≤ 500); a separate `doneValues` carries values for
+  at most the 100 most recent sets (each ≤ ~70 bytes, so ≤ ~7 KiB). The encoder checks the whole `live` against
+  16 KiB and drops the oldest values first, never keys; both parsers keep the cap.
 - **Sets the copy lacks, added exercises:** the Watch shows the phone's set from `live` alone (`setKey`, `exercise`,
-  values) and can log it; an added exercise gets a set key from the phone.
+  values) and can log it. An exercise added on the phone gets keys of their own form, `x<id>:<n>` with `id` unique in
+  the session (never a server slot entry id), so they never match a set of the copy; keys go by id, never by
+  position, so adding one never shifts another set's key. Both parsers accept that form.
 - **Swipes:** a failed swipe, or reachability coming back, sends `status`; the phone's `live` puts the Watch on its
   set.
 - **Not reached at the start:** the phone keeps the context `live` current (Acompanhar needs it) and keeps answering

@@ -483,6 +483,50 @@ void main() {
         expect(gym.calls, ['end $_sid $_endAt']);
       });
 
+      test('a set saved on the phone after it asks, though its form opened before it', () async {
+        final endAt = DateTime.fromMillisecondsSinceEpoch(_endAt, isUtc: true);
+        var at = endAt.add(const Duration(minutes: 1));
+        final h = await WatchCommandHandler.open(
+          session: const WatchLinkSession(sessionId: _sid, owner: _owner, sets: _plan),
+          gym: gym,
+          repo: WorkoutLogRepository(db),
+          ledger: ledger,
+          paths: paths,
+          now: () => at,
+        );
+        // The form opened before the watch's tap; the set was saved after it.
+        final log = _plan['102:1']!.toLog(
+          sessionId: null,
+          values: const WatchLinkValues(reps: 8, weight: 60, rir: 2),
+          date: endAt.subtract(const Duration(minutes: 1)),
+        );
+        await h.phoneWrite(
+          '102:1',
+          log,
+          extra: false,
+          add: () => WorkoutLogRepository(db).addLocalDrift(log),
+          update: () => WorkoutLogRepository(db).updateLocalDrift(log),
+        );
+        at = endAt.add(const Duration(minutes: 2));
+        expect(await h.handle(_end(1)), [(1, WatchCommandOutcome.applied)]);
+        expect(gym.calls, ['ask $_sid']);
+      });
+
+      test("the watch's own sets, applied after its tap, never count as the phone's", () async {
+        final endAt = DateTime.fromMillisecondsSinceEpoch(_endAt, isUtc: true);
+        final h = await WatchCommandHandler.open(
+          session: const WatchLinkSession(sessionId: _sid, owner: _owner, sets: _plan),
+          gym: gym,
+          repo: WorkoutLogRepository(db),
+          ledger: ledger,
+          paths: paths,
+          now: () => endAt.add(const Duration(minutes: 1)),
+        );
+        await h.handle(_log(1, '102:1'));
+        await h.handle(_end(2));
+        expect(gym.calls, ['logged 102:1', 'end $_sid $_endAt']);
+      });
+
       test("another account's or another session's end never ends this workout", () async {
         final h = await open();
         await h.handle(_end(1, owner: '8@3f2a9c1e'));

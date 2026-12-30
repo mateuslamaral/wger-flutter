@@ -866,6 +866,39 @@
         }
       }
     },
+    "O Saúde não salvou o treino.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Health didn't save the workout."
+          }
+        }
+      }
+    },
+    "O treino não foi salvo no Saúde.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The workout wasn't saved to Health."
+          }
+        }
+      }
+    },
+    "OK": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OK"
+          }
+        }
+      }
+    },
     "Outro treino": {
       "extractionState": "manual",
       "localizations": {
@@ -1163,6 +1196,17 @@
         }
       }
     },
+    "Sem permissão do Saúde": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Health permission"
+          }
+        }
+      }
+    },
     "Sexta": {
       "extractionState": "manual",
       "localizations": {
@@ -1280,6 +1324,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Workout time"
+          }
+        }
+      }
+    },
+    "Tentar de novo": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try again"
           }
         }
       }

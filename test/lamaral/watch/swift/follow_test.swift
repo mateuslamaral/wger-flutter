@@ -36,7 +36,7 @@ struct FollowTests {
   static func main() {
     run("a led start starts HealthKit and waits; a second start brings it forward; the wait has a limit") {
       var f = FollowData()
-      check(f.ledStart(now: t0) == .startHealthKit, "first led start")
+      check(f.ledStart(now: t0) == .startHealthKit(askStatus: false), "first led start")
       check(f.isFollowing, "counts as following for start requests")
       check(f.ledStart(now: at(5)) == .bringForward, "a repeated start")
       check(f.waitScreen(now: at(10)) == .waiting, "waiting")
@@ -290,6 +290,9 @@ struct FollowTests {
       check(h.encerrarAsks, "one set left")
       _ = try h.log(SetValues(reps: 5, weight: nil, rir: nil), now: at(5), outstanding: [])
       check(!h.encerrarAsks, "none left: Encerrar ends at once")
+      var k = following(live(setKey: "108:1", done: copy.day(11)!.pages.map(\.key)))
+      _ = k.receive(live(sentAt: at(9), setKey: "901:1", done: copy.day(11)!.pages.map(\.key)), copy: copy, now: at(9))
+      check(k.encerrarAsks, "the only set left is in an exercise added on the phone")
     }
 
     run("\"Encerrar agora?\" stays through the phone's lives until it is answered") {
@@ -322,24 +325,54 @@ struct FollowTests {
       check(f.nextSeq(outstanding: []) == 3, "after the two sent before")
     }
 
-    run("a failing Health save is tried again, then discarded; Não salvar replaces it; a relaunch never saves twice") {
+    run("a failed Health save keeps the workout and asks; only missing permission discards it, and says so") {
       var f = following(live(done: ["101:1"]))
       _ = f.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(60)), now: at(60))
       f.saving()
       check(f.current!.saveStarted, "the save's start is recorded")
-      check(f.saveFailed() == .ignored && f.pendingEnd?.save == true && !f.current!.saveStarted, "tried again")
-      check(f.saveFailed() == .finish(save: false, endedAt: at(60)), "then discarded")
-      check(f.finished(ok: true) == false && f.current == nil, "ending clears")
+      check(f.saveFailed(denied: false) == .ignored, "nothing discarded alone")
+      check(f.current!.saveFailed && f.pendingEnd?.save == true && !f.current!.saveStarted, "kept, the question shows")
+      check(f.autoEnd == nil, "no check or relaunch retries it by itself")
+      check(f.retrySave() == .finish(save: true, endedAt: at(60)) && !f.current!.saveFailed, "Tentar de novo")
+      _ = f.saveFailed(denied: false)
+      check(f.endStopped(save: false) == .finish(save: false, endedAt: at(60)) && !f.current!.saveFailed, "Não salvar")
       var g = following(live(done: ["101:1"]))
-      _ = try g.encerrar(now: at(10), outstanding: [])
-      _ = g.endStopped(save: true)
-      _ = g.saveFailed()
-      check(g.endStopped(save: false) == .finish(save: false, endedAt: at(10)), "Não salvar while a save fails")
+      _ = g.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(60)), now: at(60))
+      check(g.saveFailed(denied: true) == .finish(save: false, endedAt: at(60)), "no permission: discarded")
+      check(g.healthDeniedNotice, "and the watch says so")
+    }
+
+    run("the end's route: HealthKit; wait while recovering; never a save without a session once one had started") {
+      var f = following(live(done: ["101:1"]))
+      _ = f.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(60)), now: at(60))
+      check(f.endRoute(hasSession: true, recovering: true) == .healthKit, "a session: HealthKit")
+      check(f.endRoute(hasSession: false, recovering: true) == .wait, "recovery may bring it back")
+      check(f.endRoute(hasSession: false, recovering: false) == .withoutSession, "never saved: from the recorded start")
+      f.saving()
+      check(f.endRoute(hasSession: false, recovering: false) == .clear, "a save had started: never again")
       var h = following(live(done: ["101:1"]))
       _ = h.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(60)), now: at(60))
       h.saving()
       check(FollowRecovery.decide(h, hkRecovered: false, system: false, afterGrace: true) == .clearEnded,
-            "saved before the crash: cleared, not saved again")
+            "recovery agrees: cleared, not saved again")
+      var d = following()
+      _ = d.end(LinkEnd(sessionId: sidA, save: false, endedAt: at(60)), now: at(60))
+      check(d.endRoute(hasSession: false, recovering: false) == .clear, "a discard without a session: nothing to do")
+    }
+
+    run("a switch whose old part fails to save keeps it and asks; the new part's end waits for the answer") {
+      var f = following()
+      check(f.partSaveFailed(start: at(-600), endedAt: at(30), nextStart: at(35), denied: false) == .hold, "kept")
+      check(f.heldPart == FollowHeldPart(start: at(-600), endedAt: at(30), nextStart: at(35)), "asked")
+      _ = f.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(60)), now: at(60))
+      check(f.endRoute(hasSession: true, recovering: false) == .wait && f.autoEnd == nil,
+            "the current end waits: the session is still the old part's")
+      check(f.answerPart(retry: true) == .retry(endedAt: at(30), nextStart: at(35)) && f.heldPart != nil, "Tentar de novo")
+      check(f.answerPart(retry: false) == .discardThenStart(nextStart: at(35)) && f.heldPart == nil, "Não salvar")
+      var g = following()
+      check(g.partSaveFailed(start: at(0), endedAt: at(30), nextStart: at(35), denied: true)
+            == .discardThenStart(nextStart: at(35)) && g.heldPart == nil && g.healthDeniedNotice,
+            "no permission: discarded, and said")
     }
 
     run("a wipe while waiting ends the led start's session; a led start during the summary waits its turn") {
@@ -351,6 +384,9 @@ struct FollowTests {
       check(g.ledStart(now: at(11)) == .waitTurn, "the summary shows: the start waits")
       _ = g.endStopped(save: true)
       check(g.finished(ok: true), "then runs")
+      check(g.ledStart(now: at(40), waited: true) == .startHealthKit(askStatus: true), "and asks the phone for status")
+      var h = FollowData()
+      check(h.ledStart(now: at(0)) == .startHealthKit(askStatus: false), "a fresh start uses the phone's live")
     }
 
     run("an answer from the phone closes the 20 min question") {

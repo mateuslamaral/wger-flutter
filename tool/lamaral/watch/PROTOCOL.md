@@ -280,12 +280,15 @@ context keys and the chip), so with it off gym mode never reaches the watch; at 
   page done with that row, dated by its `at`, and gym mode moves on when it shows that set; `skipRest` /
   `addRest` act as gym mode's own Pular / +30 s; `select` opens that set; `pause` stays on the watch.
 - **The watch's `end`** (Encerrar, step 4 revision 4): sequenced like `log`, so it applies after every earlier
-  command, and only for the open link session and its owner. With no phone set dated after its `at`, the phone
+  command, and only for the open link session and its owner. With no phone set saved after its `at` (the time the phone saved it, kept in the ledger, not when its form opened), the phone
   closes the workout as its end page's Salvar does (`datetimeEnd` = `at`, never before the start; the end page's
   feeling and comment kept) and leaves gym mode; the usual `end` goes back. With a later phone set it asks instead
   ("O relógio encerrou o treino. Encerrar aqui também?"; Encerrar ends it at that tap). A late `end` (no open handler)
-  is kept as `commands/end-<sid>.json`, never in Revisar, applied when that session's handler opens; the logout wipe
-  deletes it and the import scan drops it after 2 days. Closing the link clears what it last sent, so the same
+  is kept as `commands/end-<sid>.json`, never in Revisar, and applied at once to the stored workout session by the
+  same rules (`datetimeEnd` = `at`, never before its start; a row the phone already ended stays; gym mode's saved
+  progress of that workout is dropped, so it doesn't come back as running). Only while the row isn't stored yet (or
+  gym mode still holds that workout) is it kept until that session's handler opens; the logout wipe deletes it and
+  the import scan drops it after 2 days, the last resort. Closing the link clears what it last sent, so the same
   session reopened sends its `live` again.
 - **The phone's own sets** are written on the same queue as the watch's commands (`phoneWrite`, 80_watch
   `link-write`): a set logged on both devices is one row, the later values win. "Adicionar série" on a set already
@@ -330,13 +333,16 @@ reason, is `tool/lamaral/watch/FOLLOW-PLAN.md` (revision 3).
   reachable, without a seq. Registrar hides while the phone shows no set.
 - **End:** the phone's `end` (the followed id only), the 60 min timeout or the prompt's Salvar/Descartar put the
   session in `ending` until HealthKit saved or discarded it; nothing else saves meanwhile, and a led start waits its
-  turn. A failing save is tried again, then discarded; "Não salvar" replaces it. With no HealthKit session it is
-  saved from its start without heart rate, unless a save had already started (recorded first in `follow.json`):
-  then it finished before a crash and nothing is saved again. After a saved part, following the same session again starts
+  turn. A failed save keeps the workout and asks ("O Saúde não salvou o treino": Tentar de novo / Não salvar); only
+  without Health permission is it discarded alone, and the watch says so. The same holds for the old part of a
+  session switch, whose answer comes before the new part's Health workout starts. With no HealthKit session (and
+  recovery done) it is saved from its start without heart rate, never once a save had started (recorded first in
+  `follow.json`): then it finished before a crash. After a saved part, following the same session again starts
   the Health workout where that part ended.
 - **Timers:** 20 min without contact or use: `status` to the phone; no answer (or not reachable) shows "Treino no
   iPhone terminou?" (Salvar, Descartar, Continuar). 60 min: saved, ending at the later of last contact and last use.
-- **Encerrar on the watch** ends the workout on both (Mateus): asked ("Encerrar agora?") only while sets are left,
+- **Encerrar on the watch** ends the workout on both (Mateus): asked ("Encerrar agora?") only while sets are left
+  (the day's, or the phone's set on screen, which may be in an exercise added on the phone),
   and it stays until answered. The HealthKit session stops at the tap and the summary is the one Health choice. The
   phone gets `cmd end` with the next seq, after every waiting set. One plan (`FollowData.encerrar`) decides this.
 - **Wipe:** during "Aguardando o iPhone" it ends the led start's HealthKit session. A full wipe discards the followed

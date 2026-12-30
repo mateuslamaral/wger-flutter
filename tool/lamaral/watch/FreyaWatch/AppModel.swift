@@ -493,15 +493,22 @@ final class AppModel: ObservableObject {
   private static let statusJSON = (try? LinkMessage.status.json()) ?? ""
 
   /// `handle(_ workoutConfiguration:)` with the led marker (gym mode's start, `locationType = .unknown`).
-  func ledStart() {
+  func ledStart(waited: Bool = false) {
     guard !demo else { return }
     if session != nil { Log.code("start.led.own"); return }  // the watch's own workout stays
-    switch follow.ledStart(now: now) {
-    case .startHealthKit:
+    switch follow.ledStart(now: now, waited: waited) {
+    case .startHealthKit(let askStatus):
       workout.startWaiting(at: now)
       RestAlert.requestAuthorization()
       persistFollow()
       if let l = contextLiveFromStore() ?? contextLive { _ = receiveLink(.live(l)) }
+      if askStatus {
+        // It waited behind a save or the summary: the phone's `live`s may be too old to start from.
+        wc.sendLink(Self.statusJSON) { [weak self] reply in
+          guard let self, let r = reply, let m = try? LinkMessage.parse(r) else { return }
+          _ = self.receiveLink(m)
+        }
+      }
       followTick()
     case .bringForward:
       Log.code("start.led.following")
@@ -578,13 +585,21 @@ final class AppModel: ObservableObject {
       followTick()
     case .switched(let saveOld, let oldEnd, let start):
       cancelRest()
+      let oldStart = workout.startDate ?? oldEnd
       followSaving = true  // one save at a time: no end runs while the old part is saved
       Task {
         let ok = await workout.finishReporting(save: saveOld, end: oldEnd)
-        if !ok { await workout.finishReporting(save: false, end: oldEnd) }  // never keeps the old builder
         followSaving = false
-        workout.start(at: start)
-        scheduleFollowRest()
+        if ok {
+          workout.start(at: start)
+          scheduleFollowRest()
+        } else {
+          // Kept and asked, like a failed end; discarded alone only without Health permission.
+          let e = follow.partSaveFailed(start: oldStart, endedAt: oldEnd, nextStart: start,
+                                        denied: workout.sharingDenied)
+          persistFollow()
+          await runPart(e)
+        }
       }
     case .accepted(let tap, _):
       if let tap { play(tap) }
@@ -690,6 +705,66 @@ final class AppModel: ObservableObject {
     if let json = plan.json { sendFollowCommand(json) }
   }
 
+  /// "O Saúde não salvou o treino": the end's question, or a switch's old part.
+  var followHealthFailed: Bool { session == nil && (follow.heldPart != nil || follow.current?.saveFailed == true) }
+  var followHealthDenied: Bool { session == nil && follow.healthDeniedNotice }
+
+  /// Tentar de novo (`retry`) or Não salvar on "O Saúde não salvou o treino".
+  func answerHealthFailed(retry: Bool) {
+    guard !followSaving else { return }
+    if follow.heldPart != nil {
+      guard let e = follow.answerPart(retry: retry) else { return }
+      persistFollow()
+      Task { await runPart(e) }
+      return
+    }
+    runFollowEnd(retry ? follow.retrySave() : follow.endStopped(save: false))
+    persistFollow()
+  }
+
+  func dismissHealthDenied() {
+    follow.healthDeniedNotice = false
+    persistFollow()
+  }
+
+  /// A switch's old part: saved again, or discarded, then the new part's Health workout starts.
+  private func runPart(_ e: FollowPartEffect) async {
+    switch e {
+    case .hold:
+      break
+    case .retry(let end, let next):
+      followSaving = true
+      var ok: Bool
+      if workout.hasSession {
+        ok = await workout.finishReporting(save: true, end: end)
+      } else if let p = follow.heldPart {
+        ok = await workout.saveWithoutSession(start: p.start, end: end)
+      } else {
+        ok = true
+      }
+      followSaving = false
+      if ok {
+        follow.partSaved()
+        persistFollow()
+        workout.start(at: next)
+        scheduleFollowRest()
+      } else if workout.sharingDenied, let p = follow.heldPart {
+        _ = follow.answerPart(retry: false)
+        follow.healthDeniedNotice = true
+        persistFollow()
+        await runPart(.discardThenStart(nextStart: p.nextStart))
+      }
+    case .discardThenStart(let next):
+      followSaving = true
+      if workout.hasSession { _ = await workout.finishReporting(save: false, end: next) }
+      followSaving = false
+      follow.partSaved()
+      persistFollow()
+      workout.start(at: next)
+      scheduleFollowRest()
+    }
+  }
+
   /// The prompt "Treino no iPhone terminou?": Salvar, Descartar, or Continuar (nil).
   func answerPrompt(save: Bool?) {
     guard let s = follow.current else { return }
@@ -714,22 +789,24 @@ final class AppModel: ObservableObject {
     }
   }
 
-  /// Saves or discards the followed Health workout once; `ending` stays until it succeeded. A failing save is tried
-  /// again, then discarded (`FollowData.saveFailed`). With no HealthKit session (and no recovery running) it saves
-  /// from the recorded start, unless a save had already started (then it finished before a crash).
-  private func performFollowEnd(save: Bool, endedAt: Date) {
+  /// Saves or discards the followed Health workout once; `ending` stays until it succeeded. A failed save keeps it
+  /// and asks (`FollowData.saveFailed`). The route (`FollowData.endRoute`) decides the rest: recovery still running
+  /// waits; with no HealthKit session it saves from the recorded start, never once a save had started.
+  /// `recovering`: recovery itself passes false once it has decided.
+  private func performFollowEnd(save: Bool, endedAt: Date, recovering: Bool? = nil) {
     guard !demo, !followSaving else { return }
     cancelRest()
-    // Recovery may still bring the HealthKit session back: it runs the end itself.
-    guard workout.hasSession || !recovering else { return }
+    let route = follow.endRoute(hasSession: workout.hasSession, recovering: recovering ?? self.recovering)
+    if route == .wait { return }
+    if route == .clear { return followDone(ok: true) }
     followSaving = true
     follow.saving()
     persistFollow()  // the save's start is on disk before HealthKit finishes it
     Task {
       let ok: Bool
-      if workout.hasSession {
+      if route == .healthKit {
         ok = await workout.finishReporting(save: save, end: endedAt)
-      } else if let start = follow.current?.healthStart, save {
+      } else if let start = follow.current?.healthStart {
         ok = await workout.saveWithoutSession(start: start, end: endedAt)
       } else {
         ok = true
@@ -741,30 +818,33 @@ final class AppModel: ObservableObject {
   private func followDone(ok: Bool) {
     followSaving = false
     guard ok else {
-      let e = follow.saveFailed()
+      let e = follow.saveFailed(denied: workout.sharingDenied)
       persistFollow()
       runFollowEnd(e)
       return
     }
     let startNext = follow.finished(ok: true)
     persistFollow()
-    if startNext { ledStart() }
+    if startNext { ledStart(waited: true) }
   }
 
   /// At launch and from `handleActiveWorkoutRecovery()` while following (or waiting).
   private func recoverFollow(system: Bool) async {
+    // Recovering from the very first `recover()`: no end runs without a session meanwhile (it could save twice).
+    guard !recovering else { return }
+    recovering = true
     var action = FollowRecovery.decide(follow, hkRecovered: await workout.recover(), system: system, afterGrace: false)
     if action == .waitGrace {
-      guard !recovering else { return }
-      recovering = true
-      defer { recovering = false }
       try? await Task.sleep(nanoseconds: UInt64(Recovery.grace * 1_000_000_000))
       action = FollowRecovery.decide(follow, hkRecovered: await workout.recover(), system: false, afterGrace: true)
     }
+    recovering = false
     switch action {
     case .resume:
-      if let p = follow.pendingEnd {
-        performFollowEnd(save: p.save, endedAt: p.endedAt)
+      if follow.heldPart != nil {
+        break  // the recovered session is the held old part: it waits for the question's answer
+      } else if let p = follow.autoEnd {
+        performFollowEnd(save: p.save, endedAt: p.endedAt, recovering: false)
       } else if let s = follow.current, s.isActive {
         workout.beginCollection(at: s.healthStart)  // a no-op when the builder already had its start
         scheduleFollowRest()
@@ -773,7 +853,7 @@ final class AppModel: ObservableObject {
       workout.start(at: at)
       scheduleFollowRest()
     case .endWithoutSession(let save, let at):
-      performFollowEnd(save: save, endedAt: at)
+      if follow.autoEnd != nil { performFollowEnd(save: save, endedAt: at, recovering: false) }
     case .clearEnded:
       followDone(ok: true)
     case .waitGrace, .nothing:
@@ -801,7 +881,7 @@ final class AppModel: ObservableObject {
 
   private func followCheck() {
     if session == nil, follow.waitScreen(now: now) == .giveUp { return stopWaitingForPhone() }
-    if let p = follow.pendingEnd, !followSaving, !recovering { performFollowEnd(save: p.save, endedAt: p.endedAt) }
+    if let p = follow.autoEnd, !followSaving { performFollowEnd(save: p.save, endedAt: p.endedAt) }
     switch follow.timeout(now: now, reachable: wc.reachable) {
     case .askStatus:
       follow.askedStatus(now: now)
