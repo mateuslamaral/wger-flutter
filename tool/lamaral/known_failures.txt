@@ -43,6 +43,10 @@ test/features/measurements/widgets/entries_test.dart::A calculated category is m
 # calculationUnknown → "… newer version of Freya …"
 test/features/measurements/widgets/forms/category_test.dart::MeasurementCategoryForm calculations a calculation from a newer server is shown but not editable::expect=set up in a newer version of wger
 #
+# 20_hooks h14-config: the routine editor no longer sends back the `config` it loaded (it could wipe a newer Freya block).
+# test/lamaral/gym_ui/progression/progression_test.dart covers what is sent now.
+test/features/routines/providers/routines_repository_test.dart::Slot entries, REST editSlotEntryServer PATCHes /slot-entry/<id>/::expect='config': null
+#
 # 90_gym_ui pages: Freya's log and rest pages replace upstream's LogPage/TimerWidget in gym mode, so upstream's gym-mode
 # widget tests no longer find upstream's widgets. test/lamaral/gym_ui covers saving, moving on, resting and the end; not
 # covered there yet: swiping back to edit or add a set, the menu opening a done set, a first swipe without exercise pages.
