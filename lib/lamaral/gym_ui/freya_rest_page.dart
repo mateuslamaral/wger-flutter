@@ -32,10 +32,16 @@ import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/features/routines/widgets/gym_mode/elapsed_time.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/lamaral/feature_roster.dart';
+import 'package:wger/lamaral/gym_ui/progression/target_card.dart';
+import 'package:wger/lamaral/gym_ui/progression/target_rows.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 
 import 'freya_gym.dart';
+
+/// The ring's size next to the card "daqui pra frente": the usual one, and the smallest.
+const _ringWithCard = 230.0;
+const _smallestRing = 140.0;
 
 class FreyaRestPage extends ConsumerStatefulWidget {
   const FreyaRestPage(this.controller, this.slotKey, {super.key});
@@ -53,6 +59,18 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
 
   /// As upstream: the end the alert was played for, so each rest (also an extended one) alerts once.
   DateTime? _alertedFor;
+
+  /// The cards under the ring, and how tall they were drawn: the ring takes what they leave.
+  final _cards = GlobalKey();
+  double _cardsHeight = 0;
+  bool _targetFirst = false;
+
+  void _measureCards() {
+    final height = _cards.currentContext?.size?.height;
+    if (mounted && height != null && (height - _cardsHeight).abs() > 0.5) {
+      setState(() => _cardsHeight = height);
+    }
+  }
 
   @override
   void initState() {
@@ -140,10 +158,14 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
     final screen = MediaQuery.sizeOf(context);
     // With large text the ring gives up height so the "A seguir" card stays above the buttons.
     final bigTextRing = MediaQuery.textScalerOf(context).scale(17) > 17 * 1.35;
-    final size = bigTextRing
+    final targets = ref.watch(freyaTargetRowsProvider(widget.slotKey)).value ?? const [];
+    final fullSize = bigTextRing
         ? math.min(screen.width - 120, screen.height * 0.3)
         : math.min(300.0 * (1 + (textScale - 1) * 0.35), screen.width - 56);
-    final ring = Semantics(
+    if (targets.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _measureCards());
+    }
+    Widget ringOf(double size) => Semantics(
       label: over ? 'Descanso terminado' : 'Descanso, faltam $timeText',
       excludeSemantics: true,
       child: SizedBox.square(
@@ -216,35 +238,69 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
             child: LayoutBuilder(
               builder: (context, box) {
                 // Ring and card share the free height: 40 % of what is left above the ring, the rest below the card
-                // (the card's height is estimated from the text size).
-                final cardEstimate = 190 * textScale;
-                final topGap = math.max(12.0, (box.maxHeight - size - 32 - cardEstimate) * 0.4);
-                return SingleChildScrollView(
-                  child: Stack(
-                    children: [
-                      // The rune pattern spans the page width behind the ring only.
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        top: 0,
-                        height: topGap + size + 24,
-                        child: FreyaRunePattern(
-                          focus: Offset(box.maxWidth / 2, topGap + size / 2),
-                          radius: size / 2,
-                        ),
-                      ),
-                      Padding(
-                        padding: EdgeInsets.fromLTRB(20, topGap, 20, 16),
-                        child: Column(
-                          children: [
-                            Center(child: ring),
-                            const SizedBox(height: 32),
-                            _UpNextCard(widget.slotKey),
-                          ],
-                        ),
-                      ),
-                    ],
+                // (alone, the card's height is estimated from the text size).
+                final hasTargets = targets.isNotEmpty;
+                final cards = hasTargets ? _cardsHeight : 190 * textScale;
+                final gap = hasTargets ? 20.0 : 32.0;
+                // With the card "daqui pra frente" the ring shrinks until both cards show; where even that isn't
+                // enough (a small iPhone, large text) that card goes first.
+                final left = box.maxHeight - 12 - gap - cards - 16;
+                final wanted = hasTargets ? left.clamp(_smallestRing, _ringWithCard) : fullSize;
+                // It stays first once it was, so no button moves away under a finger.
+                _targetFirst = hasTargets && (_targetFirst || left < _smallestRing);
+                final upNext = _UpNextCard(widget.slotKey, targets, key: const ValueKey('next'));
+                final targetCard = FreyaTargetCard(
+                  widget.slotKey,
+                  key: const ValueKey('target'),
+                  padding: EdgeInsets.only(
+                    top: _targetFirst ? 0 : 14,
+                    bottom: _targetFirst ? 14 : 0,
                   ),
+                );
+                return TweenAnimationBuilder<double>(
+                  tween: Tween(end: math.min(wanted, fullSize)),
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 250),
+                  curve: Curves.easeOut,
+                  builder: (context, size, _) {
+                    final topGap = math.max(
+                      12.0,
+                      (box.maxHeight - size - gap - cards) * 0.4,
+                    );
+                    return SingleChildScrollView(
+                      child: Stack(
+                        children: [
+                          // The rune pattern spans the page width behind the ring only.
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            top: 0,
+                            height: topGap + size + 24,
+                            child: FreyaRunePattern(
+                              focus: Offset(box.maxWidth / 2, topGap + size / 2),
+                              radius: size / 2,
+                            ),
+                          ),
+                          Padding(
+                            padding: EdgeInsets.fromLTRB(20, topGap, 20, 16),
+                            child: Column(
+                              children: [
+                                Center(child: ringOf(size)),
+                                SizedBox(height: gap),
+                                Column(
+                                  key: _cards,
+                                  children: _targetFirst
+                                      ? [targetCard, upNext]
+                                      : [upNext, targetCard],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
                 );
               },
             ),
@@ -302,9 +358,12 @@ class _RuledCaption extends StatelessWidget {
 
 /// "A seguir": the set after this rest, as a chamfered card. Nothing after the day's last set.
 class _UpNextCard extends ConsumerWidget {
-  const _UpNextCard(this.slotKey);
+  const _UpNextCard(this.slotKey, this.targets, {super.key});
 
   final String slotKey;
+
+  /// The rows of the card "daqui pra frente" under it.
+  final List<FreyaTargetRow> targets;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -340,13 +399,27 @@ class _UpNextCard extends ConsumerWidget {
     );
     final rule = Container(width: 1, color: c.edge);
 
-    Widget stat(String label, String value) => Column(
+    // Its target was just changed on the card below
+    final isNew = targets.whereType<FreyaTakenRow>().any(
+      (r) => r.set.slotEntryId == data.slotEntryId && r.set.exerciseId == data.exerciseId,
+    );
+
+    Widget stat(String label, String value, {bool isNew = false}) => Column(
       children: [
         Text(label.toUpperCase(), style: caption, textAlign: TextAlign.center),
         const SizedBox(height: 4),
         FittedBox(
           fit: BoxFit.scaleDown,
-          child: Text(value, style: freyaNumberStyle(30, color: c.label)),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (isNew) ...[
+                Icon(Icons.check_rounded, size: 26, color: c.success),
+                const SizedBox(width: 6),
+              ],
+              Text(value, style: freyaNumberStyle(30, color: c.label)),
+            ],
+          ),
         ),
       ],
     );
@@ -355,7 +428,7 @@ class _UpNextCard extends ConsumerWidget {
       i18n.set,
       total == null ? '${next.setIndex + 1}' : '${next.setIndex + 1}/$total',
     );
-    final targetStat = stat('Meta', setText);
+    final targetStat = stat('Meta', setText, isNew: isNew);
 
     return Semantics(
       container: true,
@@ -406,7 +479,13 @@ class _UpNextCard extends ConsumerWidget {
                 children: [
                   Expanded(flex: 2, child: setStat),
                   rule,
-                  Expanded(flex: 3, child: targetStat),
+                  Expanded(
+                    flex: 3,
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: targetStat,
+                    ),
+                  ),
                 ],
               ),
             ),

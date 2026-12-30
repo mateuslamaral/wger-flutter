@@ -39,6 +39,7 @@ import 'package:wger/features/routines/validators.dart';
 import 'package:wger/features/routines/widgets/gym_mode/log_page.dart' show LogsPlatesWidget;
 import 'package:wger/features/routines/widgets/gym_mode/navigation.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
+import 'package:wger/lamaral/gym_ui/progression/target_card.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 
@@ -186,6 +187,8 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
               children: [
+                // Without rest screens: about the set before this one
+                FreyaTargetCard(widget.slotKey, padding: const EdgeInsets.only(bottom: 20)),
                 // The header is already display-sized: past 1.6x it would push the steppers below the fold
                 // (accessibility audit A-004). The steppers themselves scale fully.
                 MediaQuery.withClampedTextScaling(maxScaleFactor: 1.6, child: header),

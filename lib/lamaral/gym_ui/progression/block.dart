@@ -133,15 +133,20 @@ class ProgressionBlock {
     'v': _version,
     'exercise': plan.exerciseId,
     'start_reps': startReps,
-    'weight_unit': switch (plan.weightUnitId) {
-      WEIGHT_UNIT_KG => 'kg',
-      WEIGHT_UNIT_LB => 'lb',
-      final id => id,
-    },
-    'rep_unit': plan.repUnitId == REP_UNIT_REPETITIONS_ID ? 'reps' : plan.repUnitId,
+    'weight_unit': _weightUnit(plan),
+    'rep_unit': _repUnit(plan),
     'edited': const <String, dynamic>{},
     'changes': const <Object?>[],
   });
+
+  static Object _weightUnit(PlanEntry plan) => switch (plan.weightUnitId) {
+    WEIGHT_UNIT_KG => 'kg',
+    WEIGHT_UNIT_LB => 'lb',
+    final id => id,
+  };
+
+  static Object _repUnit(PlanEntry plan) =>
+      plan.repUnitId == REP_UNIT_REPETITIONS_ID ? 'reps' : plan.repUnitId;
 
   /// The block in a slot entry's [config]; null when there is none or it belongs to [exercise]'s predecessor. Check
   /// [tooNew] first.
@@ -266,10 +271,29 @@ class ProgressionBlock {
     );
   }
 
-  /// The start reps to keep for [plan]. A copied routine's stay as they are until its first own change.
-  num? startToStore(PlanEntry plan, {required bool settled}) {
-    final copied = changes.isNotEmpty && changes.every((c) => c.routine != plan.routineId);
-    return copied ? startReps : _startFor(plan, settled: settled);
+  /// This block with what follows the plan: the start reps and the units. A copied routine's stays as it is until its
+  /// first own change.
+  ProgressionBlock following(PlanEntry plan, {required bool settled}) {
+    if (changes.isNotEmpty && changes.every((c) => c.routine != plan.routineId)) {
+      return this;
+    }
+    final start = _startFor(plan, settled: settled);
+    final block = freyaSameNumber(start, startReps) ? this : withValue('start_reps', start);
+    return block.withUnitsOf(plan);
+  }
+
+  /// The units are the plan's, also when they were changed there later. The numbers are never converted.
+  ProgressionBlock withUnitsOf(PlanEntry plan) {
+    var block = this;
+    for (final (key, unit) in [
+      if (plan.unitKnown) ('weight_unit', _weightUnit(plan)),
+      ('rep_unit', _repUnit(plan)),
+    ]) {
+      if (block.json[key] != null && block.json[key] != unit) {
+        block = block.withValue(key, unit);
+      }
+    }
+    return block;
   }
 
   num? _startFor(PlanEntry plan, {required bool settled}) {

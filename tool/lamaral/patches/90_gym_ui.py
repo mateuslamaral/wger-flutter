@@ -293,3 +293,33 @@ replace(TABS,
 replace(TABS, "        labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,\n",
         "        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow, // lamaral:gym_ui:tab-names\n",
         'lamaral:gym_ui:tab-names')
+
+# U10 — a running workout follows the plan's targets ("daqui pra frente", a change made elsewhere, a fresh load), keeping
+# what was already typed (lib/lamaral/gym_ui/progression/gym_targets.dart).
+STATE = 'lib/features/routines/providers/gym_state_notifier.dart'
+insert_after(GYM, "import 'package:wger/lamaral/gym_ui/freya_gym.dart'; // lamaral:gym_ui:import\n",
+             "import 'package:wger/lamaral/gym_ui/progression/gym_targets.dart'; // lamaral:gym_ui:targets-import\n",
+             'lamaral:gym_ui:targets-import')
+insert_before(GYM, "    ref.listen(gymStateProvider.select((s) => s.currentPage), (_, page) {\n",
+              "    freyaFollowPlan(ref); // lamaral:gym_ui:targets\n",
+              'lamaral:gym_ui:targets')
+insert_after(STATE, "import 'package:wger/features/routines/validators.dart';\n",
+             "import 'package:wger/lamaral/gym_ui/progression/gym_targets.dart'; // lamaral:gym_ui:targets-state-import\n",
+             'lamaral:gym_ui:targets-state-import')
+insert_before(STATE, "  void clear() {\n    _logger.fine('Clearing state');\n",
+              "  // lamaral:gym_ui:targets-state the targets of [plan], also in the open form\n"
+              "  void freyaTakeTargets(Routine plan) {\n"
+              "    if (!state.isInitialized || state.routine.id != plan.id) {\n"
+              "      return;\n"
+              "    }\n"
+              "    freyaCopyTargets(plan, state);\n"
+              "    state = state.copyWith(pages: [...state.pages]);\n"
+              "    final draft = freyaDraftWithTarget(\n"
+              "      state.getSlotEntryPageByIndex(),\n"
+              "      ref.read(gymLogProvider),\n"
+              "    );\n"
+              "    if (draft != null) {\n"
+              "      ref.read(gymLogProvider.notifier).editLog(draft);\n"
+              "    }\n"
+              "  }\n\n",
+              'lamaral:gym_ui:targets-state')

@@ -247,11 +247,20 @@ class FreyaPrimaryButton extends StatelessWidget {
 
 /// The secondary action: dark, flat, a faint edge.
 class FreyaSecondaryButton extends StatelessWidget {
-  const FreyaSecondaryButton({super.key, required this.onPressed, required this.label, this.icon});
+  const FreyaSecondaryButton({
+    super.key,
+    required this.onPressed,
+    required this.label,
+    this.icon,
+    this.compact = false,
+  });
 
   final VoidCallback? onPressed;
   final String label;
   final IconData? icon;
+
+  /// Smaller text, for a sentence inside a card.
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -263,7 +272,7 @@ class FreyaSecondaryButton extends StatelessWidget {
         ).textTheme.labelLarge!.copyWith(
           color: fg,
           fontWeight: FontWeight.w700,
-          fontSize: freyaButtonTextSize,
+          fontSize: compact ? 17 : freyaButtonTextSize,
         );
     return Semantics(
       button: true,
@@ -280,7 +289,7 @@ class FreyaSecondaryButton extends StatelessWidget {
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 56),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              padding: EdgeInsets.symmetric(horizontal: compact ? 6 : 16, vertical: 12),
               child: Center(
                 child: _Label(label: label, icon: icon, style: text, color: fg),
               ),

@@ -53,8 +53,13 @@ ProgressionBlock block(List<ProgressionChange> changes, {num? start = 8, Json ex
       ...extra,
     });
 
-PlanEntry plan({num reps = 12, num weight = 40}) =>
-    PlanEntry.of(SlotEntry.fromJson(entryJson(reps: reps, weight: weight)), 7);
+PlanEntry plan({num reps = 12, num weight = 40, int? weightUnit = 1, int repUnit = 1}) =>
+    PlanEntry.of(
+      SlotEntry.fromJson(
+        entryJson(reps: reps, weight: weight, weightUnit: weightUnit, repUnit: repUnit),
+      ),
+      7,
+    );
 
 List<String> ids(Iterable<ProgressionChange> changes) => [for (final c in changes) c.id];
 
@@ -419,15 +424,15 @@ void main() {
       expect(high.historyFor(plan(reps: 8)).startReps, 8);
       expect(high.historyFor(plan(reps: 8, weight: 42.5)).startReps, 8);
       expect(high.historyFor(plan(reps: 8), settled: false).startReps, 12);
-      expect(high.startToStore(plan(reps: 8), settled: true), 8);
-      expect(high.startToStore(plan(reps: 8), settled: false), 12);
+      expect(high.following(plan(reps: 8), settled: true).startReps, 8);
+      expect(high.following(plan(reps: 8), settled: false).startReps, 12);
       expect(block([], start: 12).historyFor(plan(reps: 8)).startReps, 8);
     });
 
     test('a copied routine: the lower start counts for the offer, and is not stored', () {
       final copy = block([change('a', 1, routine: 3)], start: 12);
       expect(copy.historyFor(plan(reps: 8)).startReps, 8);
-      expect(copy.startToStore(plan(reps: 8), settled: true), 12);
+      expect(copy.following(plan(reps: 8), settled: true).startReps, 12);
     });
 
     test('a plan without reps is no edit', () {
@@ -452,6 +457,41 @@ void main() {
       final h = c.historyFor(plan(weight: 42.5));
       expect(ids(h.changes), ['b']);
       expect(h.startReps, 8);
+    });
+  });
+
+  group("the units are the plan's", () {
+    final kg = block([change('a', 1)], extra: {'weight_unit': 'kg', 'rep_unit': 'reps'});
+
+    test('changed there: they follow, stamped, and no number is converted', () {
+      final now = kg.following(plan(weight: 42.5, weightUnit: 2, repUnit: 3), settled: true);
+      expect((now.json['weight_unit'], now.json['rep_unit']), ('lb', 3));
+      expect((now.json['edited'] as Map).keys, containsAll(['weight_unit', 'rep_unit']));
+      expect(now.json['changes'], kg.json['changes']);
+      expect(now.startReps, 8);
+    });
+
+    test('the same, not named by the plan, or not stored before: nothing to write', () {
+      expect(identical(kg.following(plan(weight: 42.5), settled: true), kg), isTrue);
+      expect(
+        identical(kg.following(plan(weight: 42.5, weightUnit: null), settled: true), kg),
+        isTrue,
+      );
+      final lb = block([change('a', 1)], extra: {'weight_unit': 'lb'});
+      expect(
+        identical(lb.following(plan(weight: 42.5, weightUnit: null), settled: true), lb),
+        isTrue,
+      );
+      final old = block([change('a', 1)]);
+      expect(
+        identical(old.following(plan(weight: 42.5, weightUnit: 2), settled: true), old),
+        isTrue,
+      );
+    });
+
+    test("a copied routine's stay until its first own change", () {
+      final copy = block([change('a', 1, routine: 3)], extra: {'weight_unit': 'kg'});
+      expect(identical(copy.following(plan(weightUnit: 2), settled: true), copy), isTrue);
     });
   });
 }

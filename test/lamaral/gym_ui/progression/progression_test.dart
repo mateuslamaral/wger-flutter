@@ -30,10 +30,13 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+import 'package:wger/core/exceptions/http_exception.dart';
 import 'package:wger/core/network/auth_state.dart';
+import 'package:wger/features/routines/models/log.dart';
 import 'package:wger/features/routines/providers/routines_notifier.dart';
 import 'package:wger/features/routines/providers/routines_repository.dart';
 import 'package:wger/lamaral/gym_ui/progression/logout_warning.dart';
+import 'package:wger/lamaral/gym_ui/progression/progression.dart';
 import 'package:wger/lamaral/gym_ui/progression/queue.dart';
 
 import '../../../helpers/fake_connectivity.dart';
@@ -496,7 +499,7 @@ void main() {
         await h.settle();
         expect([for (final c in server.changes(1)) c['undone']], [true, true]);
         expect((server.repsOf(1), server.weightOf(1)), (12, 40));
-        expect(h.progression.conflicts, isEmpty);
+        expect(await h.progression.problemsOf(7), isEmpty);
         expect(await h.progression.undo(b), isFalse);
       },
     );
@@ -595,7 +598,7 @@ void main() {
     test('nothing is written, not even the number that still matched', () async {
       final (h, id) = await conflict();
       expect(h.server.writes, isEmpty);
-      expect(h.progression.conflicts.single.changeId, id);
+      expect((await h.progression.problemsOf(7)).single.changeId, id);
       expect(h.shown(1), (12, 50));
       expect(await h.offer([set(12, 55)]), isNull);
     });
@@ -616,7 +619,7 @@ void main() {
       await h.progression.dismissConflict(id);
       await h.settle();
       expect((h.server.repsOf(1), h.server.weightOf(1)), (12, 50));
-      expect(h.progression.conflicts, isEmpty);
+      expect(await h.progression.problemsOf(7), isEmpty);
       expect(h.shown(1), (12, 50));
     });
 
@@ -630,7 +633,7 @@ void main() {
         ..setValue(1, 'weight_configs', 50);
       await h.progression.send();
       await h.settle();
-      expect((server.repsOf(1), h.progression.conflicts.length), (10, 1));
+      expect((server.repsOf(1), (await h.progression.problemsOf(7)).length), (10, 1));
       await h.progression.dismissConflict(id);
       await h.settle();
       expect((server.repsOf(1), server.weightOf(1)), (12, 50));
@@ -665,7 +668,7 @@ void main() {
       await h.progression.dismissConflict(b);
       await h.settle();
       expect((server.weightOf(1), server.weightOf(2)), (50, 40));
-      expect(h.progression.conflicts, isEmpty);
+      expect(await h.progression.problemsOf(7), isEmpty);
     });
 
     test(
@@ -675,7 +678,11 @@ void main() {
         ((h.server.entry(1)['weight_configs'] as List).single as Json)['id'] = 555;
         expect(await h.progression.overwriteConflict(id), isTrue);
         await h.settle();
-        expect(h.progression.conflicts.single.canOverwrite, isTrue, reason: 'asks again, new row');
+        expect(
+          (await h.progression.problemsOf(7)).single.canOverwrite,
+          isTrue,
+          reason: 'asks again, new row',
+        );
         expect(await h.progression.overwriteConflict(id), isTrue);
         await h.settle();
         expect((h.server.repsOf(1), h.server.weightOf(1)), (10, 42.5));
@@ -689,11 +696,11 @@ void main() {
         rows.add({...rows.single as Json, 'id': 777, 'iteration': 2, 'operation': '+'});
         b.online(true);
         await b.settle();
-        expect(b.progression.conflicts.single.canOverwrite, isFalse);
+        expect((await b.progression.problemsOf(7)).single.canOverwrite, isFalse);
         expect(await b.progression.overwriteConflict(second), isFalse);
         await b.progression.dismissConflict(second);
         await b.settle();
-        expect(b.progression.conflicts, isEmpty);
+        expect(await b.progression.problemsOf(7), isEmpty);
       },
     );
 
@@ -1148,7 +1155,7 @@ void main() {
         expect(server.freya(1), later);
         expect((await h.stored()).toJson(), kept);
         expect(await h.progression.unsentCount(), 1);
-        expect(h.progression.conflicts, isEmpty);
+        expect(await h.progression.problemsOf(7), isEmpty);
         expect(await h.offer([set(9, 50, session: 's3')]), isNull);
         expect(await h.progression.undo(id), isFalse);
         // The app was updated: what waited is still there
@@ -1158,6 +1165,100 @@ void main() {
         expect(server.changes(1), hasLength(2));
       },
     );
+  });
+
+  test('a unit changed on the web is stored by the next load, once', () async {
+    final server = withStart();
+    final h = await start(server);
+    await h.take(heavier);
+    expect(server.freya(1)!['weight_unit'], isNull, reason: 'the block had none');
+    server.entries.add(entryJson(id: 2, slot: 2, exercise: 5));
+    await h.load();
+    await h.take([set(12, 42.5, entry: 2, exercise: 5)]);
+    expect(server.freya(2)!['weight_unit'], 'kg');
+    server
+      ..entry(2)['weight_unit'] = 2
+      ..writes.clear();
+    await h.load();
+    await h.load();
+    expect(paths(server), ['slot-entry/2']);
+    expect(server.freya(2)!['weight_unit'], 'lb');
+    expect(server.weightOf(2), 42.5);
+  });
+
+  group('where a change is', () {
+    for (final (status, delivery) in [
+      (400, ProgressionDelivery.refused),
+      (403, ProgressionDelivery.refused),
+      (401, ProgressionDelivery.waiting),
+      (408, ProgressionDelivery.waiting),
+      (429, ProgressionDelivery.waiting),
+      (500, ProgressionDelivery.waiting),
+    ]) {
+      test('server says $status: ${delivery.name}', () {
+        fakeAsync((time) {
+          void run() => time.elapse(const Duration(seconds: 1));
+          final server = withStart();
+          final h = ProgressionHarness(server);
+          run();
+          unawaited(h.load());
+          run();
+          var tries = 0;
+          server.beforeWrite = (_, _) {
+            tries++;
+            throw WgerHttpException(http.Response('{}', status));
+          };
+          late String id;
+          unawaited(h.take(heavier).then((v) => id = v));
+          run();
+          expect(h.progression.deliveryOf(id), delivery);
+          final problems = <ProgressionJob>[];
+          unawaited(h.progression.problemsOf(7).then(problems.addAll));
+          run();
+          expect(problems, hasLength(delivery == ProgressionDelivery.refused ? 1 : 0));
+          final before = tries;
+          time.elapse(const Duration(minutes: 3));
+          expect(tries > before, delivery == ProgressionDelivery.waiting);
+          server.beforeWrite = null;
+          unawaited(h.progression.retry());
+          run();
+          expect(h.progression.deliveryOf(id), ProgressionDelivery.sent);
+          expect(server.weightOf(1), 42.5);
+          h.container.dispose();
+          time.flushTimers();
+        });
+      });
+    }
+
+    test('one problem per change, of this routine only, and it is not shown as taken', () async {
+      final server = FakeWger([entryJson(sets: 1), entryJson(id: 2, sets: 2)]);
+      final h = await start(server);
+      server.beforeWrite = (_, _) => throw WgerHttpException(http.Response('{}', 400));
+      final id = await h.take([set(12, 42.5)]);
+      expect(h.progression.changeOf((await h.progression.problemsOf(7)).single)!.id, id);
+      expect(await h.progression.problemsOf(8), isEmpty);
+      expect(
+        await h.progression.takenAfter(routine: h.routine, sets: [set(12, 42.5)]),
+        isNull,
+      );
+    });
+  });
+
+  test('taken after a set: until the next one, an undo or another day', () async {
+    final h = await start(withStart());
+    Future<String?> taken(List<Log> sets) async =>
+        (await h.progression.takenAfter(routine: h.routine, sets: sets))?.id;
+    expect(await taken(heavier), isNull);
+    final id = await h.take(heavier);
+    expect(await taken(heavier), id);
+    expect(await taken([...heavier, set(10, 42.5)]), isNull);
+    final nextWeek = DateTime.now().add(const Duration(days: 7));
+    await withClock(Clock.fixed(nextWeek), () async {
+      expect(await taken([set(10, 42.5, session: 's2')]), isNull);
+    });
+    expect(await h.progression.undo(id), isTrue);
+    await h.settle();
+    expect(await taken(heavier), isNull);
   });
 
   test('a failed change is tried again after two minutes, and a later one waits for it', () {

@@ -7,6 +7,7 @@ cd "$(dirname "$0")/../../.."
 fail() { echo "gym_ui check FAILED: $*" >&2; exit 1; }
 MENU=lib/features/routines/widgets/gym_mode/workout_menu.dart
 GYM=lib/features/routines/widgets/gym_mode/gym_mode.dart
+STATE=lib/features/routines/providers/gym_state_notifier.dart
 START=lib/features/routines/widgets/gym_mode/start_page.dart
 NAV=lib/features/routines/widgets/gym_mode/navigation.dart
 
@@ -27,6 +28,8 @@ case "$state" in
     [ "$(grep -c 'lamaral:gym_ui:nav-' "$NAV")" = 4 ] || fail "U2 expected 4 named gym navigation buttons"
     grep -q 'lamaral:gym_ui:progress' "$NAV" || fail "U2 progress button missing"
     [ "$(grep -c 'freyaFirstGymPage(ref, widget._args, initialPage)' "$GYM")" = 1 ] || fail "U8 begin hook missing or doubled in $GYM"
+    [ "$(grep -c 'freyaFollowPlan(ref);' "$GYM")" = 1 ] || fail "U10 plan hook missing or doubled in $GYM"
+    [ "$(grep -c 'void freyaTakeTargets(Routine plan)' "$STATE")" = 1 ] || fail "U10 targets hook missing or doubled in $STATE"
     [ "$(grep -c 'freyaDashboard(visibleWidgets)' "$DASH")" = 1 ] || fail "U9 Dashboard hook missing or doubled in $DASH"
     [ "$(grep -c 'freyaCalendarShell(body)\|return FreyaCalendarCard(' "$CAL")" = 2 ] || fail "U9 calendar hooks missing or doubled in $CAL"
     [ "$(grep -c 'tooltip: .*lamaral:gym_ui' "$BAR")" = 2 ] || fail "U9 expected 2 named buttons in $BAR"

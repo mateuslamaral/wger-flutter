@@ -66,6 +66,10 @@ class _TooNew implements Exception {
   const _TooNew();
 }
 
+/// Where a change of his is: [sending] is the first try, [offline] and [waiting] (the server didn't answer) are kept on
+/// the phone, [refused] is a no from the server.
+enum ProgressionDelivery { sent, sending, offline, waiting, refused }
+
 /// "Daqui pra frente": offers, accepts and undoes a new target, and sends it to the server when it can.
 ///
 /// The queue in memory is the truth once it is loaded; every change of it is saved and laid over the loaded routines.
@@ -95,6 +99,12 @@ class FreyaProgression {
   /// Entries whose block was written back and hasn't been seen on the server since. Without this, a server that doesn't
   /// keep it would be written to after every load.
   final _repaired = <int>{};
+
+  /// Jobs the server said no to. He is told; no timer tries them again, only what sends anyway (a load, a restart).
+  final _refused = <ProgressionJob>[];
+
+  /// The last try left something unsent.
+  bool _failing = false;
 
   bool get _active => _owner != null && _readable && !_disposed;
 
@@ -136,6 +146,8 @@ class FreyaProgression {
     _link.owner = owner;
     _readable = false;
     _repaired.clear();
+    _refused.clear();
+    _failing = false;
     _data = const ProgressionData();
     _reverts.clear();
     _retry?.cancel();
@@ -216,10 +228,46 @@ class FreyaProgression {
     return _owner != null && !_readable ? null : _data.unsent;
   }
 
-  /// Changes the server refused to take over a newer number.
-  List<ProgressionJob> get conflicts => [
-    ..._data.jobs.where((j) => j.inConflict),
-  ];
+  /// Changes of [routineId] that need him: one that met a newer number on the server, or one the server refused. One per
+  /// change, also when it is in two entries.
+  Future<List<ProgressionJob>> problemsOf(int routineId) async {
+    await _loaded;
+    final seen = <String?>{};
+    return [
+      if (_active)
+        for (final j in _data.jobs)
+          if (j.routineId == routineId &&
+              j.rows.isNotEmpty &&
+              (j.inConflict || _isRefused(j)) &&
+              seen.add(j.changeId))
+            j,
+    ];
+  }
+
+  bool _isRefused(ProgressionJob job) => _refused.any((r) => r.sameWork(job));
+
+  /// The change of [job] as the phone has it.
+  ProgressionChange? changeOf(ProgressionJob job) => _data
+      .blockOf(job.entryId, job.exerciseId)
+      ?.changes
+      .firstWhereOrNull((c) => c.id == job.changeId);
+
+  ProgressionDelivery deliveryOf(String changeId) {
+    final jobs = _data.jobs.where((j) => j.changeId == changeId && j.rows.isNotEmpty);
+    if (jobs.isEmpty) {
+      return ProgressionDelivery.sent;
+    }
+    if (jobs.any(_isRefused)) {
+      return ProgressionDelivery.refused;
+    }
+    if (!_ref.read(networkStatusProvider)) {
+      return ProgressionDelivery.offline;
+    }
+    return _failing ? ProgressionDelivery.waiting : ProgressionDelivery.sending;
+  }
+
+  /// "Tentar de novo", after the server refused.
+  Future<void> retry() => send();
 
   // --- the offer -------------------------------------------------------------------------------------------------
 
@@ -263,6 +311,36 @@ class FreyaProgression {
       startReps: startReps,
       freePress: freePress,
     );
+  }
+
+  /// What he took after the last of [sets] (as for [offerFor]) and still stands. Null once another set was done, or while
+  /// it needs him ([problemsOf]).
+  Future<ProgressionChange?> takenAfter({
+    required Routine routine,
+    required List<Log> sets,
+    bool added = false,
+  }) async {
+    await _loaded;
+    if (!_active || sets.isEmpty) {
+      return null;
+    }
+    final done = sets.last;
+    final entries = freyaPlanEntriesFor(routine, done, added: added);
+    final ids = {for (final e in entries) e.id};
+    final count = sets
+        .where((s) => ids.contains(s.slotEntryId) && s.exerciseId == done.exerciseId)
+        .length;
+    for (final b in _data.blocks.where((b) => ids.contains(b.entryId))) {
+      final change = _standing(b);
+      if (b.exerciseId == done.exerciseId &&
+          change != null &&
+          change.json['set_nr'] == count &&
+          _takenToday(change, done) &&
+          !_data.jobs.any((j) => j.changeId == change.id && (j.inConflict || _isRefused(j)))) {
+        return change;
+      }
+    }
+    return null;
   }
 
   /// No number of the entry is waiting; its block alone may be.
@@ -310,6 +388,7 @@ class FreyaProgression {
       if (!freyaSameNumber(start, block.startReps)) {
         block = block.withValue('start_reps', start);
       }
+      block = block.withUnitsOf(e);
       Map<String, num?> side(num? weight, num? reps) => {
         'weight': weight,
         'reps': reps,
@@ -640,12 +719,10 @@ class FreyaProgression {
         if (!joined.sameAs(phone)) {
           data = data.withBlock(e.id, routineId, joined);
         }
-        // Reps edited outside Freya are only stored after a fresh look: this load can be older than what was just sent
-        final repsEdited = !freyaSameNumber(
-          joined.startToStore(e, settled: true),
-          joined.startReps,
-        );
-        if (joined.sameAs(server) && !repsEdited) {
+        // Reps or units edited outside Freya are only stored after a fresh look: this load can be older than what was
+        // just sent
+        final planEdited = !identical(joined.following(e, settled: true), joined);
+        if (joined.sameAs(server) && !planEdited) {
           _repaired.remove(e.id);
         } else if (_writable(e.config) && _repaired.add(e.id)) {
           data = data.withJobs([
@@ -685,9 +762,17 @@ class FreyaProgression {
       if (_sendAgain && !_disposed) {
         _sendAgain = false;
         unawaited(send());
+      } else if (_data.jobs.isNotEmpty) {
+        // Whatever is left is no longer being sent
+        _publish();
       }
     });
   }
+
+  /// The server answered no: asking again soon changes nothing. An expired session, a timeout or too many requests isn't
+  /// one.
+  static bool _isRefusal(int? status) =>
+      status != null && status >= 400 && status < 500 && !const {401, 408, 429}.contains(status);
 
   Future<void> _sendAll() async {
     await _loaded;
@@ -700,6 +785,7 @@ class FreyaProgression {
     final before = _data.jobs;
     final blocked = <int>{};
     var failed = false;
+    var held = false;
     for (final job in _data.jobs) {
       // A later change of the same entry stands on the earlier one
       if (job.inConflict || blocked.contains(job.entryId)) {
@@ -709,6 +795,7 @@ class FreyaProgression {
       try {
         await _sendJob(owner, job);
         changed.add(job.routineId);
+        _refused.removeWhere((r) => r.sameWork(job));
         if (_data.jobsOf(job.entryId).any((j) => j.inConflict)) {
           blocked.add(job.entryId);
         }
@@ -717,6 +804,7 @@ class FreyaProgression {
         _sendAgain = _owner == owner;
       } on _TooNew {
         // Waits for the app's update; asked again with the next load
+        held = true;
         blocked.add(job.entryId);
       } catch (e) {
         if (_disposed || _owner != owner) {
@@ -730,6 +818,10 @@ class FreyaProgression {
         blocked.add(job.entryId);
         if (status == 404 && _routineDeleted(job.routineId)) {
           await _set(_data.withoutEntry(job.entryId));
+        } else if (_isRefusal(status)) {
+          if (!_isRefused(job)) {
+            _refused.add(job);
+          }
         } else {
           failed = true;
         }
@@ -738,6 +830,7 @@ class FreyaProgression {
         return;
       }
     }
+    _failing = failed || held;
     if (failed) {
       _retry = Timer(_retryAfter, () => unawaited(send()));
     }
@@ -827,10 +920,7 @@ class FreyaProgression {
     final server = ProgressionBlock.read(entry.config, entry.exerciseId);
     if (phone != null && _writable(entry.config)) {
       var block = server == null ? phone : ProgressionBlock.merge(server, phone);
-      final start = block.startToStore(entry, settled: _settled(job.entryId));
-      if (!freyaSameNumber(start, block.startReps)) {
-        block = block.withValue('start_reps', start);
-      }
+      block = block.following(entry, settled: _settled(job.entryId));
       if (!block.sameAs(phone)) {
         await _set(_data.withBlock(job.entryId, job.routineId, block));
       }

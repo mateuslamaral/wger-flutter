@@ -73,6 +73,7 @@ class PlanEntry {
     this.weightRounding,
     this.repsRounding,
     this.weightUnitId = WEIGHT_UNIT_KG,
+    this.unitKnown = true,
     this.repUnitId = REP_UNIT_REPETITIONS_ID,
     this.repsRange = false,
     this.weightRange = false,
@@ -98,6 +99,7 @@ class PlanEntry {
       weightRounding: e.weightRounding,
       repsRounding: e.repetitionRounding,
       weightUnitId: e.weightUnitId ?? e.weightUnitObj?.id ?? WEIGHT_UNIT_KG,
+      unitKnown: (e.weightUnitId ?? e.weightUnitObj?.id) != null,
       repUnitId: e.repetitionUnitId ?? REP_UNIT_REPETITIONS_ID,
       repsRange: e.maxRepetitionsConfigs.isNotEmpty,
       weightRange: e.maxWeightConfigs.isNotEmpty,
@@ -121,6 +123,9 @@ class PlanEntry {
   final num? weightRounding;
   final num? repsRounding;
   final int weightUnitId;
+
+  /// False: the plan names no weight unit, so [weightUnitId] is only the usual one.
+  final bool unitKnown;
   final int repUnitId;
   final bool repsRange;
   final bool weightRange;
