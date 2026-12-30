@@ -259,3 +259,6 @@ String watchWhen(DateTime at) {
   final a = at.toLocal();
   return '${_two(a.day)}/${_two(a.month)} ${_two(a.hour)}:${_two(a.minute)}';
 }
+
+// Gym mode's chip (gym_link.dart, health review §4.2); the watch's own workout reuses [watchSessionOpen].
+String watchFollowing(bool pt) => _t(pt, 'Relógio acompanhando', 'Watch following');

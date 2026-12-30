@@ -191,6 +191,32 @@ class FreyaWatchChannel {
     }
   }
 
+  /// PROTOCOL §8 context backup (Together): the latest `live` and `end` under `freya_live` / `freya_end`, in one
+  /// application context with the copy's `freya` (null removes a key). False on any failure.
+  Future<bool> updateLinkContext({String? live, String? end}) async {
+    try {
+      await _channel.invokeMethod<void>('updateLinkContext', {'live': live, 'end': end});
+      return true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// PROTOCOL §8: the phone's `end`, queued by `transferUserInfo` under `freya_end` (besides its message and its
+  /// context copy). False on any failure.
+  Future<bool> transferEnd(String json) async {
+    try {
+      await _channel.invokeMethod<void>('transferEnd', json);
+      return true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   Future<WatchStartResult> startWatchApp() async {
     try {
       final r = await _channel.invokeMethod<String>('startWatchApp');

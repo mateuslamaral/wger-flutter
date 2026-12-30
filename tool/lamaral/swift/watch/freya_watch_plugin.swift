@@ -110,8 +110,21 @@ final class FreyaWatchBridge: NSObject, WCSessionDelegate {
     }
   }
 
+  /// The copy or a wipe under `freya`; a Together `live`/`end` already in the context stays (PROTOCOL §8).
   func updateContext(_ json: String) throws {
-    try WCSession.default.updateApplicationContext(["freya": json])
+    try WCSession.default.updateApplicationContext(
+      FreyaWatchContext.with(WCSession.default.applicationContext, "freya", json))
+  }
+
+  /// PROTOCOL §8 context backup (Together): the latest `live` and `end` next to the copy (nil removes one).
+  func updateLinkContext(live: String?, end: String?) throws {
+    let c = FreyaWatchContext.with(WCSession.default.applicationContext, "freya_live", live)
+    try WCSession.default.updateApplicationContext(FreyaWatchContext.with(c, "freya_end", end))
+  }
+
+  /// PROTOCOL §8: the phone's `end`, queued too (delivered when the watch next runs).
+  func transferEnd(_ json: String) {
+    WCSession.default.transferUserInfo(["freya_end": json])
   }
 
   func transferAck(_ json: String) {
@@ -197,6 +210,19 @@ final class FreyaWatchPlugin: NSObject, FlutterPlugin {
         return result(FlutterError(code: "BAD_ARGS", message: "json string expected", details: nil))
       }
       bridge.transferAck(json)
+      result(nil)
+    case "updateLinkContext":
+      guard let args = call.arguments as? [String: Any] else {
+        return result(FlutterError(code: "BAD_ARGS", message: "map expected", details: nil))
+      }
+      do { try bridge.updateLinkContext(live: args["live"] as? String, end: args["end"] as? String); result(nil) } catch {
+        result(FlutterError(code: "WC_ERROR", message: (error as NSError).localizedDescription, details: nil))
+      }
+    case "transferEnd":
+      guard let json = call.arguments as? String else {
+        return result(FlutterError(code: "BAD_ARGS", message: "json string expected", details: nil))
+      }
+      bridge.transferEnd(json)
       result(nil)
     case "startWatchApp":
       bridge.startWatchApp { result($0) }
