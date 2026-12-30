@@ -1,4 +1,4 @@
-# Step 4: the Watch follows the iPhone (plan, revision 3: approved, built; the switch stays off)
+# Step 4: the Watch follows the iPhone (plan, revision 4: Mateus's decisions on the live link; the switch stays off)
 
 Base: lamaral `a1d0f2ef`, branch `freya-link/step4-follow`. The switch (`freyaTogetherProvider`) stays **off**; turning it
 on is its own PR. Design source: health `runbooks/freya-phone-watch-interaction-REVIEW.md` §4.1–§4.3, and PROTOCOL §8
@@ -8,9 +8,15 @@ Revision 2 took in the review of revision 1 (`383d1ace`). Revision 3 takes in th
 revision 2 (`add149dc`), the seq-less swipe, the owner on each command and three more device checks. The tables at the
 end map each review point to where it landed.
 
+Revision 4 takes in Mateus's decisions on how the link behaves (after PR #28, `f5819374`): Encerrar on either device
+ends the workout on both, and while connected both show the same exercise, set, reps and weight. The code follows in
+one go after PR #28's review. The section "Revision 4" at the end has the details; the sections above it are updated
+where they changed.
+
 ## Goal
-When gym mode runs on the iPhone, the Watch shows the phone's current exercise, set and rest. It taps at rest start, at
-rest end and on every log. It can log, adjust, skip a rest, add 30 s and pick a set. Each of those goes to the phone as
+When gym mode runs on the iPhone, the Watch shows the phone's current exercise, set, reps, weight and rest, and the
+phone shows the Watch's changes: while connected both are always on the same set with the same values. It taps at
+rest start, at rest end and on every log. It can log, adjust, skip a rest, add 30 s, pick a set and end the workout. Each of those goes to the phone as
 a command, and the phone stays the only writer. The Watch's HealthKit session gives the one Health workout, with heart
 rate and the phone's start time.
 
@@ -85,7 +91,7 @@ The parsers on both sides and the golden fixtures change together.
 - **Hoje** shows **"Treino no iPhone · Acompanhar"** instead of `Iniciar treino` when the context holds a usable `live`
   at most 20 min old by its `sentAt`, and nothing runs on the Watch.
   - Tapping it sends `status` first (when reachable), so it follows a fresh `live`, not the context's.
-  - It also brings back a workout left by mistake with Encerrar. Tapping Acompanhar clears that session's "left" mark.
+  - (Revision 4: Encerrar now ends the workout on both, so there is no "left" session to bring back.)
 - **Already following:** the Action button, Hoje and a repeated `startWatchApp` (led or not) all bring the followed
   workout forward. None of them starts a second one. `StartRequest.decide` gets the follow state next to the
   `SessionState`.
@@ -97,7 +103,7 @@ written before every send. It holds:
 - `highestSent`, and the commands no `live` has covered yet;
 - the known rest `endsAt`s, the last contact (any `live` of the session) and the last use (any tap on a follow
   screen);
-- the ids left with Encerrar, and per session id the end of the part already saved to Health (`savedUntil`);
+- the ids ended (by the phone or by Encerrar), and per session id the end of the part already saved to Health (`savedUntil`);
 - the phase: `waiting` (led start, no `live` yet), `following`, `dropped` or `ending(save, endedAt)`.
 
 **Showing it.**
@@ -119,13 +125,12 @@ written before every send. It holds:
   not queued, not resent and gets no seq: a late page change would only move the phone's screen backwards. `select`
   so never makes a seq gap.
 - **Pause:** stays on the Watch (HealthKit pause only); no command (gym mode has no pause).
-- **Encerrar** on the Watch while following **stops only the Watch**: Mateus decides whether it should do more; until
-  then it does this. It is one Core function, `Follow.encerrar` returning a `FollowStop` plan (stop the Watch, leave
-  the phone, keep the commands), so a change of mind edits that plan and its test, not the screens.
-  - The HealthKit summary works as today (Salvar / Não salvar).
-  - The session id is marked "left", so its later `live`s are ignored.
-  - The commands still waiting are kept and still sent (below).
-  - The phone sees no reply and carries on alone. Acompanhar can bring it back.
+- **Encerrar** on the Watch while following **ends the whole workout, on both** (Mateus, revision 4; it replaces
+  "stops only the Watch"). `Follow.encerrar` returns the new plan (stop the Watch, tell the phone, keep the commands).
+  "Encerrar agora?" is asked only while sets are left. The end is a sequenced `cmd end` after every waiting set; see
+  "Revision 4 → Encerrar ends both" for the rules.
+- **Adjusting values** (Ajustar, the Crown): sent at once as `cmd draft` while reachable, so the phone shows them;
+  see "Revision 4 → Same set, same values".
 - **Following again after a saved part.** After Encerrar and Salvar, or after a non-full wipe saved the workout (an
   expired login, then a new login), following the same session id again starts the new Health workout at
   `savedUntil` (where the saved part ended), not at `workoutStart`. The two Health workouts never overlap.
@@ -145,7 +150,7 @@ written before every send. It holds:
   shown, it keeps all of them, as it already does for events.
 - They count in the unsent report: `QueueReport.count` and `live`/`idle` `unsent` add them to the queued events. So
   `Desligar relógio` and the logout warning show them.
-- **A closed session's waiting commands** (ended, left with Encerrar, switched away from, stopped by a wipe): no `live`
+- **A closed session's waiting commands** (ended on either device, switched away from, stopped by a wipe): no `live`
   will ever cover them. Each one is cleared when its queued transfer **finishes** (`didFinish userInfoTransfer` with
   no error): the phone then holds it on disk and routes it (Revisar for a `log`). A transfer that finished before the
   session closed counts too. Without this they would sit in the unsent count for good and block `Desligar relógio`.
@@ -264,7 +269,10 @@ the copy.
 | A second `end`, timeout or wipe while the save runs | Nothing: one save at a time |
 | A led start while a workout is ending | Waits, then runs after the save |
 | The phone never sends a `live` after a led start | "Aguardando o iPhone": "Treinar só no relógio" from 30 s; at 3 min the session ends unsaved |
-| Encerrar and Salvar, then Acompanhar | The new Health workout starts where the saved part ended; no overlap |
+| A saved part (non-full wipe), then Acompanhar after a new login | The new Health workout starts where the saved part ended; no overlap |
+| Encerrar on the Watch with the phone away | The Watch ends and saves Health now; the phone applies the waiting sets, then the end, on return |
+| A late Watch end after the phone went on (a later phone set) or started a new workout | Dropped: never ends the newer work |
+| Both edit reps or weight at once | The later `at` wins on both; a tie goes to the phone; a late or stale edit is ignored |
 | A closed session's waiting commands | Cleared as each queued transfer finishes; the unsent count drops to 0 |
 | `Desligar relógio` with more waiting than it showed | The wipe keeps them all |
 | A command of another account (sign-out, then a new sign-in) | Never applied, held only under its own account |
@@ -332,8 +340,8 @@ session.
 7. An exercise swapped on the phone → the Watch shows the new name, and a Watch log lands on the new exercise.
 8. Another routine day opened in the same session → the display follows, and it is one Health workout.
 9. The Action button pressed, and Hoje opened, while following → the followed workout comes forward; no second one.
-10. Encerrar on the Watch → only the Watch stops (summary, Salvar). The phone goes on alone. Acompanhar brings it
-    back.
+10. Encerrar on the Watch (revision 4) → with sets left it asks "Encerrar agora?"; with none left it doesn't. The
+    phone's workout ends too, with the Watch's end time and every Watch set in it, and Health has one workout.
 11. The login expiring on the phone with Watch sets waiting → the Watch stops following and keeps them, and
     `Desligar relógio` counts them. After sign-in they reach Revisar, once.
 12. Finish on the phone with Salvar → one Health workout with heart rate; Não salvar → none.
@@ -344,8 +352,20 @@ session.
     "Aguardando o iPhone", then "Treinar só no relógio" from 30 s; untouched, back to Hoje at 3 min with nothing in
     Health.
 16. "Treinar só no relógio" tapped → a Watch-alone workout; its sets reach the phone through the importer, once.
-17. Encerrar and Salvar, then Acompanhar, then the phone finishes with Salvar → the Health app shows two workouts that
-    don't overlap: the second starts where the first ended.
+17. A non-full wipe saved the workout (expired login), then a new login and Acompanhar, then the phone finishes with
+    Salvar → the Health app shows two workouts that don't overlap: the second starts where the first ended. (Was:
+    Encerrar and Salvar, then Acompanhar; Encerrar now ends both, so the session can't be followed again.)
+18. Encerrar on the Watch with the phone out of reach (Bluetooth and Wi-Fi off) after two Watch sets → the Watch
+    ends and saves Health at once. On return the phone gets both sets, then the end, in that order; one Health
+    workout.
+19. The same, but a set logged on the phone while apart, after the Watch's Encerrar → the late end is not applied;
+    the phone's workout goes on and ends on the phone. Nothing is saved to Health twice.
+20. Encerrar on the Watch, then Começar treino on the phone right away, and the end arrives late → the new workout is
+    not ended.
+21. Reps and weight changed on the phone → the Watch shows them within a second; changed on the Watch → the phone
+    shows them. Both changed within the same second → both end up with the later one.
+22. Watch out of reach, reps changed on it, then the set logged on the phone → the Watch's change is never applied
+    to the phone; the Watch shows the phone's logged values when it reconnects.
 
 ## Files
 - **Watch:**
@@ -371,8 +391,7 @@ session.
 1. **`workoutStart` in `live`:** yes, gym state's start (Começar treino's time, or the restored one).
 2. **The 5 s window:** dropped. The led marker, HealthKit at once, `beginCollection` when the `live` arrives, and
    "Treinar só no relógio" only by a tap (point 11).
-3. **Encerrar on the Watch:** stops only the Watch, built as one plan (`Follow.encerrar`) so it is easy to change.
-   Open for Mateus.
+3. **Encerrar on the Watch:** ends the whole workout on both (Mateus, revision 4). Was "stops only the Watch".
 4. **Old-id commands to Revisar:** yes, as the fallback after the restore-first lookup (point 5).
 5. **Splitting the Health workout:** only on a new session id, not on a new day. The old one is discarded if no set
    was logged in it.
@@ -415,3 +434,83 @@ session.
 | 9 `owner` on each command; `Desligar relógio` keeps unshown sets | `cmd` carries; Waiting commands are kept… |
 | Swipes without a seq: parsers and phone | `cmd` carries; Phone changes 2 |
 | Device test additions | Device test steps 15–17 |
+
+## Revision 4: Mateus's decisions on the live link
+Mateus, after PR #28: "End the whole workout: one tap on the Watch finishes it on both", "the watch and app should be
+always syncing and on the same exercise and on the same rep", "end in one, it syncs to the other".
+
+| Decision | Where |
+|---|---|
+| 1 Encerrar on the Watch ends both | Actions → Encerrar; below → Encerrar ends both; Decisions 3; device 10, 18–20 |
+| 2 An end on the iPhone ends the Watch | As built (`end`, `FollowData.end`); unchanged |
+| 3 Same exercise, set, reps and weight | Goal; Actions → Adjusting values; below → Same set, same values; device 21–22 |
+| 4 A Watch-started workout followed by the iPhone | Next step, its own PR; outlined below |
+| 5 Out of reach: each keeps working, both catch up | As planned (Waiting commands, Resending); device 18–19, 22 |
+
+### Encerrar ends both
+- **Asking:** "Encerrar agora?" shows only while the followed workout has sets left (a set of the day not in
+  `done`). With none left, Encerrar ends at once.
+- **The command:** `cmd end` (now also a Together op, Watch → phone) with `seq`, `at` (the tap, whole ms) and
+  `saveToHealth: null` (Health is the Watch's own). Its seq is the next one, so it comes after every waiting set,
+  and the phone's sequencer applies those first. It goes by message and by `transferUserInfo`, kept and resent like
+  any command until a `live` or an `end` of that session covers it.
+- **On the Watch at once:** the session goes to `ending`; the HealthKit summary (Salvar no Saúde / Não salvar) is
+  the one Health choice and saves once, ending at the tap. The session id goes into `book.ended`, so a later `live`
+  or the phone's own `end` for it changes nothing and saves nothing again. Out of reach this is the same: the Watch
+  ends now, the command waits.
+- **On the phone** (`WatchCommandHandler`, op `end`), applied only when all of this holds, else dropped (never held,
+  never Revisar):
+  - the command's `sessionId` is the open link session and its `owner` the signed-in account, so it can't end a
+    newer workout (Começar treino after the end gets a new id) or another account's;
+  - no set was logged on the phone after its `at`: a workout the user went on with on the phone, while apart, is not
+    cut short; it ends on the phone later.
+- **What the phone does:** the workout session's `datetimeEnd` is the Watch's `at`, written through the session
+  repository (the row was ensured with the first set), then gym mode closes as Salvar on its end page does
+  (`freyaEndedWorkoutsProvider`, `gymStateProvider.clear()`, gym mode hidden), and the usual `end` goes back with
+  `save: true`. If the phone shows its end page with typed notes, the page stays open with the end time filled in
+  and "Encerrado no relógio"; the user's Salvar finishes it, so nothing typed is lost.
+- **Needs `gym_ui`:** the close-and-mark-ended steps live in `lib/lamaral/gym_ui/freya_end_page.dart` (`_finish`).
+  The phone side needs them as one shared function called by both the page and the link. That is a change to a
+  Freya UI file; it waits for the technical manager's go-ahead and Freya UI's current work on that page.
+- **Watch code:** `FollowData.encerrar` returns `FollowStop(stopWatch: true, leaveSession: false, tellPhone: true,
+  keepCommands: true, endedAt:)`; the "left" mark and the Acompanhar path for a left session go (nothing leaves a
+  session any more). `FollowData.end` already ignores a session in `ending`.
+- **Tests:** asked only with sets left; the end's seq above every waiting set; the phone applies the sets, then the
+  end; an end for another id, another owner, or after a later phone set is dropped; a second end (the phone's echo)
+  saves nothing; out of reach the Watch ends and the command waits.
+
+### Same set, same values
+Today (as built in PR #28) a change to reps, weight or RIR before the set is logged is not sent either way. `live`
+has `draft`, but the phone fills it with the set's logged or planned values (`Log.fromSetConfigData`), not with what
+the user is typing; the Watch's `live` sends `draft: null`, and there is no command for an edit. This revision adds:
+- **Phone → Watch:** `draft` is the values on the phone's log page (`gymLogProvider`, which holds the edit outside the
+  page widget, so no `gym_ui` change) when it shows that set, else the logged or planned values as today. `live`
+  gains `draftAt` (whole ms or `null`): when those values were last changed, by either side. A change sends a new
+  `live` at once, like any change.
+- **Watch → phone:** a new Together op `draft`: `setKey`, `values`, `at`; `seq` `null`, like `select`: by message only,
+  only while reachable, never queued or resent. The phone sets `gymLogProvider` to those values when its log page
+  shows that set, then answers with its `live` (which now carries them).
+- **Which change wins:** the later `at` (each side's clock; the two are within a second when paired). On a tie the
+  phone's wins. Each side keeps, per set, the `at` of the values it shows; a change with an older or equal `at` is
+  ignored. So two edits at once settle on one value on both screens within one round trip.
+- **A late change is ignored:** a `draft` (or a `live`'s `draft`) for a set already logged, for a set the receiver
+  doesn't show, or older than its last change is dropped. Logged values always win over a draft: after a log both
+  show the logged ones.
+- **Out of reach:** each side edits on its own; nothing is queued. On return the Watch takes the phone's `live`
+  (the phone leads). A Watch edit of a set not logged yet is sent again on reconnect only if its `at` is newer than
+  the phone's `draftAt`.
+- **Protocol:** `live.draftAt` and op `draft` (both parsers, fixtures, PROTOCOL.md §8). The Watch-led `draft` waits
+  for step 5.
+- **Tests:** phone edit → `live.draft`/`draftAt`; Watch `draft` → `gymLogProvider`; the older of two edits loses on
+  both sides; a `draft` for a done set or another set is dropped; a phone log beats a Watch draft; no `draft` is
+  queued.
+
+### Step 5, outline only (its own PR, after the iPhone-led version)
+A workout started on the Watch is followed by the iPhone, the mirror of this step:
+- The Watch leads: it sends its `live` (it already answers with one, `ownLive`) on every change, and the phone shows
+  it in gym mode as a follower, with "Treino no relógio".
+- The phone acts through the Watch-led ops already in the protocol (`log`, `skipRest`, `addRest`, `pause`, `end`, plus
+  `draft`); the Watch stays the writer through its importer events, so a set still reaches the server once.
+- Ending on either ends both, as here; out of reach each keeps working and catches up.
+- It needs its own plan revision: how the phone's follower screen fits the Freya UI, how Watch-led sets and the
+  importer meet the phone's own rows, and the device tests.
