@@ -25,6 +25,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wger/core/network/auth_notifier.dart';
+import 'package:wger/core/shared_preferences.dart';
 import 'package:wger/database/powersync/database.dart';
 import 'package:wger/features/exercises/models/exercise.dart';
 import 'package:wger/features/routines/models/day.dart';
@@ -126,6 +127,7 @@ Routine fixtureRoutine() => Routine(
 WatchExportInputs inputs({
   List<Routine>? routines,
   List<WatchAck> acked = const [WatchAck('0193f0aa-1111-7222-8333-444455556666', 1)],
+  int? defaultRestSeconds,
 }) => WatchExportInputs(
   now: testNow,
   zone: 'America/Sao_Paulo',
@@ -140,6 +142,7 @@ WatchExportInputs inputs({
   exerciseName: (id) => {45: 'Supino reto', 81: 'Rosca direta', 82: 'Tríceps corda'}[id],
   acked: acked,
   lastAckAt: DateTime.utc(2026, 12, 16, 21, 2),
+  defaultRestSeconds: defaultRestSeconds,
 );
 
 /// Recursive key-shape comparison: maps by key set, lists by their first element.
@@ -261,6 +264,60 @@ void main() {
       expect(tag, '7@${debugSha256Hex('https://example.invalid').substring(0, 8)}');
       expect(watchOwnerTag('https://example.invalid', '7'), tag);
       expect(watchOwnerTag('https://example.invalid', null), isNull);
+    });
+
+    test(
+      'a set with no rest of its own gets the default countdown; 0 stays 0 (shared rest rule)',
+      () {
+        List<Object?> rests(int? fallback) => [
+          for (final p in watchPagesFor(
+            DayData(
+              iteration: 1,
+              date: DateTime(2026, 12, 17),
+              day: dayA,
+              slots: [
+                SlotData(
+                  comment: '',
+                  isSuperset: false,
+                  exerciseIds: [45],
+                  setConfigs: [set(45, 101, rest: null), set(45, 101, rest: 0), set(45, 101)],
+                ),
+              ],
+            ),
+            (_) => 'Supino',
+            defaultRestSeconds: fallback,
+          ))
+            p.json['restSeconds'],
+        ];
+        expect(rests(120), [120, 0, 90]);
+        expect(rests(null), [null, 0, 90], reason: 'countdown off: no rest set means no rest');
+        final copy = buildWatchCopy(inputs(defaultRestSeconds: 150));
+        final pages = ((copy['days']! as List).first as Map)['pages'] as List;
+        expect(
+          pages.cast<Map>().where((p) => p['slotEntryId'] == 103).map((p) => p['restSeconds']),
+          [150, 150],
+          reason: 'the copy passes it on',
+        );
+        expect(watchDefaultRestSeconds(countdownOn: true, seconds: 180), 180);
+        expect(watchDefaultRestSeconds(countdownOn: false, seconds: 180), isNull);
+        expect(
+          watchDefaultRestSeconds(countdownOn: true, seconds: 7200),
+          isNull,
+          reason: 'over an hour',
+        );
+      },
+    );
+
+    test("the default rest is gym mode's saved countdown, only when it is on", () async {
+      freshPrefs();
+      expect(await watchSavedDefaultRest(), isNull, reason: 'never set: off, as in gym mode');
+      final prefs = PreferenceHelper.asyncPref;
+      await prefs.setBool(PREFS_USE_COUNTDOWN_BETWEEN_SETS, true);
+      expect(await watchSavedDefaultRest(), DEFAULT_COUNTDOWN_DURATION);
+      await prefs.setInt(PREFS_COUNTDOWN_DURATION, 75);
+      expect(await watchSavedDefaultRest(), 75);
+      await prefs.setBool(PREFS_USE_COUNTDOWN_BETWEEN_SETS, false);
+      expect(await watchSavedDefaultRest(), isNull);
     });
 
     test('fix 4: restSeconds is 0..3600, else null', () {

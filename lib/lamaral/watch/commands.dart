@@ -19,7 +19,7 @@
 // Freya (lamaral fork) — health runbooks/freya-phone-watch-interaction-REVIEW.md §4.2 "No duplicate sets" (rank 6):
 // in Together mode the phone is the only writer. A watch log is a command; gym mode applies the phone's own taps and
 // the watch's commands through one queue, in `seq` order; the same set key twice stays one row. The importer and
-// W-F3 are not involved. Gym mode wires this in step 3 (rank 9); nothing calls it yet.
+// W-F3 are not involved. Gym mode drives it from lib/lamaral/watch/gym_link.dart (step 3b).
 
 import 'dart:async';
 import 'dart:convert';
@@ -135,10 +135,13 @@ class WatchLinkSession {
   final Map<String, WatchSetPlan> sets;
 }
 
-/// Gym mode's side of the watch's commands (wired in step 3, with the stored rest of rank 9).
+/// Gym mode's side of the watch's commands (gym_link.dart, with the stored rest of rank 9).
 abstract interface class WatchLinkGym {
   /// The current rest's end in whole ms, null when none runs.
   int? get restEndsAt;
+
+  /// A watch `log` was written as [row] (new or updated): gym mode shows it as done, as after its own tap.
+  void logged(String setKey, Log row);
 
   void skipRest();
 
@@ -238,10 +241,13 @@ class WatchCommandSequencer {
 /// The same set key in one session is one phone row: the first log creates it, a later one (from either device)
 /// updates its values, in apply order. No clocks are compared.
 class WatchSetBook {
-  WatchSetBook._(this._repo, this._ledger, this._session, this._serial);
+  WatchSetBook._(this._repo, this._ledger, this._session, this._serial, this._beforeNewRow);
 
   final WorkoutLogRepository _repo;
   final WatchLedger _ledger;
+
+  /// Runs before the session's first new row (gym mode creates its workout session row only once a set exists).
+  final Future<void> Function()? _beforeNewRow;
 
   /// Replaced by [WatchCommandHandler.updatePlan] (an exercise swapped in gym mode).
   WatchLinkSession _session;
@@ -270,6 +276,7 @@ class WatchSetBook {
     // The id is recorded before the row is written (two databases, no shared transaction): after a crash between
     // the two, the replay writes the row under the same id instead of a second row.
     final id = known ?? ps.uuid.v7();
+    await _beforeNewRow?.call();
     if (known == null) {
       await _ledger.setLinkRow(_session.sessionId, setKey, id, now);
     }
@@ -318,6 +325,7 @@ class WatchCommandHandler {
     required WatchPaths paths,
     DateTime Function()? now,
     Map<String, String> phoneRows = const {},
+    Future<void> Function()? beforeNewRow,
   }) async {
     await writeWatchLinkPlan(paths, session);
     // Sets gym mode logged before the link opened (set key → its row): a watch log for one of them updates that row
@@ -330,7 +338,7 @@ class WatchCommandHandler {
     // Open before its kept and held commands are read, so the scan's sweep never moves one of them meanwhile.
     _openLinkSessions.add(session.sessionId);
     try {
-      return await _open(session, gym, repo, ledger, paths, now);
+      return await _open(session, gym, repo, ledger, paths, now, beforeNewRow);
     } catch (_) {
       _openLinkSessions.remove(session.sessionId);
       rethrow;
@@ -344,6 +352,7 @@ class WatchCommandHandler {
     WatchLedger ledger,
     WatchPaths paths,
     DateTime Function()? now,
+    Future<void> Function()? beforeNewRow,
   ) async {
     final last = await ledger.linkSeq(session.sessionId) ?? 0;
     final sequencer = WatchCommandSequencer(
@@ -381,7 +390,7 @@ class WatchCommandHandler {
       ledger,
       paths,
       sequencer,
-      WatchSetBook._(repo, ledger, session, serial),
+      WatchSetBook._(repo, ledger, session, serial, beforeNewRow),
       serial,
       now ?? DateTime.now,
     );
@@ -414,6 +423,30 @@ class WatchCommandHandler {
 
   /// `lastSeq` for the `live` reply.
   int get lastSeq => _sequencer.lastApplied;
+
+  /// Gym mode's own write of the set [setKey] ([write] adds or updates [log] as upstream does), on the same queue as
+  /// the watch's commands: when the watch already logged that set, [log] takes its row, so the set stays one row.
+  /// [log] gets the session's id, and a new row is recorded as the set's row for later watch logs.
+  Future<void> phoneWrite(String setKey, Log log, Future<void> Function() write) => _serial.run(
+    () async {
+      final known = session.sets.containsKey(setKey)
+          ? await _ledger.linkRow(session.sessionId, setKey)
+          : null;
+      if (log.id == null && known != null && (await book._repo.getLogsByIds([known])).isNotEmpty) {
+        log.id = known;
+      }
+      log.sessionId ??= session.sessionId;
+      if (log.id == null) {
+        await book._beforeNewRow?.call();
+      }
+      await write();
+      final id = log.id;
+      if (_closed || !session.sets.containsKey(setKey) || id == null || known == id) {
+        return;
+      }
+      await _ledger.setLinkRow(session.sessionId, setKey, id, _now());
+    },
+  );
 
   /// What happened to each command this one released (empty for another session's command).
   Future<List<(int, WatchCommandOutcome)>> handle(WatchLinkCommand c) => _serial.run(() async {
@@ -489,6 +522,7 @@ class WatchCommandHandler {
         // Dated when the watch logged it, not when the phone got to it.
         final log = await book._log(c.setKey!, c.values!, c.loggedAt ?? _now());
         if (log != null) {
+          _gym.logged(c.setKey!, log);
           return WatchCommandOutcome.applied;
         }
         // The watch counts it as saved once lastSeq passes it: never dropped silently.
@@ -726,7 +760,7 @@ Future<void> dropHeldWatchCommand(WatchLedger ledger, WatchPaths paths, WatchHel
 /// The watch's queued Together commands (`cmd_inbox/`), oldest first: each one that parses goes to [route] (gym
 /// mode's handler, or [holdLateWatchCommand]) and is deleted when [route] says it is done (false keeps it, e.g. the
 /// handler's `full`); one that doesn't parse goes to `quarantine/`
-/// (Revisar); one that can't be read now stays. Returns how many were routed. Wired in step 3.
+/// (Revisar); one that can't be read now stays. Returns how many were routed. Gym mode drains it (gym_link.dart).
 Future<int> drainQueuedWatchCommands(
   WatchPaths paths,
   Future<bool> Function(WatchLinkCommand c) route,

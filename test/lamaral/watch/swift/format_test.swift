@@ -61,6 +61,10 @@ struct FormatTests {
       check(SetFormat.values(SetValues(reps: 47), page("105:1"), copy.units, PT) == "47 s", "seconds")
       check(NumberText.format(1.25, .pt) == "1,25" && NumberText.format(60, .pt) == "60" && NumberText.format(0.5, .en) == "0.5",
             "numbers")
+      check(NumberText.format(3e9, .en) == "3000000000", "a whole number past 2^31 (Int64, not a 32-bit Int)")
+      let huge = NumberText.format(1e300, .en)
+      check(!huge.isEmpty && !huge.hasSuffix(".") && NumberText.format(.infinity, .en) == "inf"
+              && NumberText.format(.nan, .en) == "nan", "too large for Int64, or not finite: no trap")
     }
 
     run("big set display") {
@@ -239,6 +243,8 @@ struct FormatTests {
       check(SetFormat.minutesClock(3780) == "63:00", "past an hour: 63:00, not 1:03:00")
       check(SetFormat.minutesClock(-5) == "0:00", "never negative")
       check(SetFormat.minutesClock(.nan) == "0:00" && SetFormat.minutesClock(.infinity) == "0:00", "not finite: no trap")
+      check(SetFormat.minutesClock(3e9) == "50000000:00", "past 2^31 seconds (Int64, not a 32-bit Int)")
+      check(SetFormat.minutesClock(1e300) == "52596000:00", "too large for Int64: capped, no trap")
     }
 
     finish()

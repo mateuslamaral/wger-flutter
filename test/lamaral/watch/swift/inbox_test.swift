@@ -43,6 +43,17 @@ enum InboxTest {
     }
     let excludedRoot = (try? cmds.root.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) ?? nil
     check(excludedRoot == true, "IN12 same excluded root (W-F1)")
+    let copy = FreyaWatchContext.with([:], "freya", "{copy}")
+    let live = FreyaWatchContext.with(copy, "freya_live", "{live}")
+    check(live.count == 2 && live["freya"] as? String == "{copy}" && live["freya_live"] as? String == "{live}",
+          "IN13 a live joins the copy in one context")
+    let recopy = FreyaWatchContext.with(FreyaWatchContext.with(live, "freya_end", "{end}"), "freya", "{copy2}")
+    check(recopy.count == 3 && recopy["freya"] as? String == "{copy2}" && recopy["freya_end"] as? String == "{end}",
+          "IN14 a new copy keeps the live and the end")
+    let cleared = FreyaWatchContext.with(FreyaWatchContext.with(recopy, "freya_live", nil), "freya_end", nil)
+    check(cleared.count == 1 && cleared["freya"] as? String == "{copy2}", "IN15 nil removes a key")
+    check(FreyaWatchContext.with(["freya_queue": "x", "freya": 1], "freya_live", "{l}").count == 1,
+          "IN16 only the three string keys are kept")
     print("inbox: \(failures) failures")
     exit(failures == 0 ? 0 : 1)
   }

@@ -1,0 +1,487 @@
+/*
+ * This file is part of wger Workout Manager <https://github.com/wger-project>.
+ * Copyright (c) 2026 wger Team
+ *
+ * wger Workout Manager is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+// Freya (lamaral fork) — gym mode drives the watch (lib/lamaral/watch/gym_link.dart, step 3b), on the patched tree.
+// The native side is the method channel, mocked. Synthetic data only (W-F10).
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:clock/clock.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+import 'package:wger/database/powersync/database.dart';
+import 'package:wger/features/exercises/models/exercise.dart';
+import 'package:wger/features/routines/models/day.dart';
+import 'package:wger/features/routines/models/day_data.dart';
+import 'package:wger/features/routines/models/log.dart';
+import 'package:wger/features/routines/models/routine.dart';
+import 'package:wger/features/routines/models/session.dart';
+import 'package:wger/features/routines/models/set_config_data.dart';
+import 'package:wger/features/routines/models/slot_data.dart';
+import 'package:wger/features/routines/notifications/workout_notification_controller.dart';
+import 'package:wger/features/routines/providers/gym_log_notifier.dart';
+import 'package:wger/features/routines/providers/gym_state.dart';
+import 'package:wger/features/routines/providers/gym_state_notifier.dart';
+import 'package:wger/features/routines/providers/workout_logs_repository.dart';
+import 'package:wger/lamaral/watch/channel.dart';
+import 'package:wger/lamaral/watch/gym_link.dart';
+import 'package:wger/lamaral/watch/ledger.dart';
+import 'package:wger/lamaral/watch/link.dart';
+import 'package:wger/lamaral/watch/paths.dart';
+import 'package:wger/lamaral/watch/stored_rest.dart';
+
+import '../../../test_data/exercises.dart';
+import '../../../test_data/routines.dart';
+import '../../helpers/in_memory_drift.dart';
+import '../../helpers/pump_app.dart';
+
+const _owner = '7@3f2a9c1e';
+
+SetConfigData _config(int entry, Exercise exercise) => SetConfigData(
+  exerciseId: exercise.id,
+  exercise: exercise,
+  slotEntryId: entry,
+  nrOfSets: 1,
+  repetitions: 8,
+  repetitionsUnit: testRepetitionUnits.first,
+  weight: 40,
+  weightUnit: testWeightUnits.first,
+  restTime: 90,
+  textRepr: '8x40kg',
+);
+
+Routine _routine(List<SetConfigData> configs) => getTestRoutine()
+  ..dayDataGym = [
+    DayData(
+      iteration: 1,
+      date: DateTime(2024, 11, 1),
+      day: Day(id: 1, routineId: 1, name: 'Push'),
+      slots: [
+        SlotData(
+          isSuperset: false,
+          exerciseIds: configs.map((c) => c.exerciseId).toSet().toList(),
+          setConfigs: configs,
+        ),
+      ],
+    ),
+  ];
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const channel = MethodChannel(freyaWatchChannelName);
+  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  final exercises = getTestExercises();
+  final workoutStart = DateTime.utc(2026, 12, 29, 18);
+
+  late DriftPowersyncDatabase db;
+  late WatchLedger ledger;
+  late WatchPaths paths;
+  late Directory dir;
+  late List<(String, Object?)> sent;
+  late List<WorkoutSession> ensured;
+  late String startReply;
+
+  /// What the watch answers a `live` with; by default the same `live` (a watch that follows this session).
+  late String? Function(String live) watchReply;
+
+  setUp(() async {
+    SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty();
+    db = await openTestDatabase();
+    ledger = await WatchLedger.memory();
+    dir = await Directory.systemTemp.createTemp('freya-gym-link-');
+    paths = WatchPaths(Directory('${dir.path}/$watchDirName'));
+    await paths.ensure();
+    sent = [];
+    ensured = [];
+    startReply = 'started';
+    watchReply = (live) => live;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      final args = call.arguments;
+      sent.add((call.method, args is Map ? Map<String, Object?>.from(args) : args));
+      return switch (call.method) {
+        'startWatchApp' => startReply,
+        'sendLink' => watchReply(args! as String),
+        _ => null,
+      };
+    });
+  });
+
+  tearDown(() async {
+    messenger.setMockMethodCallHandler(channel, null);
+    await db.close();
+    await ledger.close();
+    await dir.delete(recursive: true);
+  });
+
+  ProviderContainer containerWith({bool together = true}) {
+    final c = ProviderContainer.test(
+      overrides: [
+        freyaTogetherProvider.overrideWithValue(together),
+        driftPowerSyncDatabase.overrideWithValue(db),
+        freyaLinkBackendProvider.overrideWithValue(
+          () async => FreyaLinkBackend(
+            owner: _owner,
+            ledger: ledger,
+            paths: paths,
+            repo: WorkoutLogRepository(db),
+            ensureSession: (s) async => ensured.add(s),
+          ),
+        ),
+      ],
+    );
+    c.read(freyaGymLinkProvider);
+    return c;
+  }
+
+  void startGym(ProviderContainer c, {int sets = 2}) {
+    final n = c.read(gymStateProvider.notifier);
+    n.state = GymModeState(
+      showExercisePages: false,
+      showTimerPages: true,
+      dayId: 1,
+      iteration: 1,
+      routine: _routine([for (var i = 0; i < sets; i++) _config(1, exercises[0])]),
+      isInitialized: true,
+      workoutStart: workoutStart,
+    );
+    n.calculatePages();
+    c.read(gymModeVisibleProvider.notifier).set(true);
+  }
+
+  List<String> methods() => [for (final (m, _) in sent) m];
+
+  /// Waits (real time: the link's database work isn't microtasks only) until [done], at most 2 s.
+  Future<void> until(bool Function() done) async {
+    for (var i = 0; i < 200 && !done(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(done(), isTrue, reason: 'timed out');
+  }
+
+  /// Lets any pending link work run, where nothing is expected to happen.
+  Future<void> idle() => Future<void>.delayed(const Duration(milliseconds: 200));
+
+  /// The messages sent that the watch side's parser reads (`live`; the phone's `end` is checked raw).
+  List<WatchLinkMessage> sentLinks() => [
+    for (final (m, a) in sent)
+      if (m == 'sendLink') ?parseWatchLink(a! as String).message,
+  ];
+
+  /// Native calling into Dart, as the bridge does.
+  Future<Object?> fromNative(String method, [Object? args]) async {
+    final done = Completer<Object?>();
+    await messenger.handlePlatformMessage(
+      freyaWatchChannelName,
+      const StandardMethodCodec().encodeMethodCall(MethodCall(method, args)),
+      (data) =>
+          done.complete(data == null ? null : const StandardMethodCodec().decodeEnvelope(data)),
+    );
+    return done.future;
+  }
+
+  WatchLinkLive lastLive() => sentLinks().whereType<WatchLinkLive>().last;
+
+  group('Together is off until the watch follows (step 3c)', () {
+    test('by default gym mode never reaches the watch', () async {
+      final c = containerWith(together: false);
+      addTearDown(c.dispose);
+      startGym(c);
+      await idle();
+      expect(sent, isEmpty);
+      expect(c.read(freyaLinkStateProvider), FreyaLinkState.off);
+      expect(c.read(freyaLinkQueueProvider), isNull);
+    });
+  });
+
+  group('gym mode drives the watch', () {
+    test(
+      'at the start: the watch app opens and gets the live, by message and in the context',
+      () async {
+        final c = containerWith();
+        addTearDown(c.dispose);
+        startGym(c);
+        await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.following);
+        expect(methods().take(1), ['startWatchApp']);
+        final live = lastLive();
+        expect((live.owner, live.routineId, live.dayId, live.iteration), (_owner, 1, 1, 1));
+        expect(live.setKey, '1:1');
+        expect((live.draft?.reps, live.draft?.weight), (8, 40));
+        expect(live.phase, WatchLinkPhase.active);
+        final context =
+            sent.lastWhere((s) => s.$1 == 'updateLinkContext').$2! as Map<String, Object?>;
+        expect(parseWatchLink(context['live']! as String).message, isA<WatchLinkLive>());
+        expect(c.read(freyaLinkStateProvider), FreyaLinkState.following);
+      },
+    );
+
+    test('a watch that did not start leaves the phone alone: nothing is sent to it', () async {
+      startReply = 'notInstalled';
+      final c = containerWith();
+      addTearDown(c.dispose);
+      startGym(c);
+      await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.alone);
+      await idle();
+      expect(methods(), ['startWatchApp']);
+      expect(c.read(freyaLinkStateProvider), FreyaLinkState.alone);
+    });
+
+    test(
+      'a watch with its own workout answers with its session: the phone stops sending',
+      () async {
+        watchReply = (live) {
+          final m = jsonDecode(live) as Map<String, Object?>;
+          return jsonEncode({...m, 'sessionId': '0193f1a2-7b00-7c3d-8e4f-00000000beef'});
+        };
+        final c = containerWith();
+        addTearDown(c.dispose);
+        startGym(c);
+        await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.watchBusy);
+        final before = sent.length;
+        c.read(gymStateProvider.notifier).setCurrentPage(2);
+        await idle();
+        expect(sent.length, before, reason: 'no live to a watch that runs its own workout');
+      },
+    );
+
+    test('a change in gym mode sends a new live; an unchanged state sends nothing', () async {
+      final c = containerWith();
+      addTearDown(c.dispose);
+      startGym(c);
+      await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.following);
+      final n = c.read(gymStateProvider.notifier);
+      final count = sentLinks().length;
+      n.setShowExercisePages(false);
+      await idle();
+      expect(sentLinks().length, count, reason: 'same live');
+      final key = n.state.pages[1].slotPages.first.key;
+      withClock(
+        Clock.fixed(DateTime.now()),
+        () => n.markSlotPageAsDone(
+          key,
+          isDone: true,
+          log: Log(id: 'r1', exerciseId: 1, date: DateTime.now()),
+        ),
+      );
+      await until(() => lastLive().done.isNotEmpty);
+      expect(lastLive().done, ['1:1']);
+      expect(lastLive().rest, isNotNull, reason: 'the rest after the set');
+    });
+
+    test("the watch's status and commands are answered with this session's live", () async {
+      final c = containerWith();
+      addTearDown(c.dispose);
+      startGym(c);
+      await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.following);
+      final id = lastLive().sessionId;
+      final log = encodeWatchLink(
+        WatchLinkCommand.log(
+          at: DateTime.now().millisecondsSinceEpoch,
+          sessionId: id,
+          seq: 1,
+          setKey: '1:1',
+          values: const WatchLinkValues(reps: 9, weight: 42.5, rir: 1),
+        ),
+      );
+      final answer = await fromNative('linkMessage', log);
+      final live = parseWatchLink(answer! as String).message! as WatchLinkLive;
+      expect((live.sessionId, live.lastSeq), (id, 1));
+      expect(live.done, ['1:1']);
+      final rows = await db.select(db.workoutLogTable).get();
+      expect((rows.single.sessionId, rows.single.repetitions), (id, 9));
+      expect(ensured.single.id, id, reason: 'the session row before its first set');
+      expect(c.read(gymStateProvider).progressOf('log:1:1').done, isTrue);
+      final status = await fromNative('linkMessage', '{"v":2,"kind":"status"}');
+      expect((parseWatchLink(status! as String).message! as WatchLinkLive).sessionId, id);
+    });
+
+    test("gym mode's own log goes through the link's queue: one row with the watch's", () async {
+      final c = containerWith();
+      addTearDown(c.dispose);
+      startGym(c);
+      await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.following);
+      final id = lastLive().sessionId;
+      await fromNative(
+        'linkMessage',
+        encodeWatchLink(
+          WatchLinkCommand.log(
+            at: DateTime.now().millisecondsSinceEpoch,
+            sessionId: id,
+            seq: 1,
+            setKey: '1:2',
+            values: const WatchLinkValues(reps: 9, weight: 40, rir: null),
+          ),
+        ),
+      );
+      final n = c.read(gymStateProvider.notifier);
+      n.setCurrentPage(n.state.pageIndexOf('log:1:2')!);
+      c
+          .read(gymLogProvider.notifier)
+          .setLog(Log.fromSetConfigData(_config(1, exercises[0]))..repetitions = 6);
+      await n.logCurrentSet();
+      final rows = await db.select(db.workoutLogTable).get();
+      expect(rows, hasLength(1));
+      expect((rows.single.sessionId, rows.single.repetitions), (id, 6));
+    });
+
+    test('at the finish: the end goes by message, by queue and in the context', () async {
+      final c = containerWith();
+      addTearDown(c.dispose);
+      startGym(c);
+      await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.following);
+      final id = lastLive().sessionId;
+      sent.clear();
+      c.read(gymStateProvider.notifier).clear();
+      await until(() => methods().contains('sendLink'));
+      final context =
+          sent.firstWhere((s) => s.$1 == 'updateLinkContext').$2! as Map<String, Object?>;
+      final queued = sent.firstWhere((s) => s.$1 == 'transferEnd').$2! as String;
+      final message = sent.firstWhere((s) => s.$1 == 'sendLink').$2! as String;
+      for (final end in [context['end']! as String, queued, message]) {
+        final m = jsonDecode(end) as Map<String, Object?>;
+        expect((m['kind'], m['sessionId'], m['save']), ('end', id, true));
+      }
+      expect(c.read(freyaLinkStateProvider), FreyaLinkState.off);
+      expect(c.read(freyaLinkQueueProvider), isNull);
+    });
+
+    test('a workout with sets already logged keeps their session as the link session', () async {
+      const logged = '0193f1a2-7b00-7c3d-8e4f-0000000000aa';
+      final c = containerWith();
+      addTearDown(c.dispose);
+      startGym(c);
+      c
+          .read(gymStateProvider.notifier)
+          .markSlotPageAsDone(
+            'log:1:1',
+            isDone: true,
+            log: Log(id: 'r1', exerciseId: 1, sessionId: logged, date: DateTime.now()),
+          );
+      await until(() => sentLinks().isNotEmpty);
+      expect(lastLive().sessionId, logged);
+    });
+
+    test('the phone app restarted mid-workout keeps naming the session the same', () async {
+      final first = containerWith();
+      startGym(first);
+      await until(() => first.read(freyaLinkStateProvider) == FreyaLinkState.following);
+      final id = lastLive().sessionId;
+      first.dispose();
+      sent.clear();
+      final second = containerWith();
+      addTearDown(second.dispose);
+      startGym(second);
+      await until(() => sentLinks().isNotEmpty);
+      expect(lastLive().sessionId, id);
+    });
+  });
+
+  group('freyaLive', () {
+    GymModeState state({FreyaStoredRest? rest, int page = 1}) {
+      final c = ProviderContainer.test();
+      addTearDown(c.dispose);
+      final n = c.read(gymStateProvider.notifier);
+      n.state = GymModeState(
+        showExercisePages: false,
+        showTimerPages: true,
+        dayId: 1,
+        iteration: 1,
+        routine: _routine([_config(1, exercises[0]), _config(1, exercises[0])]),
+        isInitialized: true,
+        workoutStart: workoutStart,
+      );
+      n.calculatePages();
+      n.state = n.state.copyWith(currentPage: page, freyaRest: rest);
+      return n.state;
+    }
+
+    test('a rest longer than an hour is sent as an hour (the watch takes 0…3600)', () {
+      final live = freyaLive(
+        state(
+          rest: FreyaStoredRest(
+            setKey: '1:1',
+            startedAt: DateTime.utc(2026, 12, 29, 18),
+            total: const Duration(hours: 2),
+          ),
+        ),
+        owner: _owner,
+        sessionId: '0193f1a2-7b00-7c3d-8e4f-1a2b3c4d5e6f',
+        lastSeq: 0,
+      );
+      expect(live?.rest?.total, 3600);
+      expect(
+        parseWatchLink(encodeWatchLink(live!)).message,
+        isA<WatchLinkLive>(),
+        reason: 'the watch accepts it',
+      );
+    });
+
+    test("on the workout's last page the watch is told the end is near", () {
+      final s = state();
+      final last = s.pages.firstWhere((p) => p.type == PageType.session).pageIndex;
+      final live = freyaLive(
+        state(page: last),
+        owner: _owner,
+        sessionId: '0193f1a2-7b00-7c3d-8e4f-1a2b3c4d5e6f',
+        lastSeq: 0,
+      );
+      expect(live?.phase, WatchLinkPhase.endPrompt);
+    });
+  });
+
+  test('without a link, a gym mode write is the plain write', () async {
+    final c = ProviderContainer.test();
+    addTearDown(c.dispose);
+    var writes = 0;
+    final ref = c.read(Provider((ref) => ref));
+    await freyaLinkWrite(
+      ref,
+      'log:1:1',
+      Log(exerciseId: 1, date: DateTime.now()),
+      () async => writes++,
+    );
+    expect(writes, 1);
+  });
+
+  testWidgets("gym mode's chip names what the watch does", (tester) async {
+    final c = ProviderContainer.test();
+    addTearDown(c.dispose);
+    await pumpApp(
+      tester,
+      Scaffold(body: freyaLinkChip(const SizedBox(width: 300, height: 300))),
+      container: c,
+      locale: const Locale('pt'),
+      size: const Size(400, 400),
+    );
+    expect(find.byKey(const ValueKey('freya-link-chip')), findsNothing);
+    c.read(freyaLinkStateProvider.notifier).set(FreyaLinkState.following);
+    await tester.pump();
+    expect(find.text('Relógio acompanhando'), findsOneWidget);
+    c.read(freyaLinkStateProvider.notifier).set(FreyaLinkState.watchBusy);
+    await tester.pump();
+    expect(find.text('Treino em andamento no relógio'), findsOneWidget);
+    c.read(freyaLinkStateProvider.notifier).set(FreyaLinkState.alone);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('freya-link-chip')), findsNothing);
+  });
+}
