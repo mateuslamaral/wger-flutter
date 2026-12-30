@@ -141,6 +141,7 @@ class WatchExportInputs {
     this.lastAckAt,
     this.review = 0,
     this.plateStep = 2.5,
+    this.defaultRestSeconds,
   });
 
   final DateTime now;
@@ -164,6 +165,10 @@ class WatchExportInputs {
   final DateTime? lastAckAt;
   final int review;
   final double plateStep;
+
+  /// Gym mode's countdown between sets when that option is on, else null: a set with no rest of its own gets it
+  /// (the shared rest rule, PROTOCOL §8), so the watch alone rests as the phone does.
+  final int? defaultRestSeconds;
 }
 
 /// One planned set of a day (PROTOCOL §1 Page).
@@ -178,8 +183,13 @@ class WatchPage {
 
 /// The log pages of a gym day: the same walk and keys as `GymStateNotifier.calculatePages`
 /// (`<slotEntryId>:<setNr>` counted over the whole day) and the same planned values as `_draftFor`
-/// (`Log.fromSetConfigData`). Timer, overview and added-exercise pages are not exported.
-List<WatchPage> watchPagesFor(DayData day, String Function(int exerciseId) nameOf) {
+/// (`Log.fromSetConfigData`). Timer, overview and added-exercise pages are not exported. A set with no rest of its own
+/// gets [defaultRestSeconds] (gym mode's countdown when on); a rest of 0 stays 0 (no rest).
+List<WatchPage> watchPagesFor(
+  DayData day,
+  String Function(int exerciseId) nameOf, {
+  int? defaultRestSeconds,
+}) {
   final totals = <int, int>{};
   for (final slot in day.slots) {
     for (final c in slot.setConfigs) {
@@ -213,7 +223,7 @@ List<WatchPage> watchPagesFor(DayData day, String Function(int exerciseId) nameO
           'rir': c.rir,
           'rirMax': c.maxRir,
           'rpe': c.rpe,
-          'restSeconds': watchRestSeconds(c.restTime),
+          'restSeconds': c.restTime == null ? defaultRestSeconds : watchRestSeconds(c.restTime),
         }),
       );
     }
@@ -230,6 +240,10 @@ int? watchRestSeconds(num? rest) {
   final s = rest.round();
   return s < 0 || s > 3600 ? null : s;
 }
+
+/// Gym mode's countdown between sets as the copy's default rest: its seconds when the option is on, else null.
+int? watchDefaultRestSeconds({required bool countdownOn, required int seconds}) =>
+    countdownOn ? watchRestSeconds(seconds) : null;
 
 Map<WatchRefKind, Set<int>> watchCopyRefs(Map<String, Object?> copy) {
   final out = {for (final k in WatchRefKind.values) k: <int>{}};
@@ -301,7 +315,12 @@ Map<String, Object?> buildWatchCopy(WatchExportInputs i) {
         'name': watchCap(day.name, watchNameMax),
         'iteration': dd.iteration,
         'isRest': day.isRest,
-        'pages': day.isRest ? const [] : [for (final p in watchPagesFor(dd, nameOf)) p.json],
+        'pages': day.isRest
+            ? const []
+            : [
+                for (final p in watchPagesFor(dd, nameOf, defaultRestSeconds: i.defaultRestSeconds))
+                  p.json,
+              ],
       });
     }
     final td = todayDd?.day?.id;
