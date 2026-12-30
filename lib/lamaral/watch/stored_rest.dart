@@ -19,7 +19,7 @@
 // Freya (lamaral fork) — health runbooks/freya-phone-watch-interaction-REVIEW.md §4.2 and rank 9: gym mode's stored
 // rest, apart from the page on screen. 80_watch patches upstream gym state to hold one (`freyaRest`), set when a set
 // is logged under the shared rest rule ([watchRestRule]) or a countdown page is reached with no rest running, moved
-// by +30 s, cleared by Pular, saved with the workout. The rest getters (`restStartedAt`/`restEndsAt`) read it first;
+// by +30 s, cleared by Pular (which also ends its page's countdown), saved with the workout. The rest getters (`restStartedAt`/`restEndsAt`) read it first;
 // [FreyaRestAlarm] is the one rest-end vibration, on any gym-mode page. The notification and the Live Activity still
 // follow the countdown page on screen (they move to the stored rest in step 3b).
 
@@ -173,6 +173,27 @@ FreyaStoredRest? freyaRestOfPage(
   }
   final rest = FreyaStoredRest(setKey: setKey, startedAt: startedAt, total: duration);
   return rest.endsAt.isAfter(now) ? rest : null;
+}
+
+/// Pular: the countdowns it ends, by page key → the start that makes them end at [now]. They are the stored rest's
+/// own timer page and the timer page on screen, each only while it still counts down, so swiping back to it shows
+/// it over and neither it nor [FreyaRestAlarm] brings the skipped rest back.
+Map<String, DateTime> freyaSkippedTimers(GymModeState s, DateTime now) {
+  final current = s.getSlotEntryPageByIndex();
+  final keys = {
+    if (s.freyaRest case final r?) 'timer:${r.setKey}',
+    if (current != null && current.type == SlotPageType.timer) current.key,
+  };
+  final out = <String, DateTime>{};
+  for (final key in keys) {
+    final page = s.getSlotPageByKey(key);
+    final duration = page == null ? null : s.restDurationFor(page);
+    final start = s.progressOf(key).timerStartedAt;
+    if (duration != null && start != null && start.add(duration).isAfter(now)) {
+      out[key] = now.subtract(duration);
+    }
+  }
+  return out;
 }
 
 /// [s] with [rest] stored (null clears it).

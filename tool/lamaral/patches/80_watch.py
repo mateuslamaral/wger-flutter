@@ -101,7 +101,12 @@ replace(GN,
 replace(GN,
         "  void skipRest() {\n",
         "  void skipRest() {\n"
-        "    // lamaral:watch:rest-skip Pular ends the stored rest, on any page\n"
+        "    // lamaral:watch:rest-skip Pular ends the stored rest, on any page, and its page's countdown (swiping back\n"
+        "    // shows it over, and nothing brings the rest back)\n"
+        "    final freyaEnded = freyaSkippedTimers(state, clock.now());\n"
+        "    for (final MapEntry(:key, :value) in freyaEnded.entries) {\n"
+        "      _updateProgress(key, (p) => p.copyWith(timerStartedAt: value));\n"
+        "    }\n"
         "    if (state.freyaRest != null) {\n"
         "      state = state.copyWith(clearFreyaRest: true);\n"
         "      _saveProgress();\n"

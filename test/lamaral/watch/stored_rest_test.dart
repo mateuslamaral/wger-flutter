@@ -274,13 +274,65 @@ void main() {
         notifier.state.restEndsAt!.isAtSameMomentAs(t0.add(const Duration(seconds: 230))),
         isTrue,
       );
-      notifier.skipRest();
+      withClock(Clock.fixed(t0.add(const Duration(seconds: 210))), notifier.skipRest);
       expect(notifier.state.freyaRest, isNull);
       expect(
         notifier.state.currentPage,
         notifier.state.pageIndexOf('log:1:2'),
         reason: 'Pular off a timer page stays',
       );
+      final pageStart = notifier.state.progressOf('timer:1:1').timerStartedAt!;
+      expect(
+        pageStart
+            .add(const Duration(seconds: 90))
+            .isAtSameMomentAs(t0.add(const Duration(seconds: 210))),
+        isTrue,
+        reason: "Pular also ends the rest's own countdown page",
+      );
+    });
+
+    test(
+      'Pular on its countdown page ends that page: back on it, it is over and nothing comes back',
+      () {
+        start([_config(1, exercises[0]), _config(1, exercises[0])]);
+        log('log:1:1', t0);
+        notifier.state = notifier.state.copyWith(
+          currentPage: notifier.state.pageIndexOf('timer:1:1'),
+        );
+        withClock(Clock.fixed(t0.add(const Duration(seconds: 10))), notifier.skipRest);
+        expect(
+          notifier.state.currentPage,
+          notifier.state.pageIndexOf('log:1:2'),
+          reason: 'moves on',
+        );
+        expect(notifier.state.freyaRest, isNull);
+        withClock(
+          Clock.fixed(t0.add(const Duration(seconds: 20))),
+          () => notifier.setCurrentPage(notifier.state.pageIndexOf('timer:1:1')!),
+        );
+        expect(
+          notifier.state.freyaRest,
+          isNull,
+          reason: 'the skipped countdown is not stored again',
+        );
+        expect(notifier.state.restEndsAt!.isAfter(t0.add(const Duration(seconds: 20))), isFalse);
+      },
+    );
+
+    test('Pular on a countdown page reached by swiping (no logged set) ends it too', () {
+      start([_config(1, exercises[0]), _config(1, exercises[0])]);
+      withClock(
+        Clock.fixed(t0),
+        () => notifier.setCurrentPage(notifier.state.pageIndexOf('timer:1:1')!),
+      );
+      expect(notifier.state.freyaRest?.setKey, '1:1');
+      withClock(Clock.fixed(t0.add(const Duration(seconds: 5))), notifier.skipRest);
+      withClock(
+        Clock.fixed(t0.add(const Duration(seconds: 6))),
+        () => notifier.setCurrentPage(notifier.state.pageIndexOf('timer:1:1')!),
+      );
+      expect(notifier.state.freyaRest, isNull);
+      expect(notifier.state.restEndsAt!.isAfter(t0.add(const Duration(seconds: 6))), isFalse);
     });
 
     test('a running rest is kept when another countdown page is reached', () {
