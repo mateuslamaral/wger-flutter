@@ -29,6 +29,7 @@ import 'package:wger/core/snackbar.dart';
 import 'package:wger/lamaral/gym_ui/freya_gym.dart';
 import 'package:wger/lamaral/gym_ui/progression/progression.dart';
 import 'package:wger/lamaral/gym_ui/progression/queue.dart';
+import 'package:wger/lamaral/gym_ui/progression/rules.dart';
 import 'package:wger/lamaral/gym_ui/progression/target_rows.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
@@ -48,8 +49,17 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
   /// A tap is being worked on: the buttons are off, so a double tap does nothing twice.
   bool _busy = false;
 
+  /// "Desfazer" comes up partly under the button just tapped: the second tap of a double tap isn't meant for it.
+  Timer? _settling;
+
+  @override
+  void dispose() {
+    _settling?.cancel();
+    super.dispose();
+  }
+
   Future<void> _run(Future<String?> Function(FreyaProgression p) action) async {
-    if (_busy) {
+    if (_busy || (_settling?.isActive ?? false)) {
       return;
     }
     setState(() => _busy = true);
@@ -58,6 +68,7 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
       message = await action(ref.read(freyaProgressionProvider));
     } finally {
       if (mounted) {
+        _settling = Timer(const Duration(milliseconds: 500), () {});
         setState(() => _busy = false);
       }
     }
@@ -114,7 +125,7 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
     final offer = row.offer;
     final plan = offer.entries.first;
     final done = _target(row, offer.doneReps, offer.doneWeight);
-    final goal = _target(row, plan.shownReps, plan.shownWeight);
+    final goal = _goal(row, plan.shownReps, plan.shownWeight);
     final next = switch ((offer.reps, offer.weight)) {
       (final reps?, final weight?) => _target(row, reps, weight),
       (final reps?, null) => _reps(reps),
@@ -162,10 +173,21 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
     if (offer.heavier && next != null && offer.doneReps < next && !plan.repsRange) {
       return next == offer.startReps
           ? 'Você começou este exercício com ${_num(next)}. A meta não desce disso.'
-          : 'A meta fica com ${_num(next)} repetições, como nas outras séries.';
+          : 'A meta fica com ${_reps(next)}, como nas outras séries.';
     }
     if (offer.reps != null && goal != null && offer.reps! < goal) {
       return 'As repetições da meta passam de ${_num(goal)} para ${_num(offer.reps!)}.';
+    }
+    if (offer.reps != null && offer.reps! < offer.doneReps) {
+      return '${_num(offer.reps!)} é o menor número de repetições de hoje com essa carga.';
+    }
+    final done = offer.doneWeight;
+    final step = plan.weightRounding;
+    if (offer.weight != null &&
+        done != null &&
+        step != null &&
+        !freyaSameNumber(offer.weight, done)) {
+      return 'A carga da rotina muda de ${_num(step)} em ${_weight(row, step)}.';
     }
     if (row.others.isNotEmpty && offer.weight != null) {
       final loads = [for (final w in row.others) _num(w)];
@@ -179,7 +201,7 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
 
   List<Widget> _taken(FreyaTakenRow row, {required bool many}) {
     final c = FreyaColors.of(context);
-    final goal = _target(row, row.set.repetitions, row.set.weight);
+    final goal = _goal(row, row.set.repetitions, row.set.weight);
     final kept =
         row.delivery == ProgressionDelivery.offline || row.delivery == ProgressionDelivery.waiting;
     final when = switch (row.left) {
@@ -277,7 +299,10 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
                       : null;
                 }),
         ),
-        if (!job.undo) _link('Desfazer', () => _undo(id)),
+        if (job.undo)
+          _link('Deixar ${numbers((r) => r.oldValue)}', () => _leave(id))
+        else
+          _link('Desfazer', () => _undo(id)),
       ];
     }
 
@@ -324,6 +349,11 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
     return null;
   });
 
+  void _leave(String changeId) => _run((p) async {
+    await p.leaveRefusedUndo(changeId);
+    return null;
+  });
+
   // --- words -------------------------------------------------------------------------------------------------------
 
   String _name(FreyaTargetRow row) =>
@@ -340,6 +370,15 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
       : weight == null || weight == 0
       ? _reps(reps)
       : freyaSetText(context, reps, weight, _unit(row))!;
+
+  /// The same for the plan's target, whose reps can be a range: "8–12 × 60 kg".
+  String _goal(FreyaTargetRow row, num? reps, num? weight) {
+    final goal = _target(row, reps, weight);
+    final most = row.set.maxRepetitions;
+    return reps == null || most == null || most <= reps
+        ? goal
+        : goal.replaceFirst(_num(reps), '${_num(reps)}–${_num(most)}');
+  }
 
   Widget _text(List<(String, bool)> parts) => Text.rich(
     TextSpan(

@@ -1230,6 +1230,19 @@ void main() {
       });
     }
 
+    test('behind a refused one: waiting, not as if it was sent', () async {
+      final server = withStart();
+      final h = await start(server);
+      h.online(false);
+      final a = await earlier(() => h.take(heavier));
+      final b = await h.take([set(10, 45, session: 's2')], session: 's2');
+      server.beforeWrite = (_, _) => throw WgerHttpException(http.Response('{}', 400));
+      h.online(true);
+      await h.settle();
+      expect(h.progression.deliveryOf(a), ProgressionDelivery.refused);
+      expect(h.progression.deliveryOf(b), ProgressionDelivery.waiting);
+    });
+
     test('one problem per change, of this routine only, and it is not shown as taken', () async {
       final server = FakeWger([entryJson(sets: 1), entryJson(id: 2, sets: 2)]);
       final h = await start(server);

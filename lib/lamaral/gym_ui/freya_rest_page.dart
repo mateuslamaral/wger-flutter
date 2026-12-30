@@ -65,10 +65,20 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
   double _cardsHeight = 0;
   bool _targetFirst = false;
 
-  void _measureCards() {
+  /// The number of rows [_cardsHeight] is for. Until the card "daqui pra frente" is measured it is laid out unseen, so
+  /// it appears in its place.
+  int _measuredRows = 0;
+  bool _placed = false;
+
+  void _measureCards(int rows) {
     final height = _cards.currentContext?.size?.height;
-    if (mounted && height != null && (height - _cardsHeight).abs() > 0.5) {
-      setState(() => _cardsHeight = height);
+    if (mounted &&
+        height != null &&
+        (rows != _measuredRows || (height - _cardsHeight).abs() > 0.5)) {
+      setState(() {
+        _cardsHeight = height;
+        _measuredRows = rows;
+      });
     }
   }
 
@@ -163,7 +173,7 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
         ? math.min(screen.width - 120, screen.height * 0.3)
         : math.min(300.0 * (1 + (textScale - 1) * 0.35), screen.width - 56);
     if (targets.isNotEmpty) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _measureCards());
+      WidgetsBinding.instance.addPostFrameCallback((_) => _measureCards(targets.length));
     }
     Widget ringOf(double size) => Semantics(
       label: over ? 'Descanso terminado' : 'Descanso, faltam $timeText',
@@ -240,26 +250,34 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
                 // Ring and card share the free height: 40 % of what is left above the ring, the rest below the card
                 // (alone, the card's height is estimated from the text size).
                 final hasTargets = targets.isNotEmpty;
-                final cards = hasTargets ? _cardsHeight : 190 * textScale;
+                // Only the first time: later rows come and go in place
+                final unseen = hasTargets && _measuredRows == 0;
+                final cards = hasTargets && !unseen ? _cardsHeight : 190 * textScale;
                 final gap = hasTargets ? 20.0 : 32.0;
                 // With the card "daqui pra frente" the ring shrinks until both cards show; where even that isn't
                 // enough (a small iPhone, large text) that card goes first.
                 final left = box.maxHeight - 12 - gap - cards - 16;
                 final wanted = hasTargets ? left.clamp(_smallestRing, _ringWithCard) : fullSize;
                 // It stays first once it was, so no button moves away under a finger.
-                _targetFirst = hasTargets && (_targetFirst || left < _smallestRing);
+                _targetFirst = hasTargets && !unseen && (_targetFirst || left < _smallestRing);
                 final upNext = _UpNextCard(widget.slotKey, targets, key: const ValueKey('next'));
-                final targetCard = FreyaTargetCard(
+                final target = FreyaTargetCard(
                   widget.slotKey,
-                  key: const ValueKey('target'),
                   padding: EdgeInsets.only(
                     top: _targetFirst ? 0 : 14,
                     bottom: _targetFirst ? 14 : 0,
                   ),
                 );
+                final targetCard = Opacity(
+                  key: const ValueKey('target'),
+                  opacity: unseen ? 0 : 1,
+                  child: target,
+                );
+                final placed = _placed;
+                _placed = !hasTargets || !unseen;
                 return TweenAnimationBuilder<double>(
                   tween: Tween(end: math.min(wanted, fullSize)),
-                  duration: MediaQuery.disableAnimationsOf(context)
+                  duration: MediaQuery.disableAnimationsOf(context) || !placed
                       ? Duration.zero
                       : const Duration(milliseconds: 250),
                   curve: Curves.easeOut,

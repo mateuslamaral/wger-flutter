@@ -37,7 +37,11 @@ void freyaFollowPlan(WidgetRef ref) =>
 /// The loaded plan's targets, now.
 void freyaTakePlan(WidgetRef ref) {
   final gym = ref.read(gymStateProvider);
-  final id = gym.isInitialized ? gym.routine.id : null;
+  // Without pages there is no workout yet, nor its routine
+  if (gym.pages.isEmpty) {
+    return;
+  }
+  final id = gym.routine.id;
   final plan = id == null ? null : ref.read(routinesRiverpodProvider).value?.findByIdOrNull(id);
   if (plan != null) {
     ref.read(gymStateProvider.notifier).freyaTakeTargets(plan);
@@ -48,7 +52,8 @@ void freyaTakePlan(WidgetRef ref) {
 bool freyaIsAdded(String pageKey) => pageKey.startsWith('added:');
 
 /// Copies [plan]'s targets into [gym]'s sets. The sets themselves stay as they are, also when the plan has others now;
-/// so do swapped and added exercises.
+/// so do swapped and added exercises. Only this iteration's: [gym]'s routine can be the app's loaded plan itself, and the
+/// other iterations can have other targets.
 void freyaCopyTargets(Routine plan, GymModeState gym) {
   void copy(List<DayData> from, Iterable<SetConfigData> to) {
     final targets = {
@@ -78,8 +83,10 @@ void freyaCopyTargets(Routine plan, GymModeState gym) {
     }
   }
 
-  Iterable<SetConfigData> setsOf(List<DayData> days) =>
-      days.expand((d) => d.slots).expand((s) => s.setConfigs);
+  Iterable<SetConfigData> setsOf(List<DayData> days) => days
+      .where((d) => d.iteration == gym.iteration)
+      .expand((d) => d.slots)
+      .expand((s) => s.setConfigs);
 
   copy(plan.dayData, setsOf(gym.routine.dayData));
   // The pages can still hold the sets of the routine they were made from
@@ -91,8 +98,8 @@ void freyaCopyTargets(Routine plan, GymModeState gym) {
 }
 
 /// The open form [draft] of the set on [page] with the page's target. A number he changed stays; one still at the old
-/// target follows. Null: nothing to change.
-Log? freyaDraftWithTarget(SlotPageEntry? page, Log? draft) {
+/// target (in [oldUnitId]) follows. Null: nothing to change.
+Log? freyaDraftWithTarget(SlotPageEntry? page, Log? draft, {int? oldUnitId}) {
   final set = page?.setConfigData;
   if (set == null ||
       draft == null ||
@@ -104,7 +111,9 @@ Log? freyaDraftWithTarget(SlotPageEntry? page, Log? draft) {
     return null;
   }
   final unitId = set.weightUnitId ?? set.weightUnit?.id;
-  final oldWeight = freyaSameNumber(draft.weight, draft.weightTarget);
+  final oldWeight =
+      freyaSameNumber(draft.weight, draft.weightTarget) &&
+      (oldUnitId == null || draft.weightUnitId == oldUnitId);
   final oldReps = freyaSameNumber(draft.repetitions, draft.repetitionsTarget);
   final sameUnit = unitId == null || unitId == draft.weightUnitId;
   if (freyaSameNumber(draft.weightTarget, set.weight) &&
@@ -186,23 +195,9 @@ List<SlotPageEntry>? freyaLastRound(GymModeState gym, {SlotPageEntry? page}) {
   return freyaRoundOf(gym, last);
 }
 
-/// The planned sets of [exerciseId] done in this workout, oldest first: the stored [logs] and what gym mode has itself,
-/// which is newer than the stored copy. Not the added ones, which borrow a slot entry's id.
-List<Log> freyaSetsToday(GymModeState gym, int exerciseId, List<Log> logs) {
-  final own = {
-    for (final MapEntry(:key, value: p) in gym.progress.entries)
-      if (p.done) key: ?p.loggedEntry,
-  };
-  final ids = own.values.map((l) => l.id).nonNulls.toSet();
-  final sessions = own.values.map((l) => l.sessionId).nonNulls.toSet();
-  return [
-    for (final MapEntry(:key, value: l) in own.entries)
-      if (l.exerciseId == exerciseId && !freyaIsAdded(key)) l,
-    ...logs.where(
-      (l) =>
-          l.exerciseId == exerciseId &&
-          !ids.contains(l.id) &&
-          (sessions.contains(l.sessionId) || !l.date.isBefore(gym.workoutStart)),
-    ),
-  ]..sort((a, b) => a.date.compareTo(b.date));
-}
+/// The planned sets of [exerciseId] done in this workout, oldest first. Only what gym mode has on its pages: a stored log
+/// alone doesn't say whether its set was added, which borrows a slot entry's id, and after a restart nothing else does.
+List<Log> freyaSetsToday(GymModeState gym, int exerciseId) => [
+  for (final MapEntry(:key, value: p) in gym.progress.entries)
+    if (p.done && !freyaIsAdded(key) && p.loggedEntry?.exerciseId == exerciseId) p.loggedEntry!,
+]..sort((a, b) => a.date.compareTo(b.date));

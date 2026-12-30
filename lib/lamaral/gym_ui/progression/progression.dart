@@ -103,6 +103,9 @@ class FreyaProgression {
   /// Jobs the server said no to. He is told; no timer tries them again, only what sends anyway (a load, a restart).
   final _refused = <ProgressionJob>[];
 
+  /// When he chose the plan's number over his, per entry: a set from before that offers it no more.
+  final _answered = <int, DateTime>{};
+
   /// The last try left something unsent.
   bool _failing = false;
 
@@ -147,6 +150,7 @@ class FreyaProgression {
     _readable = false;
     _repaired.clear();
     _refused.clear();
+    _answered.clear();
     _failing = false;
     _data = const ProgressionData();
     _reverts.clear();
@@ -260,6 +264,12 @@ class FreyaProgression {
     if (jobs.any(_isRefused)) {
       return ProgressionDelivery.refused;
     }
+    // Behind one the server refused: it isn't sent before that one is settled
+    if (jobs.any(
+      (j) => _data.jobsOf(j.entryId).takeWhile((e) => !identical(e, j)).any(_isRefused),
+    )) {
+      return ProgressionDelivery.waiting;
+    }
     if (!_ref.read(networkStatusProvider)) {
       return ProgressionDelivery.offline;
     }
@@ -291,7 +301,10 @@ class FreyaProgression {
     var freePress = false;
     for (final e in entries) {
       final block = _blockFor(e);
-      if (_tooNew(e) || _data.jobsOf(e.id).any((j) => j.inConflict)) {
+      final answered = _answered[e.id];
+      if (_tooNew(e) ||
+          _data.jobsOf(e.id).any((j) => j.inConflict || _isRefused(j)) ||
+          answered != null && !done.date.isAfter(answered)) {
         return null;
       }
       final history = block?.historyFor(e, settled: _settled(e.id));
@@ -648,6 +661,7 @@ class FreyaProgression {
           block.replace(change.undo()),
         );
       }
+      _answered[job.entryId] = clock.now();
       final written = [
         for (final r in job.rows.reversed)
           if (r.tried && r.state != RowState.conflict) r.reversed(),
@@ -669,6 +683,36 @@ class FreyaProgression {
     }
     await _set(data);
     await _undoOtherHalves();
+    unawaited(send());
+  }
+
+  /// The server refused to take a change back: what it has stays. The history says undone, but the plan's number counts.
+  Future<void> leaveRefusedUndo(String changeId) async {
+    await _loaded;
+    if (!_active) {
+      return;
+    }
+    final left = [
+      for (final j in _data.jobs)
+        if (j.changeId == changeId && j.undo && _isRefused(j)) j,
+    ];
+    for (final job in left) {
+      _reverts.add(
+        job.copyWith(
+          rows: [
+            for (final r in job.rows)
+              if (r.state != RowState.sent) r.reversed(),
+          ],
+        ),
+      );
+    }
+    _refused.removeWhere((r) => left.any((j) => r.sameWork(j)));
+    await _set(
+      _data.withJobs([
+        for (final j in _data.jobs)
+          if (!left.contains(j)) j,
+      ]),
+    );
     unawaited(send());
   }
 

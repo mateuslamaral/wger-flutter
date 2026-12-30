@@ -113,6 +113,9 @@ class FakeWger {
   bool singleSets = false;
   Set<int> supersets = const {};
 
+  /// The load of a second iteration (week); null: the plan has only one.
+  num? secondWeek;
+
   /// Server 2.7 doesn't send `text_repr_short` yet.
   bool shortText = false;
 
@@ -155,7 +158,9 @@ class FakeWger {
         return http.Response('{}', status);
       }
       final body = jsonEncode(
-        path.endsWith('structure') ? _structure() : [_days(path)],
+        path.endsWith('structure')
+            ? _structure()
+            : [_days(path), if (secondWeek != null) _week2(path)],
       );
       if (path.endsWith('structure')) {
         await duringRead?.call();
@@ -195,6 +200,16 @@ class FakeWger {
       oldDays = false;
     }
     return old;
+  }
+
+  Json _week2(String path) {
+    final days = jsonDecode(jsonEncode(_dayData(gym: singleSets && path.endsWith('gym')))) as Json;
+    for (final slot in (days['slots'] as List).cast<Json>()) {
+      for (final set in (slot['sets'] as List).cast<Json>()) {
+        set['weight'] = secondWeek!.toStringAsFixed(2);
+      }
+    }
+    return {...days, 'iteration': 2, 'date': '2026-04-22'};
   }
 
   Json get _day => {
@@ -300,7 +315,9 @@ class FakeWger {
       'weight_unit': e['weight_unit'],
       'weight_rounding': e['weight_rounding'],
       'repetitions': r?.toStringAsFixed(2),
-      'max_repetitions': null,
+      'max_repetitions': (e['max_repetitions_configs'] as List).isEmpty
+          ? null
+          : ((e['max_repetitions_configs'] as List).single as Json)['value'],
       'repetitions_unit': e['repetition_unit'],
       'repetitions_rounding': e['repetition_rounding'],
       'rir': null,
