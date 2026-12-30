@@ -312,6 +312,13 @@ class WatchSync {
 
   bool get optedIn => _owner != null && _optInOwner == _owner;
 
+  /// The login is known to be signed out (not just still loading).
+  bool get signedOut => _signedOut;
+  bool _signedOut = false;
+
+  /// Gym mode's watch link, closed before the confirmed logout deletes the account's link data (gym_link.dart).
+  Future<void> Function()? beforeLogoutWipe;
+
   String? get owner => _owner;
 
   /// The importer over this process's ledger and the drift DB.
@@ -437,6 +444,7 @@ class WatchSync {
       return;
     }
     final a = next.value;
+    _signedOut = a.status == AuthStatus.loggedOut;
     switch (a.status) {
       case AuthStatus.loggedIn:
         final tag = watchOwnerTag(a.serverUrl, a.credential?.userId);
@@ -858,6 +866,11 @@ class WatchSync {
     _scanBlockedUntil = clock.now().add(const Duration(minutes: 1));
     return _enqueue(() async {
       final owner = _owner;
+      try {
+        await beforeLogoutWipe?.call();
+      } catch (e) {
+        _logger.warning('watch link not closed before the wipe (${e.runtimeType})');
+      }
       if (owner != null) {
         await (await importer()).wipeForLogout(owner);
       }

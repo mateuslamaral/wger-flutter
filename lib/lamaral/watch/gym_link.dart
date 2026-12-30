@@ -35,6 +35,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:powersync/powersync.dart' as ps;
 import 'package:wger/core/consts.dart';
 import 'package:wger/core/json.dart';
+import 'package:wger/core/network/auth_notifier.dart';
 import 'package:wger/core/shared_preferences.dart';
 import 'package:wger/database/powersync/database.dart';
 import 'package:wger/features/routines/models/log.dart';
@@ -232,15 +233,21 @@ Future<String?> freyaOpenWorkoutSession(
   return open?.id;
 }
 
-/// The signed-in account (its owner tag, null when signed out) and whether it turned on `Usar o Apple Watch`.
-typedef FreyaLinkAccount = ({String? owner, bool optedIn});
+/// The signed-in account (its owner tag, null when signed out), whether it turned on `Usar o Apple Watch`, and
+/// whether the app is known to be signed out (not just still loading the login).
+typedef FreyaLinkAccount = ({String? owner, bool optedIn, bool signedOut});
 
 /// The account as the watch link knows it now (WatchSync); a change is announced by `freyaWatchStatusProvider`.
 final freyaLinkAccountProvider = Provider<FreyaLinkAccount Function()>((ref) {
   return () {
     final sync = ref.read(freyaWatchSyncProvider);
-    return (owner: sync.owner, optedIn: sync.optedIn);
+    return (owner: sync.owner, optedIn: sync.optedIn, signedOut: sync.signedOut);
   };
+});
+
+/// Registers what the confirmed logout runs before its wipe (WatchSync.beforeLogoutWipe).
+final freyaLinkWipeHookProvider = Provider<void Function(Future<void> Function() hook)>((ref) {
+  return (hook) => ref.read(freyaWatchSyncProvider).beforeLogoutWipe = hook;
 });
 
 /// The plan of each set of the workout by its link key, as gym mode logs it (`Log.fromSetConfigData`).
@@ -370,23 +377,47 @@ Future<void> _saveLinkSession(DateTime? workoutStart, String? sessionId) async {
   }
 }
 
+/// Removes the saved session id when it is [sessionId]'s (another session may have saved its own meanwhile).
+Future<void> _forgetLinkSession(String sessionId) async {
+  try {
+    final raw = await PreferenceHelper.asyncPref.getString(freyaLinkSessionKey);
+    if (raw != null && (jsonDecode(raw) as Map<String, Object?>)['sessionId'] == sessionId) {
+      await PreferenceHelper.asyncPref.remove(freyaLinkSessionKey);
+    }
+  } catch (e) {
+    _logger.warning('link session not removed (${e.runtimeType})');
+  }
+}
+
 class _Session {
-  _Session(this.id, this.handler, this.backend, this.plan, GymModeState s)
-    : workoutStart = s.workoutStart,
-      dayId = s.dayId,
-      routineId = s.routine.id,
-      validUntil = s.validUntil;
+  _Session(this.id, this.backend, this.plan, GymModeState s) {
+    see(s);
+  }
 
   final String id;
-  final WatchCommandHandler handler;
+
+  /// Set right after the session is made: the handler's open may already write a set (a kept watch log), which
+  /// creates the workout session row from this session's fields.
+  late final WatchCommandHandler handler;
   final FreyaLinkBackend backend;
   Map<String, WatchSetPlan> plan;
 
-  /// Gym mode's workout as last seen: "Começar treino" moves its start, the session stays.
-  DateTime workoutStart;
-  final int dayId;
-  final int? routineId;
-  DateTime validUntil;
+  /// Gym mode's workout as last seen: "Começar treino" moves its start, the session stays; so does another day of
+  /// the same workout session.
+  late DateTime workoutStart;
+  late int dayId;
+  late int? routineId;
+  late DateTime validUntil;
+
+  /// The phone's rows the handler was told about, by set key.
+  Map<String, String> phoneRows = const {};
+
+  void see(GymModeState s) {
+    workoutStart = s.workoutStart;
+    dayId = s.dayId;
+    routineId = s.routine.id;
+    validUntil = s.validUntil;
+  }
 }
 
 /// Gym mode's side of Together (health review §4.2): one session per workout, from gym mode's start to its finish.
@@ -406,6 +437,12 @@ class FreyaGymLink implements WatchLinkGym {
 
   _Session? _session;
   bool _opening = false;
+
+  /// Deciding whether a new workout in gym mode is still this session (async: its workout session is looked up).
+  bool _switching = false;
+
+  /// The signed-out cleanup ran (once per sign-out).
+  bool _signedOutCleared = false;
   bool _started = false;
   String? _lastLive;
   Timer? _resend;
@@ -430,6 +467,21 @@ class FreyaGymLink implements WatchLinkGym {
     return a.optedIn ? a.owner : null;
   }
 
+  /// The confirmed logout's wipe (WatchSync, before it deletes the account's link data): the session closes without
+  /// keeping anything for Revisar, and the watch's copy goes.
+  Future<void> closeForWipe() async {
+    final session = _session;
+    if (session != null) {
+      _detach(session);
+      try {
+        await session.handler.close(hold: false);
+      } catch (e) {
+        _logger.warning('watch link not closed (${e.runtimeType})');
+      }
+    }
+    await _clearSaved();
+  }
+
   void start() {
     if (_started) {
       return;
@@ -441,9 +493,16 @@ class FreyaGymLink implements WatchLinkGym {
       return;
     }
     _account = _currentAccount();
+    _ref.read(freyaLinkWipeHookProvider)(closeForWipe);
     _ref.listen(gymStateProvider, (_, s) => _onGym(s), fireImmediately: true);
     _ref.listen(gymModeVisibleProvider, (_, _) => _onGym(_state));
     _ref.listen(freyaWatchStatusProvider, (_, _) => _onAccount());
+    // WatchSync reads the login first (its own listener): a start signed out publishes no new status.
+    _ref.listen(
+      authProvider,
+      (_, _) => scheduleMicrotask(() => _ref.mounted ? _onAccount() : null),
+    );
+    _onAccount();
     _commands = _channel.commandsChanged.listen((_) => unawaited(drain()));
   }
 
@@ -452,26 +511,33 @@ class FreyaGymLink implements WatchLinkGym {
     unawaited(_commands?.cancel());
   }
 
-  /// Logout or `Desligar relógio`: the running session closes without a word to the watch, and the old account's
-  /// `live`, `end` and saved session id go.
+  /// Logout (also an expired login) or `Desligar relógio`: the running session closes without a word to the watch,
+  /// its waiting sets go to Revisar (a confirmed logout already closed it through [closeForWipe], keeping none), and
+  /// the old account's `live`, `end` and saved session id go. An app that starts signed out clears them too.
   void _onAccount() {
     final now = _currentAccount();
     final was = _account;
     _account = now;
+    final signedOut = _ref.read(freyaLinkAccountProvider)().signedOut;
+    if (!signedOut) {
+      _signedOutCleared = false;
+    }
     if (was == null || was == now) {
+      if (signedOut && !_signedOutCleared) {
+        _signedOutCleared = true;
+        unawaited(_clearSaved());
+      }
       return;
     }
+    _signedOutCleared = signedOut;
     final session = _session;
     if (session != null) {
       _detach(session);
       unawaited(
-        session.handler
-            // Still signed in (`Desligar relógio`): late sets wait in Revisar. Signed out: they go with the account.
-            .close(hold: _ref.read(freyaLinkAccountProvider)().owner == was)
-            .catchError((Object e) {
-              _logger.warning('watch link not closed (${e.runtimeType})');
-              return 0;
-            }),
+        session.handler.close().catchError((Object e) {
+          _logger.warning('watch link not closed (${e.runtimeType})');
+          return 0;
+        }),
       );
     }
     unawaited(_clearSaved());
@@ -483,6 +549,9 @@ class FreyaGymLink implements WatchLinkGym {
   }
 
   void _onGym(GymModeState s) {
+    if (_switching) {
+      return; // looked at again once decided
+    }
     final session = _session;
     if (session == null) {
       if (!_opening && s.isInitialized && _ref.read(gymModeVisibleProvider)) {
@@ -502,8 +571,7 @@ class FreyaGymLink implements WatchLinkGym {
     }
     if (!s.workoutStart.isAtSameMomentAs(session.workoutStart)) {
       if (!_sameWorkout(session, s)) {
-        unawaited(_finish(session, null, save: true));
-        _onGym(s); // the new workout's session
+        unawaited(_switch(session));
         return;
       }
       // "Começar treino", or the saved progress restored: the same workout, the same session.
@@ -511,6 +579,16 @@ class FreyaGymLink implements WatchLinkGym {
       unawaited(_saveLinkSession(s.workoutStart, session.id));
     }
     session.validUntil = s.validUntil;
+    // Sets the handler doesn't know yet (saved without the link while it opened, restored meanwhile).
+    final rows = freyaLinkPhoneRows(s);
+    if (!const MapEquality<String, String>().equals(rows, session.phoneRows)) {
+      session.phoneRows = rows;
+      unawaited(
+        session.handler
+            .notePhoneRows(rows)
+            .catchError((Object e) => _logger.warning('link rows not noted (${e.runtimeType})')),
+      );
+    }
     final plan = freyaLinkPlan(s);
     if (!const MapEquality<String, WatchSetPlan>().equals(plan, session.plan)) {
       session.plan = plan;
@@ -534,6 +612,38 @@ class FreyaGymLink implements WatchLinkGym {
       !session.validUntil.isBefore(clock.now()) &&
       s.progress.values.every((p) => (p.loggedEntry?.sessionId ?? session.id) == session.id);
 
+  /// The session id gym mode's workout [s] has: a set's, the saved one, or the workout session the app would join.
+  Future<String?> _idFor(GymModeState s, FreyaLinkBackend backend) async =>
+      s.progress.values.map((p) => p.loggedEntry?.sessionId).nonNulls.firstOrNull ??
+      await _loadLinkSession(s.workoutStart) ??
+      await backend.openSession(s.routine.id, clock.now());
+
+  /// Gym mode shows another workout (another day, an expired one): when it still has this session's id (another
+  /// day logged into the same workout session) the session goes on, else it ends and a new one opens.
+  Future<void> _switch(_Session session) async {
+    _switching = true;
+    var same = false;
+    try {
+      final s = _state;
+      same = s.isInitialized && await _idFor(s, session.backend) == session.id;
+      if (same && _session == session) {
+        session.see(s);
+        await _saveLinkSession(s.workoutStart, session.id);
+      }
+    } catch (e) {
+      _logger.warning('watch link: new workout not checked (${e.runtimeType})');
+    } finally {
+      _switching = false;
+    }
+    if (!_ref.mounted || _session != session) {
+      return;
+    }
+    if (!same) {
+      unawaited(_finish(session, null, save: true));
+    }
+    _onGym(_state); // the same session's live, or the new workout's session
+  }
+
   Future<void> _open() async {
     _opening = true;
     final ready = Completer<WatchCommandHandler?>();
@@ -550,22 +660,17 @@ class FreyaGymLink implements WatchLinkGym {
         retry = true;
         return;
       }
-      final logged = s.progress.values.map((p) => p.loggedEntry?.sessionId).nonNulls.firstOrNull;
-      final id =
-          logged ??
-          await _loadLinkSession(s.workoutStart) ??
-          await backend.openSession(s.routine.id, clock.now()) ??
-          ps.uuid.v7();
+      final id = await _idFor(s, backend) ?? ps.uuid.v7();
       await _saveLinkSession(s.workoutStart, id);
       final plan = freyaLinkPlan(s);
-      late final _Session opened;
-      final handler = await WatchCommandHandler.open(
+      final opened = _Session(id, backend, plan, s)..phoneRows = freyaLinkPhoneRows(s);
+      final handler = opened.handler = await WatchCommandHandler.open(
         session: WatchLinkSession(sessionId: id, owner: backend.owner, sets: plan),
         gym: this,
         repo: backend.repo,
         ledger: backend.ledger,
         paths: backend.paths,
-        phoneRows: freyaLinkPhoneRows(s),
+        phoneRows: opened.phoneRows,
         beforeNewRow: () => backend.ensureSession(
           WorkoutSession(
             id: id,
@@ -575,7 +680,6 @@ class FreyaGymLink implements WatchLinkGym {
           ),
         ),
       );
-      opened = _Session(id, handler, backend, plan, s);
       _session = opened;
       ready.complete(handler);
       _channel.onLinkMessage(_onMessage);
@@ -639,7 +743,7 @@ class FreyaGymLink implements WatchLinkGym {
     _detach(session);
     try {
       await session.handler.close();
-      await _saveLinkSession(session.workoutStart, null);
+      await _forgetLinkSession(session.id);
       if (was == FreyaLinkState.off) {
         return; // it ended before the watch was asked to follow
       }

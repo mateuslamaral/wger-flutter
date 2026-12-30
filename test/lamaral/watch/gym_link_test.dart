@@ -30,6 +30,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+import 'package:wger/core/network/auth_notifier.dart';
 import 'package:wger/core/shared_preferences.dart';
 import 'package:wger/database/powersync/database.dart';
 import 'package:wger/features/exercises/models/exercise.dart';
@@ -51,12 +52,14 @@ import 'package:wger/lamaral/watch/gym_link.dart';
 import 'package:wger/lamaral/watch/ledger.dart';
 import 'package:wger/lamaral/watch/link.dart';
 import 'package:wger/lamaral/watch/paths.dart';
+import 'package:wger/lamaral/watch/protocol.dart' show watchOwnerTag;
 import 'package:wger/lamaral/watch/stored_rest.dart';
 
 import '../../../test_data/exercises.dart';
 import '../../../test_data/routines.dart';
 import '../../helpers/in_memory_drift.dart';
 import '../../helpers/pump_app.dart';
+import '../reminders/helpers.dart' show SettableAuth, loggedIn, loggedOut;
 
 const _owner = '7@3f2a9c1e';
 
@@ -127,7 +130,7 @@ void main() {
     ensured = [];
     startReply = 'started';
     watchReply = (live) => live;
-    account = (owner: _owner, optedIn: true);
+    account = (owner: _owner, optedIn: true, signedOut: false);
     backendGate = null;
     watchReachable = true;
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -556,8 +559,8 @@ void main() {
     });
 
     for (final (what, after) in [
-      ('logout', (owner: null, optedIn: false)),
-      ('Desligar relógio', (owner: _owner, optedIn: false)),
+      ('logout', (owner: null, optedIn: false, signedOut: true)),
+      ('Desligar relógio', (owner: _owner, optedIn: false, signedOut: false)),
     ]) {
       test('5. $what closes the link and clears its live, end and saved session', () async {
         final c = containerWith();
@@ -670,6 +673,245 @@ void main() {
       addTearDown(c.dispose);
       startGym(c);
       expect(await following(c), open.id);
+    });
+  });
+
+  group('step 3c: the second review', () {
+    Future<String> following(ProviderContainer c) async {
+      await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.following);
+      return lastLive().sessionId;
+    }
+
+    List<Map<String, Object?>> ends() => [
+      for (final (m, a) in sent)
+        if (m == 'transferEnd') jsonDecode(a! as String) as Map<String, Object?>,
+    ];
+
+    Future<String?> savedSession() => PreferenceHelper.asyncPref.getString(freyaLinkSessionKey);
+
+    String watchLog(String id, int seq, String setKey, {DateTime? at, num reps = 9}) =>
+        encodeWatchLink(
+          WatchLinkCommand.log(
+            at: (at ?? DateTime.now()).millisecondsSinceEpoch,
+            sessionId: id,
+            seq: seq,
+            setKey: setKey,
+            values: WatchLinkValues(reps: reps, weight: 40, rir: null),
+          ),
+        );
+
+    test('1. a watch set kept from before a restart applies when the link opens again', () async {
+      const id = '0193f1a2-7b00-7c3d-8e4f-0000000000dd';
+      await PreferenceHelper.asyncPref.setString(
+        freyaLinkSessionKey,
+        jsonEncode({'workoutStart': workoutStart.toIso8601String(), 'sessionId': id}),
+      );
+      await paths.commands.create(recursive: true);
+      await File('${paths.commands.path}/ahead-$id-1.json').writeAsString(watchLog(id, 1, '1:1'));
+      final c = containerWith();
+      addTearDown(c.dispose);
+      startGym(c);
+      expect(await following(c), id);
+      final rows = await db.select(db.workoutLogTable).get();
+      expect((rows.single.sessionId, rows.single.repetitions), (id, 9));
+      expect(ensured.single.id, id, reason: 'the session row, from the session being opened');
+      expect(c.read(gymStateProvider).progressOf('log:1:1').done, isTrue);
+    });
+
+    test('3. another day logged into the same workout session keeps the link running', () async {
+      final c = containerWith();
+      addTearDown(c.dispose);
+      startGym(c);
+      final id = await following(c);
+      await db
+          .into(db.workoutSessionTable)
+          .insert(
+            WorkoutSession(
+              id: id,
+              routineId: 1,
+              dayId: 1,
+              datetimeStart: DateTime.now().subtract(const Duration(minutes: 30)),
+            ).toCompanion(),
+          );
+      final n = c.read(gymStateProvider.notifier);
+      n.state = n.state.copyWith(dayId: 2, workoutStart: DateTime.now());
+      await until(() => lastLive().dayId == 2);
+      await idle();
+      expect(ends(), isEmpty, reason: 'no end for a session that goes on');
+      expect(lastLive().sessionId, id);
+      expect(await savedSession(), contains(id));
+    });
+
+    test(
+      '4. a set the link learns about late (saved without it, restored) stays one row',
+      () async {
+        final c = containerWith();
+        addTearDown(c.dispose);
+        startGym(c);
+        final id = await following(c);
+        final phone = Log(
+          id: '0193f1a2-7b00-7c3d-8e4f-00000000ab01',
+          exerciseId: exercises[0].id,
+          slotEntryId: 1,
+          repetitions: 8,
+          date: DateTime.now(),
+        );
+        await WorkoutLogRepository(db).addLocalDrift(phone);
+        c.read(gymStateProvider.notifier).markSlotPageAsDone('log:1:1', isDone: true, log: phone);
+        await idle();
+        await fromNative('linkMessage', watchLog(id, 1, '1:1', reps: 11));
+        final rows = await db.select(db.workoutLogTable).get();
+        expect(rows, hasLength(1));
+        expect((rows.single.id, rows.single.repetitions), (phone.id, 11));
+      },
+    );
+
+    test('a late watch log after Pular brings no old rest back', () async {
+      final c = containerWith();
+      addTearDown(c.dispose);
+      startGym(c);
+      final id = await following(c);
+      final n = c.read(gymStateProvider.notifier);
+      final now = DateTime.now();
+      n.markSlotPageAsDone(
+        'log:1:2',
+        isDone: true,
+        log: Log(id: 'r2', exerciseId: 1, date: now),
+      );
+      n.skipRest();
+      expect(c.read(gymStateProvider).freyaRest, isNull);
+      await fromNative(
+        'linkMessage',
+        watchLog(id, 1, '1:1', at: now.subtract(const Duration(seconds: 30))),
+      );
+      expect(c.read(gymStateProvider).progressOf('log:1:1').done, isTrue);
+      expect(c.read(gymStateProvider).freyaRest, isNull);
+    });
+
+    test('an app that starts signed out clears the old live, end and saved session', () async {
+      await PreferenceHelper.asyncPref.setString(freyaLinkSessionKey, '{"sessionId":"x"}');
+      account = (owner: null, optedIn: false, signedOut: true);
+      final c = containerWith();
+      addTearDown(c.dispose);
+      await until(() => methods().contains('updateLinkContext'));
+      expect(sent.single.$2, {'live': null, 'end': null});
+      await idle();
+      expect(await savedSession(), isNull);
+    });
+
+    test("closing the old session keeps the new one's saved id", () async {
+      final c = containerWith();
+      addTearDown(c.dispose);
+      startGym(c);
+      final old = await following(c);
+      // The old session's queue is busy with a write when it closes.
+      final gate = Completer<void>();
+      final ref = c.read(Provider((ref) => ref));
+      final write = freyaLinkWrite(
+        ref,
+        'log:1:1',
+        Log(exerciseId: 1, date: DateTime.now()),
+        wasDone: false,
+        add: () => gate.future,
+        update: () async {},
+      );
+      await idle();
+      final n = c.read(gymStateProvider.notifier);
+      n.state = n.state.copyWith(dayId: 2, workoutStart: DateTime.now());
+      await until(() => lastLive().sessionId != old);
+      final fresh = lastLive().sessionId;
+      expect(await savedSession(), contains(fresh));
+      gate.complete();
+      await write;
+      await until(() => ends().isNotEmpty);
+      await idle();
+      expect(await savedSession(), contains(fresh));
+    });
+
+    group('2. sign-out, through the real login and WatchSync', () {
+      final owner7 = watchOwnerTag('https://a.example', '7')!;
+      late SettableAuth auth;
+
+      Future<(ProviderContainer, WatchSync)> boot() async {
+        auth = SettableAuth(loggedIn(user: '7'));
+        final c = ProviderContainer.test(
+          overrides: [
+            authProvider.overrideWith(() => auth),
+            freyaTogetherProvider.overrideWithValue(true),
+            driftPowerSyncDatabase.overrideWithValue(db),
+            freyaWatchPathsProvider.overrideWith((_) async => paths),
+            freyaWatchLedgerProvider.overrideWith((_) async => ledger),
+            freyaWatchSyncProvider.overrideWith((ref) {
+              final s = WatchSync(
+                ref,
+                listenSources: false,
+                debounce: Duration.zero,
+                platformSupported: true,
+                readInputs: (owner, name, units) async => null,
+              );
+              ref.onDispose(s.dispose);
+              s.start();
+              return s;
+            }),
+            freyaLinkBackendProvider.overrideWithValue(
+              () async => FreyaLinkBackend(
+                owner: owner7,
+                ledger: ledger,
+                paths: paths,
+                repo: WorkoutLogRepository(db),
+                ensureSession: (s) async => ensured.add(s),
+                openSession: (routineId, at) async => null,
+              ),
+            ),
+          ],
+        );
+        await c.read(authProvider.future);
+        final s = c.read(freyaWatchSyncProvider);
+        await s.idle();
+        await s.setOptIn(true);
+        await s.idle();
+        c.read(freyaGymLinkProvider);
+        return (c, s);
+      }
+
+      /// A watch set waiting for an earlier one (seq 2 before 1).
+      Future<void> waitingSet(ProviderContainer c) async {
+        final id = await following(c);
+        await fromNative('linkMessage', watchLog(id, 2, '1:2'));
+        expect(await db.select(db.workoutLogTable).get(), isEmpty, reason: 'waits for seq 1');
+      }
+
+      test('an expired login keeps the waiting set for Revisar', () async {
+        final (c, s) = await boot();
+        addTearDown(c.dispose);
+        startGym(c);
+        await waitingSet(c);
+        auth.set(loggedOut);
+        await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.off);
+        await s.idle();
+        await idle();
+        expect(await ledger.heldCommands(owner7), hasLength(1));
+      });
+
+      test('the confirmed logout closes the link first and keeps nothing', () async {
+        final (c, s) = await boot();
+        addTearDown(c.dispose);
+        startGym(c);
+        await waitingSet(c);
+        await s.onLogoutConfirmed(wipeAll: false);
+        auth.set(loggedOut);
+        await s.idle();
+        await idle();
+        expect(c.read(freyaLinkStateProvider), FreyaLinkState.off);
+        expect(await ledger.heldCommands(owner7), isEmpty);
+        expect(
+          paths.commands
+              .listSync()
+              .map((f) => f.path.split('/').last)
+              .where((n) => n.startsWith('ahead-')),
+          isEmpty,
+        );
+      });
     });
   });
 

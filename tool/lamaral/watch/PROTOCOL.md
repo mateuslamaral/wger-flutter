@@ -253,7 +253,9 @@ context keys and the chip), so with it off gym mode never reaches the watch; at 
   mode's state when the link is ready counts, so a start moved meanwhile (Dashboard, restore) opens it anyway.
 - **Same workout, new start:** "Começar treino" and the restore move `workoutStart` within the same day before the
   workout expires: the session stays (saved under the new start). Another day, an expired workout or a set of
-  another session is another workout: the old session ends, a new one opens.
+  another session is another workout: when it still has this session's id (another day of the routine logged into
+  the same workout session) the session goes on, else the old session ends and a new one opens. Closing a session
+  removes the saved id only when it is its own.
 - **Live:** sent on every change of what it carries (`sendLink` + `updateLinkContext(live:)`), resent every 5 s up to
   12 times until a reply settles it. `setKey` is the set on screen, on a rest or an overview the next one; `draft` its
   logged or planned values; `rest` the stored rest (`total` capped to 3600); `paused` false (gym mode has no pause);
@@ -267,13 +269,16 @@ context keys and the chip), so with it off gym mode never reaches the watch; at 
 - **The phone's own sets** are written on the same queue as the watch's commands (`phoneWrite`, 80_watch
   `link-write`): a set logged on both devices is one row, the later values win. "Adicionar série" on a set already
   done is a new row (the watch's later `log` of that set updates the newest). A new row's id is recorded before the
-  row is written, as for the watch's logs. A set logged while the link opens waits for it (at most 10 s). The link's
-  storage failing never stops the phone's write.
-- **Late watch log:** dated by its `at`, it never replaces a stored rest that started after it.
+  row is written, as for the watch's logs. A set logged while the link opens waits for it (at most 10 s). Sets the
+  link learns about late (saved without it after those 10 s, restored meanwhile) are registered as their sets' rows
+  on the next change. The link's storage failing never stops the phone's write.
+- **Late watch log:** dated by its `at`, it never replaces a stored rest that started after it, nor brings back a rest
+  once a set logged after it exists (its rest may have been skipped with Pular).
 - **Finish:** gym mode cleared (or another workout started) → `end` by `updateLinkContext(end:)` (the `live` leaves
   the context), `transferEnd` and `sendLink`; `save: true` when the end page saved it, `false` when it was left without
   saving (gym mode hidden first). The handler closes, so later commands go to Revisar. A watch busy with its own
   workout gets no `end`, only the `live` taken out of the context; a watch that never answered gets the `end` too.
 - **Logout, `Desligar relógio`:** the running session closes without an `end`; `freya_live`, `freya_end` and
-  `freya_link_session` are cleared. Signed out, its waiting commands go with the account (not to Revisar).
+  `freya_link_session` are cleared. Its waiting commands go to Revisar (an expired login too), except at the confirmed
+  logout: its wipe closes the link first, keeping none. An app that starts signed out clears the same three.
 

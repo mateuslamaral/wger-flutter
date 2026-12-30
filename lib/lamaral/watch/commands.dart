@@ -421,6 +421,19 @@ class WatchCommandHandler {
     book._session = plan;
   });
 
+  /// Sets gym mode logged that the link doesn't know yet (saved without it while it opened, restored meanwhile): a
+  /// later watch log of one of them updates that row. A row the link already knows stays.
+  Future<void> notePhoneRows(Map<String, String> rows) => _serial.run(() async {
+    if (_closed) {
+      return;
+    }
+    for (final MapEntry(:key, :value) in rows.entries) {
+      if (session.sets.containsKey(key) && await _ledger.linkRow(session.sessionId, key) == null) {
+        await _ledger.setLinkRow(session.sessionId, key, value, _now());
+      }
+    }
+  });
+
   /// `lastSeq` for the `live` reply.
   int get lastSeq => _sequencer.lastApplied;
 
