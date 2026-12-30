@@ -16,7 +16,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-// Freya (lamaral fork) — health runbooks/freya-progression-storage.md (version 4)
+// Freya (lamaral fork) — health runbooks/freya-progression-storage.md (version 6)
 
 import 'dart:math' as math;
 
