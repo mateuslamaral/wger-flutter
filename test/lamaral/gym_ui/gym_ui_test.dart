@@ -163,7 +163,7 @@ void main() {
     await tester.tap(find.byType(TextButton));
     await tester.pumpAndSettle();
     for (var i = 0; args == null && i < 10 && find.byType(FreyaLogPage).evaluate().isEmpty; i++) {
-      final start = find.text('Começar treino');
+      final start = find.text('Começar');
       await tester.tap(start.evaluate().isEmpty ? find.byIcon(Icons.chevron_right).last : start);
       await tester.pumpAndSettle();
     }
@@ -183,14 +183,14 @@ void main() {
   });
 
   group('gym mode', () {
-    testWidgets('log page: "Série 1 de N" (never "Defina"), and Registrar série saves the set', (
+    testWidgets('log page: "Série 1 de N" (never "Defina"), and Registrar saves the set', (
       tester,
     ) async {
       await withClock(Clock.fixed(DateTime(2021, 5, 4, 18)), () async {
         await openGym(tester);
-        expect(find.textContaining(RegExp(r'Série 1 de \d')), findsOneWidget);
+        expect(find.bySemanticsLabel(RegExp(r'Série 1 de \d')), findsOneWidget);
         expect(find.textContaining('Defin'), findsNothing);
-        await tester.tap(find.text('Registrar série'));
+        await tester.tap(find.text('Registrar'));
         await tester.pumpAndSettle();
         final saved =
             verify(logRepo.addLocalDrift(captureAny, dayId: anyNamed('dayId'))).captured.single
@@ -200,7 +200,7 @@ void main() {
       });
     });
 
-    testWidgets('rest page: +30 s extends the planned rest, Pular descanso goes to the next set', (
+    testWidgets('rest page: +30 s extends the planned rest, Pular goes to the next set', (
       tester,
     ) async {
       var now = DateTime(2021, 5, 4, 18);
@@ -220,10 +220,10 @@ void main() {
         await tester.pump();
         expect(gym.state.restEndsAt, before!.add(const Duration(seconds: 30)));
         now = now.add(const Duration(seconds: 20));
-        await tester.tap(find.text('Pular descanso'));
+        await tester.tap(find.text('Pular'));
         await tester.pumpAndSettle();
         expect(find.byType(FreyaLogPage), findsOneWidget);
-        expect(find.textContaining(RegExp(r'Série 2 de \d')), findsOneWidget);
+        expect(find.bySemanticsLabel(RegExp(r'Série 2 de \d')), findsOneWidget);
       });
     });
 
@@ -233,7 +233,7 @@ void main() {
       var now = DateTime(2021, 5, 4, 18);
       await withClock(Clock(() => now), () async {
         final container = await openGym(tester, args: const FreyaBeginWorkout(1, 1, 1));
-        expect(find.textContaining(RegExp(r'Série 1 de \d')), findsOneWidget);
+        expect(find.bySemanticsLabel(RegExp(r'Série 1 de \d')), findsOneWidget);
         final gym = container().read(gymStateProvider.notifier);
         gym.markSlotPageAsDone(
           container().read(gymStateProvider).getSlotEntryPageByIndex()!.key,
@@ -275,7 +275,7 @@ void main() {
       });
     }
 
-    testWidgets('a double tap on Registrar série saves the set once', (tester) async {
+    testWidgets('a double tap on Registrar saves the set once', (tester) async {
       await withClock(Clock.fixed(DateTime(2021, 5, 4, 18)), () async {
         await openGym(tester);
         // The first save is still running when the second tap lands (no rebuild in between).
@@ -285,7 +285,7 @@ void main() {
         ).thenAnswer((_) => pending.future);
         final button = tester.widget<FreyaPrimaryButton>(
           find.ancestor(
-            of: find.text('Registrar série'),
+            of: find.text('Registrar'),
             matching: find.byType(FreyaPrimaryButton),
           ),
         );
@@ -294,7 +294,7 @@ void main() {
         pending.complete();
         await tester.pumpAndSettle();
         verify(logRepo.addLocalDrift(any, dayId: anyNamed('dayId'))).called(1);
-        expect(find.text('Pular descanso'), findsOneWidget);
+        expect(find.text('Pular'), findsOneWidget);
         await tester.pump(const Duration(seconds: 3));
       });
     });
@@ -312,20 +312,22 @@ void main() {
 
         final logPage = container().read(gymStateProvider).currentPage;
         final reps = container().read(gymLogProvider)!.repetitions!;
-        await tester.tap(find.text('Registrar série'));
+        await tester.tap(find.text('Registrar'));
         await tester.pumpAndSettle();
-        await tester.pump(const Duration(seconds: 5)); // the snackbar leaves
+        expect(find.byType(SnackBar), findsNothing, reason: 'the diamonds show it');
         await tester.pumpAndSettle();
         expect(find.byType(FreyaRestPage), findsOneWidget);
 
         await swipeBack();
         expect(container().read(gymStateProvider).currentPage, logPage);
         expect(find.byType(FreyaLogPage), findsOneWidget);
-        expect(find.text('Registrar série'), findsNothing);
+        expect(find.text('Registrar'), findsNothing);
         await tester.tap(find.bySemanticsLabel('Aumentar Repetições'));
         await tester.pump();
-        await tester.tap(find.text('Salvar alterações'));
+        expect(find.bySemanticsLabel('Adicionar séries'), findsOneWidget);
+        await tester.tap(find.text('Salvar'));
         await tester.pumpAndSettle();
+        expect(find.byType(SnackBar), findsOneWidget, reason: 'an edit leaves no other trace');
 
         final updated = verify(logRepo.updateLocalDrift(captureAny)).captured.single as Log;
         expect(updated.id, 'saved-1');
@@ -343,7 +345,7 @@ void main() {
         await tester.pump();
         await tester.tap(find.text('2').last);
         await tester.pump();
-        await tester.tap(find.text('Registrar série'));
+        await tester.tap(find.text('Registrar'));
         await tester.pumpAndSettle();
         final saved =
             verify(logRepo.addLocalDrift(captureAny, dayId: anyNamed('dayId'))).captured.single

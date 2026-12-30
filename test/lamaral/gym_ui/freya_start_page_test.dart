@@ -84,20 +84,23 @@ void main() {
       await open(tester);
       expect(find.text('first day'), findsOneWidget);
       expect(find.text('Test routine'), findsNothing);
-      expect(find.text(gym().state.routine.name), findsOneWidget);
+      expect(find.text(gym().state.routine.name), findsNothing, reason: 'he just tapped it');
       expect(
-        find.text(
-          '3\u00A0séries · 3\u00A0×\u00A0100\u00A0kg · 1,5\u00A0RiR · descanso\u00A02\u00A0min',
+        find.bySemanticsLabel(
+          RegExp('3.séries · 3.×.100.kg · 1,5.RiR · descanso.2.min'),
         ),
         findsOneWidget,
       );
+      // On screen the diamonds are the sets, and the stopwatch is the rest
       expect(
-        find.text('3\u00A0séries · 12\u00A0×\u00A010\u00A0kg'),
+        find.text('3\u00A0×\u00A0100\u00A0kg · 1,5\u00A0RiR   \uFFFC\u00A02\u00A0min'),
         findsOneWidget,
       );
+      expect(find.byIcon(Icons.timer_outlined), findsOneWidget);
+      expect(find.text('12\u00A0×\u00A010\u00A0kg'), findsOneWidget);
       // The server's own text is English.
       expect(find.textContaining('sets'), findsNothing);
-      expect(find.bySemanticsLabel('Séries, ${sets().length}'), findsOneWidget);
+      expect(find.textContaining('${sets().length}\u00A0séries'), findsOneWidget);
       expect(find.byType(FreyaSetDot), findsNWidgets(sets().length));
     });
 
@@ -123,8 +126,8 @@ void main() {
       expect(find.textContaining('2\u00A0séries · 3\u00A0×\u00A0100\u00A0kg'), findsOneWidget);
       expect(
         find.text(
-          '1\u00A0série · 8–10\u00A0×\u00A0100–102,5\u00A0kg (DROPSET) · 1,5\u00A0RiR · '
-          'descanso\u00A01:30\u00A0min–2\u00A0min',
+          '1\u00A0série · 8–10\u00A0×\u00A0100–102,5\u00A0kg (DROPSET) · 1,5\u00A0RiR   '
+          '\uFFFC\u00A01:30\u00A0min–2\u00A0min',
         ),
         findsOneWidget,
       );
@@ -146,8 +149,8 @@ void main() {
             ..textRepr = '1 Sets, 100 kg @ 1.5 RiR 120s rest',
         ),
       );
-      const rest = '1,5\u00A0RiR · descanso\u00A02\u00A0min';
-      expect(find.text('3\u00A0séries · 100\u00A0kg · $rest'), findsOneWidget);
+      const rest = '1,5\u00A0RiR   \uFFFC\u00A02\u00A0min';
+      expect(find.text('100\u00A0kg · $rest'), findsOneWidget);
       container.dispose();
       await tester.pumpWidget(const SizedBox());
       await open(
@@ -160,7 +163,7 @@ void main() {
             ..textReprShort = 'livre',
         ),
       );
-      expect(find.text('3\u00A0séries · livre · $rest'), findsOneWidget);
+      expect(find.text('livre · $rest'), findsOneWidget);
     });
 
     at('units are in Portuguese; until failure needs no number', (tester) async {
@@ -170,15 +173,15 @@ void main() {
         ..repetitionsUnitId = id
         ..repetitionsUnit = RepetitionUnit(id: id, name: name);
       await open(tester, routine: planned((s) => unit(s, 3, 'Seconds')));
-      expect(find.textContaining('· 30\u00A0segundos ·'), findsOneWidget);
+      expect(find.textContaining('30\u00A0segundos ·'), findsOneWidget);
       container.dispose();
       await tester.pumpWidget(const SizedBox());
       await open(tester, routine: planned((s) => unit(s, 2, 'Until Failure')));
-      expect(find.textContaining('3\u00A0séries · até a falha ·'), findsOneWidget);
+      expect(find.textContaining('até a falha ·'), findsOneWidget);
       container.dispose();
       await tester.pumpWidget(const SizedBox());
       await open(tester, routine: planned((s) => unit(s, 7, 'Max Reps')));
-      expect(find.textContaining('3\u00A0séries · repetições máximas ·'), findsOneWidget);
+      expect(find.textContaining('repetições máximas ·'), findsOneWidget);
     });
 
     at('a planned range of sets shows both ends', (tester) async {
@@ -194,7 +197,23 @@ void main() {
       final page = gym().state.pages.firstWhere((p) => p.type == PageType.set);
       gym().addExerciseAfterPage(page.key, newExercise: getTestExercises()[4]);
       await tester.pumpAndSettle();
-      expect(find.text('4\u00A0séries'), findsOneWidget);
+      expect(find.text('4\u00A0séries'), findsOneWidget, reason: 'nothing else to say');
+      expect(
+        find.bySemanticsLabel(
+          RegExp('^${getTestExercises()[4].getTranslation('pt').name}\n4.séries'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    at('all sets alike and more allowed: the range stays, the diamonds show the least', (
+      tester,
+    ) async {
+      final routine = getTestRoutine();
+      final plan = routine.dayData.first.slots.first;
+      plan.setConfigs = [plan.setConfigs.first.copyWith(nrOfSets: 3, maxNrOfSets: 5)];
+      await open(tester, routine: routine);
+      expect(find.textContaining(RegExp('3–5.séries')), findsOneWidget);
     });
 
     at('an exercise added or swapped during the workout is listed and counted', (tester) async {
@@ -208,8 +227,7 @@ void main() {
       expect(find.text(name(4)), findsOneWidget);
       expect(find.text(name(1)), findsOneWidget);
       expect(find.text(name(0)), findsNothing);
-      expect(find.bySemanticsLabel('Exercícios, 3'), findsOneWidget);
-      expect(find.bySemanticsLabel('Séries, ${sets().length}'), findsOneWidget);
+      expect(find.textContaining('${sets().length}\u00A0séries'), findsOneWidget);
       expect(find.byType(FreyaSetDot), findsNWidgets(sets().length));
     });
 
@@ -222,14 +240,13 @@ void main() {
       await open(tester, routine: routine);
       expect(tester.takeException(), isNull);
       expect(find.text('first day'), findsOneWidget);
-      expect(find.bySemanticsLabel('Exercícios, 0'), findsOneWidget);
-      expect(find.bySemanticsLabel('Séries, 0'), findsOneWidget);
+      expect(find.text('0\u00A0séries'), findsOneWidget);
       expect(
         find.byType(FreyaChamferCard),
-        findsNWidgets(2),
-        reason: 'the numbers and the settings',
+        findsOneWidget,
+        reason: 'the settings',
       );
-      await tester.tap(find.text('Começar treino'));
+      await tester.tap(find.text('Começar'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(gym().state.currentPage, gym().state.pageIndexOf('session'));
@@ -247,7 +264,7 @@ void main() {
 
     at('the phone on its side: the button stays in view', (tester) async {
       await open(tester, size: const Size(844, 390));
-      expect(find.text('Começar treino').hitTestable(), findsOneWidget);
+      expect(find.text('Começar').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -266,7 +283,7 @@ void main() {
           ],
         ),
       );
-      expect(find.bySemanticsLabel('Última vez, 1 hora e 1 minuto'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('última vez 1 hora e 1 minuto')), findsOneWidget);
     });
 
     at('a special day says what it is', (tester) async {
@@ -292,19 +309,19 @@ void main() {
           sessions: [s('a', 1, 1, 40), s('b', 1, 2, 52), s('c', 2, 3, 33), s('d', 1, 4, null)],
         ),
       );
-      expect(find.text('52 min'), findsOneWidget);
+      expect(find.textContaining('última: 52\u00A0min'), findsOneWidget);
     });
 
     at('never done before: no Última vez', (tester) async {
       await open(tester, routine: getTestRoutine().copyWith(sessions: []));
-      expect(find.text('Última vez'), findsNothing);
-      expect(find.text('Exercícios'), findsOneWidget);
+      expect(find.textContaining('última'), findsNothing);
+      expect(find.textContaining('\u00A0séries'), findsWidgets);
     });
 
-    at('Começar treino starts the clock and goes to the next page', (tester) async {
+    at('Começar starts the clock and goes to the next page', (tester) async {
       await open(tester);
       now = DateTime(2021, 5, 4, 18, 10);
-      await tester.tap(find.text('Começar treino'));
+      await tester.tap(find.text('Começar'));
       await tester.pumpAndSettle();
       expect(gym().state.workoutStart.isAtSameMomentAs(now), isTrue);
       expect(gym().state.currentPage, 1);
@@ -312,10 +329,10 @@ void main() {
 
     at('with sets done it continues at the first open set and keeps the clock', (tester) async {
       await open(tester, done: 1);
-      expect(find.text('Começar treino'), findsNothing);
-      expect(find.text('1 de 3 feitas'), findsOneWidget);
+      expect(find.text('Começar'), findsNothing);
+      expect(find.bySemanticsLabel(RegExp('1 de 3 feitas')), findsOneWidget);
       now = DateTime(2021, 5, 4, 18, 30);
-      await tester.tap(find.text('Continuar treino'));
+      await tester.tap(find.text('Continuar'));
       await tester.pumpAndSettle();
       expect(gym().state.workoutStart.isAtSameMomentAs(DateTime(2021, 5, 4, 18)), isTrue);
       expect(gym().state.currentPage, sets()[1].pageIndex);
@@ -323,15 +340,15 @@ void main() {
 
     at('with every set done it continues at the end page', (tester) async {
       await open(tester, done: 99);
-      await tester.tap(find.text('Continuar treino'));
+      await tester.tap(find.text('Continuar'));
       await tester.pumpAndSettle();
       expect(gym().state.currentPage, gym().state.pageIndexOf('session'));
     });
 
-    at('Ajustes do treino opens all of the settings, and they work', (tester) async {
+    at('Ajustes opens all of the settings, and they work', (tester) async {
       await open(tester);
-      await tester.ensureVisible(find.text('Ajustes do treino'));
-      await tester.tap(find.text('Ajustes do treino'));
+      await tester.ensureVisible(find.text('Ajustes'));
+      await tester.tap(find.text('Ajustes'));
       await tester.pumpAndSettle();
       final timer = find.byKey(const ValueKey('gym-mode-option-show-timer'));
       expect(timer.hitTestable(), findsOneWidget);
@@ -356,11 +373,11 @@ void main() {
           done: 1,
           textScale: scale,
         );
-        expect(find.text('Continuar treino').hitTestable(), findsOneWidget);
-        await tester.ensureVisible(find.text('Ajustes do treino'));
+        expect(find.text('Continuar').hitTestable(), findsOneWidget);
+        await tester.ensureVisible(find.text('Ajustes'));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull, reason: 'page');
-        await tester.tap(find.text('Ajustes do treino'));
+        await tester.tap(find.text('Ajustes'));
         await tester.pumpAndSettle();
         tester.view.viewInsets = const FakeViewPadding(bottom: 336 * 3);
         await tester.pumpAndSettle();

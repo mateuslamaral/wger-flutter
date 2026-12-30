@@ -50,6 +50,7 @@ import 'package:wger/features/trophies/models/user_trophy.dart';
 import 'package:wger/features/trophies/models/user_trophy_context_data.dart';
 import 'package:wger/features/trophies/providers/trophy_notifier.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
+import 'package:wger/lamaral/gym_ui/progression/target_card.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 
@@ -511,6 +512,8 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
             const SizedBox(height: 12),
             _Records(records: records, logs: logs),
           ],
+          // What still needs him; without rest screens also the last set's target
+          const FreyaTargetCard('session', padding: EdgeInsets.only(top: 12)),
           const SizedBox(height: 12),
           _Feeling(
             value: draft.impression,

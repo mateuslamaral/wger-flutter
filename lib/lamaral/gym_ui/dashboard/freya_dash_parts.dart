@@ -68,7 +68,37 @@ String freyaDurationText(Duration d) => d.inHours == 0
     ? '${d.inMinutes}\u00A0min'
     : '${d.inHours}h\u00A0${d.inMinutes.remainder(60)}min';
 
+/// "52 minutos", "1 hora e 1 minuto", for VoiceOver.
+String freyaDurationSpoken(Duration d) {
+  final h = d.inHours, m = d.inMinutes.remainder(60);
+  return [
+    if (h > 0) '$h ${h == 1 ? 'hora' : 'horas'}',
+    if (h == 0 || m > 0) '$m ${m == 1 ? 'minuto' : 'minutos'}',
+  ].join(' e ');
+}
+
 String freyaCount(int n, String one, String many) => '$n\u00A0${n == 1 ? one : many}';
+
+/// "18 séries · última: 52 min": counts, and how long it took the last time.
+class FreyaFacts extends StatelessWidget {
+  const FreyaFacts(this.facts, {super.key, this.last});
+
+  final List<String> facts;
+  final Duration? last;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = FreyaColors.of(context);
+    return Text(
+      [...facts, if (last != null) 'última: ${freyaDurationText(last!)}'].join(' · '),
+      semanticsLabel: [
+        ...facts,
+        if (last != null) 'última vez ${freyaDurationSpoken(last!)}',
+      ].join(', '),
+      style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: c.secondaryLabel),
+    );
+  }
+}
 
 /// The Dashboard's card: 12 pt below it, content as wide as the card.
 class FreyaDashCard extends StatelessWidget {
@@ -95,12 +125,18 @@ class FreyaLinkRow extends StatelessWidget {
     required this.title,
     required this.onTap,
     this.note,
+    this.titleLabel,
+    this.noteLabel,
     this.style,
     this.header = false,
   });
 
   final String title;
   final String? note;
+
+  /// What VoiceOver says instead, where the screen has only a number.
+  final String? titleLabel;
+  final String? noteLabel;
   final TextStyle? style;
   final VoidCallback onTap;
   final bool header;
@@ -125,9 +161,13 @@ class FreyaLinkRow extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   spacing: 12,
                   children: [
-                    Text(title, style: style ?? text.titleMedium),
+                    Text(title, semanticsLabel: titleLabel, style: style ?? text.titleMedium),
                     if (note != null)
-                      Text(note!, style: text.bodyMedium!.copyWith(color: c.secondaryLabel)),
+                      Text(
+                        note!,
+                        semanticsLabel: noteLabel,
+                        style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
+                      ),
                   ],
                 ),
               ),
@@ -152,6 +192,7 @@ class FreyaNoteCard extends StatelessWidget {
     this.icon,
     this.onPressed,
     this.primary = false,
+    this.hero = false,
   });
 
   final String? caption;
@@ -161,6 +202,9 @@ class FreyaNoteCard extends StatelessWidget {
   final IconData? icon;
   final VoidCallback? onPressed;
   final bool primary;
+
+  /// The title as large as a workout's name.
+  final bool hero;
 
   @override
   Widget build(BuildContext context) {
@@ -172,7 +216,7 @@ class FreyaNoteCard extends StatelessWidget {
           Text(caption!, style: style.bodyMedium!.copyWith(color: c.secondaryLabel)),
         Semantics(
           header: true,
-          child: caption == null
+          child: caption == null && !hero
               ? Text(title, style: style.titleMedium)
               : Text(title, style: freyaHeroStyle(context), textScaler: freyaTitleScaler(context)),
         ),

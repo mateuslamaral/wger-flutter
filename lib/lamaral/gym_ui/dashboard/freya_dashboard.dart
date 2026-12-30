@@ -28,6 +28,7 @@ import 'package:wger/core/app_settings_notifier.dart';
 import 'package:wger/core/settings_dashboard_widgets_screen.dart';
 import 'package:wger/core/widgets/app_bar.dart';
 import 'package:wger/core/widgets/dashboard/calendar.dart';
+import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/reminders/providers.dart';
 
@@ -126,7 +127,7 @@ class _FreyaDashboardState extends ConsumerState<FreyaDashboard> {
                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
                     children: [
                       FreyaLinkRow(
-                        title: 'Organizar o painel',
+                        title: 'Organizar',
                         style: Theme.of(context).textTheme.bodyLarge,
                         onTap: () => unawaited(
                           Navigator.of(
@@ -144,6 +145,24 @@ class _FreyaDashboardState extends ConsumerState<FreyaDashboard> {
       ),
     ),
   );
+}
+
+/// What the cloud button in the header is called: [label], or in Portuguese, which upstream doesn't have yet.
+String freyaSyncName(BuildContext context, String label) {
+  if (Localizations.localeOf(context).languageCode != 'pt') {
+    return label;
+  }
+  final i18n = AppLocalizations.of(context);
+  return {
+        i18n.syncStatusConnected: 'Sincronizado',
+        i18n.syncStatusConnecting: 'Conectando',
+        i18n.syncStatusDisconnected: 'Sem conexão',
+        i18n.syncStatusUploading: 'Enviando',
+        i18n.syncStatusDownloading: 'Recebendo',
+        i18n.syncStatusSyncing: 'Sincronizando',
+        i18n.syncStatusError: 'Erro de sincronização',
+      }[label] ??
+      label;
 }
 
 /// "Hoje", the date, and upstream's own sync and settings buttons.

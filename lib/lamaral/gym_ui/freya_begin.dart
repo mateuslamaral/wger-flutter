@@ -26,6 +26,7 @@ import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/features/routines/screens/gym_mode.dart';
 
 import 'freya_gym.dart';
+import 'progression/gym_targets.dart';
 
 /// Gym mode's arguments with "the workout begins now" on top.
 class FreyaBeginWorkout extends GymModeArguments {
@@ -39,6 +40,8 @@ class FreyaContinueWorkout extends GymModeArguments {
 
 /// The page gym mode shows first: [opened] is upstream's (the start page, or where an open workout was left).
 int freyaFirstGymPage(WidgetRef ref, GymModeArguments args, int opened) {
+  // An open workout keeps the pages it had: they take the targets of the plan just loaded
+  freyaTakePlan(ref);
   if (args is! FreyaBeginWorkout && args is! FreyaContinueWorkout) {
     return opened;
   }
