@@ -24,6 +24,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wger/database/powersync/database.dart';
+import 'package:wger/features/routines/models/log.dart';
 import 'package:wger/features/routines/providers/workout_logs_repository.dart';
 import 'package:wger/lamaral/watch/commands.dart';
 import 'package:wger/lamaral/watch/ledger.dart';
@@ -73,7 +74,7 @@ const _plan = {
   ),
 };
 
-/// Gym mode's side, recorded (wired in step 3).
+/// Gym mode's side, recorded (gym_link.dart in the app).
 class _Gym implements WatchLinkGym {
   @override
   int? restEndsAt = _restEnd;
@@ -96,6 +97,14 @@ class _Gym implements WatchLinkGym {
 
   @override
   void setPaused(bool paused) => calls.add('paused $paused');
+
+  final loggedRows = <Log>[];
+
+  @override
+  void logged(String setKey, Log row) {
+    calls.add('logged $setKey');
+    loggedRows.add(row);
+  }
 }
 
 void main() {
@@ -530,6 +539,166 @@ void main() {
       expect(again.lastSeq, 2);
       expect(await again.handle(_log(1, '102:1', reps: 3)), [(1, WatchCommandOutcome.replay)]);
       expect((await rows()).single['reps'], 10);
+    });
+
+    test('a watch log tells gym mode which set, with the row it wrote', () async {
+      final h = await open();
+      await h.handle(_log(1, '102:1', reps: 9));
+      expect(gym.calls, ['logged 102:1']);
+      final row = gym.loggedRows.single;
+      final stored = (await db.select(db.workoutLogTable).get()).single;
+      expect((row.id, row.repetitions), (stored.id, 9));
+    });
+
+    test('the session row is ensured before the first new set, not for an update', () async {
+      var ensured = 0;
+      final h = await WatchCommandHandler.open(
+        session: const WatchLinkSession(sessionId: _sid, owner: _owner, sets: _plan),
+        gym: gym,
+        repo: WorkoutLogRepository(db),
+        ledger: ledger,
+        paths: paths,
+        now: () => now,
+        beforeNewRow: () async {
+          expect(await rows(), hasLength(ensured), reason: 'before the row is written');
+          ensured++;
+        },
+      );
+      await h.handle(_log(1, '102:1'));
+      expect(ensured, 1);
+      await h.handle(_log(2, '102:1', reps: 12));
+      expect(ensured, 1, reason: 'a re-log updates its row');
+      final phone = _plan['102:2']!.toLog(
+        sessionId: null,
+        values: const WatchLinkValues(reps: 8, weight: 60, rir: 2),
+        date: now,
+      );
+      await h.phoneWrite(
+        '102:2',
+        phone,
+        extra: false,
+        add: () => WorkoutLogRepository(db).addLocalDrift(phone),
+        update: () => WorkoutLogRepository(db).updateLocalDrift(phone),
+      );
+      expect(ensured, 2);
+    });
+
+    group("gym mode's own writes (phoneWrite)", () {
+      Log draft(String key, num reps) => _plan[key]!.toLog(
+        sessionId: null,
+        values: WatchLinkValues(reps: reps, weight: 60, rir: 2),
+        date: now,
+      );
+
+      Future<void> write(
+        WatchCommandHandler h,
+        String key,
+        Log log, {
+        bool extra = false,
+        Future<void> Function()? add,
+      }) => h.phoneWrite(
+        key,
+        log,
+        extra: extra,
+        add: add ?? () => WorkoutLogRepository(db).addLocalDrift(log),
+        update: () => WorkoutLogRepository(db).updateLocalDrift(log),
+      );
+
+      test('a set logged on the phone first, then on the watch, stays one row', () async {
+        final h = await open();
+        final log = draft('102:1', 8);
+        await write(h, '102:1', log);
+        expect(log.sessionId, _sid, reason: 'in the link session');
+        await h.handle(_log(1, '102:1', reps: 11));
+        final r = await rows();
+        expect(r, hasLength(1));
+        expect((r.single['id'], r.single['reps']), (log.id, 11));
+      });
+
+      test('a set logged on the watch first, then on the phone, stays one row', () async {
+        final h = await open();
+        await h.handle(_log(1, '102:1', reps: 9));
+        final watchRow = (await rows()).single['id'];
+        final log = draft('102:1', 7);
+        await write(h, '102:1', log);
+        final r = await rows();
+        expect(r, hasLength(1));
+        expect((r.single['id'], r.single['reps']), (watchRow, 7));
+      });
+
+      test('a set the plan lacks is written as gym mode would, outside the link', () async {
+        final h = await open();
+        final log = draft('102:1', 8);
+        await write(h, '999:1', log);
+        expect(await rows(), hasLength(1));
+        await h.handle(_log(1, '102:1', reps: 11));
+        expect(await rows(), hasLength(2), reason: 'no link row was recorded for 999:1');
+      });
+
+      test('"Adicionar série" on a logged set adds a row, the first one stays', () async {
+        final h = await open();
+        final first = draft('102:1', 8);
+        await write(h, '102:1', first);
+        final second = draft('102:1', 6);
+        await write(h, '102:1', second, extra: true);
+        final r = await rows();
+        expect(r, hasLength(2));
+        expect(r.firstWhere((e) => e['id'] == first.id)['reps'], 8, reason: 'not overwritten');
+        expect(r.firstWhere((e) => e['id'] == second.id)['reps'], 6);
+        await h.handle(_log(1, '102:1', reps: 5));
+        expect(
+          (await rows()).firstWhere((e) => e['id'] == second.id)['reps'],
+          5,
+          reason: 'a watch log updates the set the phone shows, the newest',
+        );
+      });
+
+      test("a new set's row id is recorded before the row is written (crash in between)", () async {
+        final h = await open();
+        final log = draft('102:1', 8);
+        String? recorded;
+        await expectLater(
+          write(
+            h,
+            '102:1',
+            log,
+            add: () async {
+              recorded = await ledger.linkRow(_sid, '102:1');
+              throw StateError('the app stops here');
+            },
+          ),
+          throwsStateError,
+        );
+        expect(recorded, isNotNull, reason: 'recorded before the write');
+        expect(log.id, isNull, reason: 'a retry of the tap adds the row again');
+        expect(await rows(), isEmpty);
+        await h.handle(_log(1, '102:1', reps: 9));
+        expect(
+          (await rows()).single['id'],
+          recorded,
+          reason: 'the watch log writes it under that id',
+        );
+      });
+
+      test('a retried tap after a stop writes the recorded row under its id', () async {
+        final h = await open();
+        final log = draft('102:1', 8);
+        await expectLater(
+          write(h, '102:1', log, add: () async => throw StateError('stop')),
+          throwsStateError,
+        );
+        final recorded = await ledger.linkRow(_sid, '102:1');
+        await write(h, '102:1', log);
+        expect((await rows()).single['id'], recorded);
+      });
+
+      test("the link's storage failing doesn't stop the phone's set", () async {
+        final h = await open();
+        await ledger.close();
+        final log = draft('102:1', 8);
+        await write(h, '102:1', log);
+        expect((await rows()).single['reps'], 8);
+      });
     });
 
     test("another session's command is not applied here", () async {

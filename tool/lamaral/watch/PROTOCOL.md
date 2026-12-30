@@ -127,7 +127,11 @@ activated by hook H8 before the engine starts). Dart = `lib/lamaral/watch/channe
 - Dart → native:
   - `status` → `{ "supported": bool, "paired": bool, "installed": bool, "reachable": bool, "activated": bool,
     "dropped": int }` (dropped = W-F2 cap/shape rejections since launch)
-  - `updateContext` (arg: String json, a copy or a wipe) → null; error `WC_ERROR` with the message.
+  - `updateContext` (arg: String json, a copy or a wipe) → null; error `WC_ERROR` with the message. It sets `freya`
+    and keeps a `freya_live` / `freya_end` already in the context (§8).
+  - `updateLinkContext` (arg: `{ "live": String | null, "end": String | null }`) → null; sets `freya_live` and
+    `freya_end` (null removes one) and keeps `freya` (`FreyaWatchContext.with`, host-tested in `inbox_test.swift`).
+  - `transferEnd` (arg: String json, kind end) → null; `transferUserInfo(["freya_end": json])`.
   - `transferAck` (arg: String json, kind ack) → null.
   - `watchQueue` → the watch's `freya_queue` string or null (none, or WC not activated within 1 s); Dart parses it
     strictly (`parseWatchQueueReport`).
@@ -140,7 +144,8 @@ activated by hook H8 before the engine starts). Dart = `lib/lamaral/watch/channe
 Neither side logs payloads, names, reps or weights: only ids, kinds, counts and fixed reason codes.
 
 ## 8. The live link, protocol v2 (Together and Watch-led)
-Formats and parsers only (step 2 of the interaction review); no app sends or handles these yet. Code:
+Formats and parsers (step 2 of the interaction review) and the phone's gym-mode driver (step 3b, off until the
+watch follows, see **Gym mode drives the watch** below). Code:
 `tool/lamaral/watch/FreyaWatchCore/Link.swift` (watch) and `lib/lamaral/watch/link.dart` (phone). Golden files:
 `test/lamaral/watch/fixtures/link_*.json`, read by both `link_test` files. v1 (§1–§7) is unchanged: the copy, wipe, ack
 and the events stay `"v": 1`.
@@ -195,7 +200,7 @@ Values { "reps": num | null, "weight": num | null, "rir": num | null }      // e
 default countdown of its own (the phone will resolve it into the copy's `restSeconds`), so on the watch today the rule
 gives what `restsAfter` gave before.
 
-**Transport on the phone** (`freya_watch_plugin.swift`, `channel.dart`; dormant until step 3 wires gym mode):
+**Transport on the phone** (`freya_watch_plugin.swift`, `channel.dart`; used by gym mode, `gym_link.dart`):
 - Phone → watch: `sendLink(json)` sends `["freya": json]` by `sendMessage` and returns the watch's one-string reply,
   or `unreachable` / `timeout` (3 s) / `badReply` / `failed` / `unavailable`. Nothing is queued: the caller resends.
 - Watch → phone, live: a `sendMessage` with exactly one `freya` string (≤ 16 KiB) goes to Dart as `linkMessage`; the
@@ -234,3 +239,46 @@ gives what `restsAfter` gave before.
   one, else writes one row into its workout or a session of that calendar day (the set's routine first; a new one
   carries the routine day). A late set is dated when the phone held it: `cmd` carries no time of its own. A held
   payload that can't be read is shown with only Descartar; a late `log` of another account's plan isn't held.
+
+**Gym mode drives the watch** (Together, step 3b; `lib/lamaral/watch/gym_link.dart`). **Off** (`freyaTogetherProvider`
+is false) until the watch's follow mode (a later step): today's watch starts a Watch-alone workout on `startWatchApp`, has
+no `live` handler and drops a context with more than one key. One switch gates all of it (start, `live`, `end`, the
+context keys and the chip), so with it off gym mode never reaches the watch; at launch with it off, `freya_live` and
+`freya_end` are taken out of the context (a context that would not change is never sent).
+- **Start:** gym mode shown and initialized, iOS, opted in, signed in. The session id is the workout's own (the
+  `sessionId` of a set already logged in it), else the one saved for this `workoutStart` (`freya_link_session`, so an
+  app restart keeps it), else the workout session the app would join (one covering now, or the latest open one that
+  started at most 5 h ago), else a new UUID v7. The workout session row is created before the session's first new set
+  (the watch's or the phone's), not at the start. Then `startWatchApp`; anything but `started` → Phone alone. Gym
+  mode's state when the link is ready counts, so a start moved meanwhile (Dashboard, restore) opens it anyway.
+- **Same workout, new start:** "Começar treino" and the restore move `workoutStart` within the same day before the
+  workout expires: the session stays (saved under the new start). Another day, an expired workout or a set of
+  another session is another workout: when it still has this session's id (another day of the routine logged into
+  the same workout session) the session goes on, else the old session ends and a new one opens. Closing a session
+  removes the saved id only when it is its own.
+- **Live:** sent on every change of what it carries (`sendLink` + `updateLinkContext(live:)`), resent every 5 s up to
+  12 times until a reply settles it. `setKey` is the set on screen, on a rest or an overview the next one; `draft` its
+  logged or planned values; `rest` the stored rest (`total` capped to 3600); `paused` false (gym mode has no pause);
+  `phase` `endPrompt` on the session page; `lastSeq` the handler's; `unsent` 0.
+- **Replies:** a `live` of this session → following ("Relógio acompanhando"); of another session → the watch runs its
+  own workout ("Treino em andamento no relógio") and the phone stops sending; `idle` or no reply → sent again.
+- **Watch → phone:** `status` and Together `cmd` (by message, or queued and drained on `commandsChanged` and at the
+  start) are answered with this session's `live`; another session's `cmd` goes to Revisar. A watch `log` marks the
+  page done with that row, dated by its `at`, and gym mode moves on when it shows that set; `skipRest` /
+  `addRest` act as gym mode's own Pular / +30 s; `select` opens that set; `pause` stays on the watch.
+- **The phone's own sets** are written on the same queue as the watch's commands (`phoneWrite`, 80_watch
+  `link-write`): a set logged on both devices is one row, the later values win. "Adicionar série" on a set already
+  done is a new row (the watch's later `log` of that set updates the newest). A new row's id is recorded before the
+  row is written, as for the watch's logs. A set logged while the link opens waits for it (at most 10 s). Sets the
+  link learns about late (saved without it after those 10 s, restored meanwhile) are registered as their sets' rows
+  on the next change. The link's storage failing never stops the phone's write.
+- **Late watch log:** dated by its `at`, it never replaces a stored rest that started after it, nor brings back a rest
+  once a set logged after it exists (its rest may have been skipped with Pular).
+- **Finish:** gym mode cleared (or another workout started) → `end` by `updateLinkContext(end:)` (the `live` leaves
+  the context), `transferEnd` and `sendLink`; `save: true` when the end page saved it, `false` when it was left without
+  saving (gym mode hidden first). The handler closes, so later commands go to Revisar. A watch busy with its own
+  workout gets no `end`, only the `live` taken out of the context; a watch that never answered gets the `end` too.
+- **Logout, `Desligar relógio`:** the running session closes without an `end`; `freya_live`, `freya_end` and
+  `freya_link_session` are cleared. Its waiting commands go to Revisar (an expired login too), except at the confirmed
+  logout: its wipe closes the link first, keeping none. An app that starts signed out clears the same three.
+

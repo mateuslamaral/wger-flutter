@@ -34,10 +34,13 @@ import 'package:wger/core/network/auth_notifier.dart';
 import 'package:wger/core/network/auth_state.dart';
 import 'package:wger/core/network/jwt.dart';
 import 'package:wger/core/network/network_provider.dart';
+import 'package:wger/core/shared_preferences.dart';
 import 'package:wger/database/powersync/database.dart';
 import 'package:wger/database/powersync/powersync.dart';
 import 'package:wger/features/account/providers/user_profile_notifier.dart';
 import 'package:wger/features/exercises/providers/exercises_notifier.dart';
+import 'package:wger/features/routines/providers/gym_state.dart';
+import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/features/routines/providers/routines_notifier.dart';
 import 'package:wger/features/routines/providers/workout_session_notifier.dart';
 import 'package:wger/lamaral/shared/training_days.dart';
@@ -233,6 +236,16 @@ _Sent _sentFor(WatchWipeScope scope, bool notOptedIn) => scope == WatchWipeScope
 
 /// Export (plan §3.2), import scans (§3.3: start, resume, `inboxChanged`), server confirmation on every sync
 /// status change, acks, the opt-in (W-F5) and the wipes (W-F4). Every operation runs on one serial queue.
+/// Gym mode's saved countdown between sets as the copy's default rest (gym mode's own defaults when never set: off,
+/// DEFAULT_COUNTDOWN_DURATION).
+Future<int?> watchSavedDefaultRest() async {
+  final prefs = PreferenceHelper.asyncPref;
+  return watchDefaultRestSeconds(
+    countdownOn: await prefs.getBool(PREFS_USE_COUNTDOWN_BETWEEN_SETS) ?? false,
+    seconds: await prefs.getInt(PREFS_COUNTDOWN_DURATION) ?? DEFAULT_COUNTDOWN_DURATION,
+  );
+}
+
 class WatchSync {
   WatchSync(
     this._ref, {
@@ -298,6 +311,13 @@ class WatchSync {
   FreyaWatchChannel get _channel => _ref.read(freyaWatchChannelProvider);
 
   bool get optedIn => _owner != null && _optInOwner == _owner;
+
+  /// The login is known to be signed out (not just still loading).
+  bool get signedOut => _signedOut;
+  bool _signedOut = false;
+
+  /// Gym mode's watch link, closed before the confirmed logout deletes the account's link data (gym_link.dart).
+  Future<void> Function()? beforeLogoutWipe;
 
   String? get owner => _owner;
 
@@ -373,6 +393,11 @@ class WatchSync {
       _ref.listen(appSettingsProvider.select((s) => s.value?.userLocale), (_, _) => _changed());
       _ref.listen(freyaTrainingWeekdaysProvider, (_, _) => _changed());
       _ref.listen(freyaTrainingDaysSinceProvider, (_, _) => _changed());
+      // Gym mode's countdown between sets is the copy's default rest.
+      _ref.listen(
+        gymStateProvider.select((s) => (s.useCountdownBetweenSets, s.countdownDuration)),
+        (_, _) => _changed(),
+      );
       _ref.listen(syncStatus.select((s) => s.lastSyncedAt), (_, at) => onSynced(at));
       _life = AppLifecycleListener(
         onResume: () {
@@ -419,6 +444,7 @@ class WatchSync {
       return;
     }
     final a = next.value;
+    _signedOut = a.status == AuthStatus.loggedOut;
     switch (a.status) {
       case AuthStatus.loggedIn:
         final tag = watchOwnerTag(a.serverUrl, a.credential?.userId);
@@ -600,6 +626,7 @@ class WatchSync {
       lastAckAt: await importer.lastAckAt(owner),
       review: await importer.reviewCount(owner),
       plateStep: base.plateStep,
+      defaultRestSeconds: base.defaultRestSeconds,
     );
     final copy = buildWatchCopy(inputs);
     final json = encodeWatchCopy(copy);
@@ -674,6 +701,7 @@ class WatchSync {
       units: units,
       trainingWeekdays: _ref.read(freyaTrainingWeekdaysProvider),
       trainingDaysSince: _ref.read(freyaTrainingDaysSinceProvider),
+      defaultRestSeconds: await watchSavedDefaultRest(),
     );
   }
 
@@ -838,6 +866,11 @@ class WatchSync {
     _scanBlockedUntil = clock.now().add(const Duration(minutes: 1));
     return _enqueue(() async {
       final owner = _owner;
+      try {
+        await beforeLogoutWipe?.call();
+      } catch (e) {
+        _logger.warning('watch link not closed before the wipe (${e.runtimeType})');
+      }
       if (owner != null) {
         await (await importer()).wipeForLogout(owner);
       }

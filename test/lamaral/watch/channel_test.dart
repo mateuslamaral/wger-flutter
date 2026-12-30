@@ -105,4 +105,41 @@ void main() {
       c.dispose();
     });
   });
+
+  group('Together backups (PROTOCOL §8)', () {
+    test('updateLinkContext and transferEnd reach native with their payloads', () async {
+      final sent = <Object?>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        sent
+          ..add(call.method)
+          ..add(call.arguments);
+        return null;
+      });
+      final c = FreyaWatchChannel();
+      expect(await c.updateLinkContext(live: '{"live"}'), isTrue);
+      expect(await c.updateLinkContext(end: '{"end"}'), isTrue);
+      expect(await c.transferEnd('{"end"}'), isTrue);
+      expect(sent, [
+        'updateLinkContext',
+        {'live': '{"live"}', 'end': null},
+        'updateLinkContext',
+        {'live': null, 'end': '{"end"}'},
+        'transferEnd',
+        '{"end"}',
+      ]);
+    });
+
+    test('false on a native error or without the native side; never throws', () async {
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => throw PlatformException(code: 'WC_ERROR'),
+      );
+      final c = FreyaWatchChannel();
+      expect(await c.updateLinkContext(live: 'x'), isFalse);
+      expect(await c.transferEnd('x'), isFalse);
+      messenger.setMockMethodCallHandler(channel, null);
+      expect(await c.updateLinkContext(live: 'x'), isFalse);
+      expect(await c.transferEnd('x'), isFalse);
+    });
+  });
 }

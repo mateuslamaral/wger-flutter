@@ -411,7 +411,92 @@ FreyaActivityContent? buildFreyaActivityContent(
     );
   }
 
+  /// The rest from [restStart] (ending at the state's `restEndsAt`, null = counting up), with [next] as the set after it.
+  FreyaActivityContent restPhase(DateTime restStart, SlotPageEntry? next) {
+    final restEnd = state.restEndsAt;
+    final nextTitle = next == null ? null : cap(_exerciseName(next, languageCode));
+    final nextSetLine = next == null ? null : cap(freyaSetLine(next, state, i18n, languageCode));
+    final nextDetail = next == null ? null : cap(_detail(next));
+    final nextPos = next == null ? null : _setOf(next, state);
+    if (restEnd != null && !restEnd.isAfter(now)) {
+      return content(
+        FreyaActivityState(
+          phase: FreyaActivityPhase.restOver,
+          title: nextTitle ?? restOverText,
+          setLine: nextSetLine ?? '',
+          setNo: nextPos?.no,
+          setCount: nextPos?.count,
+          detail: nextDetail,
+          restStart: restStart,
+          restEnd: restEnd,
+          workoutStart: state.workoutStart,
+          doneSets: done,
+          totalSets: logs.length,
+          progressText: progressText,
+          restLabel: restLabel,
+          restOverText: restOverText,
+          staleText: stale45,
+        ),
+        now.add(kWorkingStale),
+      );
+    }
+    final countUp = restEnd == null;
+    final DateTime staleDate;
+    if (countUp) {
+      // The planned date only while the refresh timer (staleDate − margin) is still ahead; once it is due, the
+      // refresh moves the date forward from now (else every refresh would re-send the same date, a 1 s loop).
+      final planned = restStart.add(kCountUpStale);
+      staleDate = planned.subtract(kStaleRefreshMargin).isAfter(now)
+          ? planned
+          : now.add(kCountUpStale);
+    } else {
+      staleDate = restEnd;
+    }
+    return content(
+      FreyaActivityState(
+        phase: countUp ? FreyaActivityPhase.countUp : FreyaActivityPhase.resting,
+        title: restLabel,
+        setLine: nextSetLine ?? '',
+        setNo: nextPos?.no,
+        setCount: nextPos?.count,
+        nextTitle: nextTitle,
+        nextSetLine: nextSetLine,
+        nextLine: next == null
+            ? null
+            : cap(
+                i18n.workoutNotificationNext(
+                  '${_exerciseName(next, languageCode)} · '
+                  '${freyaSetLine(next, state, i18n, languageCode)}',
+                ),
+              ),
+        nextDetail: nextDetail,
+        restStart: restStart,
+        restEnd: restEnd,
+        workoutStart: state.workoutStart,
+        doneSets: done,
+        totalSets: logs.length,
+        progressText: progressText,
+        restLabel: restLabel,
+        restOverText: restOverText,
+        staleText: countUp ? stale15 : stale45,
+      ),
+      staleDate,
+    );
+  }
+
   final current = state.getSlotEntryPageByIndex();
+  // A rest kept apart from the page on screen (the watch link's stored rest, 80_watch): shown on any page while it
+  // runs, with the set on screen next when it is still to do. Without that feature the rest getters are null here.
+  final storedStart = state.restStartedAt;
+  final storedEnd = state.restEndsAt;
+  if (current != null &&
+      current.type != SlotPageType.timer &&
+      storedStart != null &&
+      storedEnd != null &&
+      storedEnd.isAfter(now)) {
+    final onScreen = current.type == SlotPageType.log && !state.progressOf(current.key).done;
+    return restPhase(storedStart, onScreen ? current : state.getNextLogPage(current.pageIndex));
+  }
   switch (current?.type) {
     case SlotPageType.log:
       return content(working(current!), now.add(kWorkingStale));
@@ -425,76 +510,7 @@ FreyaActivityContent? buildFreyaActivityContent(
       if (restStart == null) {
         return content(general(), now.add(kWorkingStale));
       }
-      final restEnd = state.restEndsAt;
-      final next = state.getNextLogPage(current!.pageIndex);
-      final nextTitle = next == null ? null : cap(_exerciseName(next, languageCode));
-      final nextSetLine = next == null ? null : cap(freyaSetLine(next, state, i18n, languageCode));
-      final nextDetail = next == null ? null : cap(_detail(next));
-      final nextPos = next == null ? null : _setOf(next, state);
-      if (restEnd != null && !restEnd.isAfter(now)) {
-        return content(
-          FreyaActivityState(
-            phase: FreyaActivityPhase.restOver,
-            title: nextTitle ?? restOverText,
-            setLine: nextSetLine ?? '',
-            setNo: nextPos?.no,
-            setCount: nextPos?.count,
-            detail: nextDetail,
-            restStart: restStart,
-            restEnd: restEnd,
-            workoutStart: state.workoutStart,
-            doneSets: done,
-            totalSets: logs.length,
-            progressText: progressText,
-            restLabel: restLabel,
-            restOverText: restOverText,
-            staleText: stale45,
-          ),
-          now.add(kWorkingStale),
-        );
-      }
-      final countUp = restEnd == null;
-      final DateTime staleDate;
-      if (countUp) {
-        // The planned date only while the refresh timer (staleDate − margin) is still ahead; once it is due, the
-        // refresh moves the date forward from now (else every refresh would re-send the same date, a 1 s loop).
-        final planned = restStart.add(kCountUpStale);
-        staleDate = planned.subtract(kStaleRefreshMargin).isAfter(now)
-            ? planned
-            : now.add(kCountUpStale);
-      } else {
-        staleDate = restEnd;
-      }
-      return content(
-        FreyaActivityState(
-          phase: countUp ? FreyaActivityPhase.countUp : FreyaActivityPhase.resting,
-          title: restLabel,
-          setLine: nextSetLine ?? '',
-          setNo: nextPos?.no,
-          setCount: nextPos?.count,
-          nextTitle: nextTitle,
-          nextSetLine: nextSetLine,
-          nextLine: next == null
-              ? null
-              : cap(
-                  i18n.workoutNotificationNext(
-                    '${_exerciseName(next, languageCode)} · '
-                    '${freyaSetLine(next, state, i18n, languageCode)}',
-                  ),
-                ),
-          nextDetail: nextDetail,
-          restStart: restStart,
-          restEnd: restEnd,
-          workoutStart: state.workoutStart,
-          doneSets: done,
-          totalSets: logs.length,
-          progressText: progressText,
-          restLabel: restLabel,
-          restOverText: restOverText,
-          staleText: countUp ? stale15 : stale45,
-        ),
-        staleDate,
-      );
+      return restPhase(restStart, state.getNextLogPage(current!.pageIndex));
     case null:
       return content(general(), now.add(kWorkingStale));
   }

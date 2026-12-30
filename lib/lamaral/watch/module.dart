@@ -27,6 +27,7 @@ import 'package:wger/database/powersync/database.dart';
 import 'package:wger/lamaral/feature_roster.dart';
 import 'package:wger/lamaral/modules.dart';
 import 'package:wger/lamaral/watch/export_sync.dart';
+import 'package:wger/lamaral/watch/gym_link.dart';
 import 'package:wger/lamaral/watch/import.dart';
 import 'package:wger/lamaral/watch/paths.dart';
 import 'package:wger/lamaral/watch/protocol.dart';
@@ -46,9 +47,12 @@ class WatchModule extends FreyaFeatureModule {
   @override
   bool get enabled => FreyaFeatures.watch;
 
-  /// Keeps the controller alive (listen, never watch).
+  /// Keeps the controller and gym mode's side of Together alive (listen, never watch).
   @override
-  void start(Ref ref) => ref.listen(freyaWatchSyncProvider, (_, _) {});
+  void start(Ref ref) {
+    ref.listen(freyaWatchSyncProvider, (_, _) {});
+    ref.listen(freyaGymLinkProvider, (_, _) {});
+  }
 
   /// watch=off (plan §14, contract item 11): drain `freya_watch/inbox/` with the same pure-Dart import (no native
   /// channel), then delete `freya_watch/`. Never throws.

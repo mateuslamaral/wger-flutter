@@ -96,3 +96,23 @@ struct FreyaWatchInbox {
     }
   }
 }
+
+/// PROTOCOL §8: the application context holds the copy (`freya`) and, in Together, the latest `live` and `end`
+/// (`freya_live`, `freya_end`). Each update replaces the whole dictionary, so every one sends them all: this sets one
+/// key (nil removes it) and keeps the others. Nothing but these three string keys is kept.
+enum FreyaWatchContext {
+  static let keys: Set<String> = ["freya", "freya_live", "freya_end"]
+
+  static func with(_ base: [String: Any], _ key: String, _ value: String?) -> [String: Any] {
+    var out = base.filter { keys.contains($0.key) && $0.value is String }
+    out[key] = value
+    return out
+  }
+
+  /// Whether [next] holds the same Freya keys and strings as [base] (then no update is sent: an unchanged context still
+  /// wakes the watch, and the switch-off cleanup runs at every launch).
+  static func same(_ base: [String: Any], _ next: [String: Any]) -> Bool {
+    let a = base.filter { keys.contains($0.key) && $0.value is String }
+    return a.count == next.count && next.allSatisfy { (a[$0.key] as? String) == ($0.value as? String) }
+  }
+}

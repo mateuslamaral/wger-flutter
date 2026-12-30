@@ -18,13 +18,15 @@ public extension Localizer {
 }
 
 public enum NumberText {
-  /// Up to 2 decimals, trailing zeros dropped, decimal comma in PT (`62,5`), point in EN.
+  /// Up to 2 decimals, trailing zeros dropped, decimal comma in PT (`62,5`), point in EN. Whole numbers go through
+  /// Int64 (`Int` is 32 bits on arm64_32 Watches); one too large for it, or not finite, is printed without a trap.
   public static func format(_ x: Double, _ lang: Lang) -> String {
     let r = (x * 100).rounded() / 100
     var s: String
-    if r == r.rounded() { s = String(Int(r)) } else {
+    if r == r.rounded(), abs(r) < 1e15 { s = String(Int64(r)) } else {
       s = String(format: "%.2f", r)
       while s.hasSuffix("0") { s.removeLast() }
+      if s.hasSuffix(".") { s.removeLast() }
     }
     if s == "-0" { s = "0" }
     return lang == .pt ? s.replacingOccurrences(of: ".", with: ",") : s
