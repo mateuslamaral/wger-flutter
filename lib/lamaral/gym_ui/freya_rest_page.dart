@@ -32,10 +32,17 @@ import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/features/routines/widgets/gym_mode/elapsed_time.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/lamaral/feature_roster.dart';
+import 'package:wger/lamaral/gym_ui/progression/target_card.dart';
+import 'package:wger/lamaral/gym_ui/progression/target_rows.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 
 import 'freya_gym.dart';
+import 'freya_log_page.dart';
+
+/// The ring's size next to the card "daqui pra frente": the usual one, and the smallest.
+const _ringWithCard = 230.0;
+const _smallestRing = 140.0;
 
 class FreyaRestPage extends ConsumerStatefulWidget {
   const FreyaRestPage(this.controller, this.slotKey, {super.key});
@@ -53,6 +60,28 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
 
   /// As upstream: the end the alert was played for, so each rest (also an extended one) alerts once.
   DateTime? _alertedFor;
+
+  /// The cards under the ring, and how tall they were drawn: the ring takes what they leave.
+  final _cards = GlobalKey();
+  double _cardsHeight = 0;
+  bool _targetFirst = false;
+
+  /// The number of rows [_cardsHeight] is for. Until the card "daqui pra frente" is measured it is laid out unseen, so
+  /// it appears in its place.
+  int _measuredRows = 0;
+  bool _placed = false;
+
+  void _measureCards(int rows) {
+    final height = _cards.currentContext?.size?.height;
+    if (mounted &&
+        height != null &&
+        (rows != _measuredRows || (height - _cardsHeight).abs() > 0.5)) {
+      setState(() {
+        _cardsHeight = height;
+        _measuredRows = rows;
+      });
+    }
+  }
 
   @override
   void initState() {
@@ -95,7 +124,6 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
   Widget build(BuildContext context) {
     final i18n = AppLocalizations.of(context);
     final c = FreyaColors.of(context);
-    final text = Theme.of(context).textTheme;
     final gymState = ref.watch(gymStateProvider);
     final notifier = ref.read(gymStateProvider.notifier);
 
@@ -130,9 +158,6 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
 
     final ringColor = over ? c.success : c.accentBright;
     final timeText = ElapsedWorkoutTimer.format(Duration(seconds: shownSeconds));
-    final totalText = duration == null
-        ? null
-        : ElapsedWorkoutTimer.format(end!.difference(startedAt));
     final glow = freyaGlowEnabled(context);
 
     // 300 pt at the default text size; it grows with Dynamic Type (up to the screen width), never shrinks.
@@ -140,10 +165,14 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
     final screen = MediaQuery.sizeOf(context);
     // With large text the ring gives up height so the "A seguir" card stays above the buttons.
     final bigTextRing = MediaQuery.textScalerOf(context).scale(17) > 17 * 1.35;
-    final size = bigTextRing
+    final targets = ref.watch(freyaTargetRowsProvider(widget.slotKey)).value ?? const [];
+    final fullSize = bigTextRing
         ? math.min(screen.width - 120, screen.height * 0.3)
         : math.min(300.0 * (1 + (textScale - 1) * 0.35), screen.width - 56);
-    final ring = Semantics(
+    if (targets.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _measureCards(targets.length));
+    }
+    Widget ringOf(double size) => Semantics(
       label: over ? 'Descanso terminado' : 'Descanso, faltam $timeText',
       excludeSemantics: true,
       child: SizedBox.square(
@@ -164,20 +193,14 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (over)
-                    Icon(Icons.check_rounded, size: 64, color: c.success)
+                    Icon(Icons.check_rounded, size: 120, color: c.success)
                   else
                     FreyaDumbbellIcon(size: 30, color: c.secondaryLabel),
-                  SizedBox(height: over ? 8 : 4),
-                  if (over)
-                    Text(
-                      'Descanso terminado',
-                      style: text.titleLarge!.copyWith(fontWeight: FontWeight.w700),
-                    )
-                  else
-                    Text(timeText, style: freyaNumberStyle(92, color: c.label)),
-                  if (!over) ...[
+                  if (!over) const SizedBox(height: 4),
+                  if (!over) Text(timeText, style: freyaNumberStyle(92, color: c.label)),
+                  if (!over && duration == null) ...[
                     const SizedBox(height: 6),
-                    _RuledCaption(totalText == null ? i18n.pause : 'de $totalText'),
+                    _RuledCaption(i18n.pause),
                   ],
                 ],
               ),
@@ -196,14 +219,14 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
     final skip = over
         ? FreyaPrimaryButton(
             onPressed: notifier.skipRest,
-            label: 'Começar série',
+            label: 'Começar',
             icon: Icons.play_arrow_rounded,
             color: c.success,
             foregroundColor: c.onSuccess,
           )
         : FreyaPrimaryButton(
             onPressed: notifier.skipRest,
-            label: 'Pular descanso',
+            label: 'Pular',
             icon: Icons.fast_forward_rounded,
           );
 
@@ -216,35 +239,77 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
             child: LayoutBuilder(
               builder: (context, box) {
                 // Ring and card share the free height: 40 % of what is left above the ring, the rest below the card
-                // (the card's height is estimated from the text size).
-                final cardEstimate = 190 * textScale;
-                final topGap = math.max(12.0, (box.maxHeight - size - 32 - cardEstimate) * 0.4);
-                return SingleChildScrollView(
-                  child: Stack(
-                    children: [
-                      // The rune pattern spans the page width behind the ring only.
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        top: 0,
-                        height: topGap + size + 24,
-                        child: FreyaRunePattern(
-                          focus: Offset(box.maxWidth / 2, topGap + size / 2),
-                          radius: size / 2,
-                        ),
-                      ),
-                      Padding(
-                        padding: EdgeInsets.fromLTRB(20, topGap, 20, 16),
-                        child: Column(
-                          children: [
-                            Center(child: ring),
-                            const SizedBox(height: 32),
-                            _UpNextCard(widget.slotKey),
-                          ],
-                        ),
-                      ),
-                    ],
+                // (alone, the card's height is estimated from the text size).
+                final hasTargets = targets.isNotEmpty;
+                // Only the first time: later rows come and go in place
+                final unseen = hasTargets && _measuredRows == 0;
+                final cards = hasTargets && !unseen ? _cardsHeight : 120 * textScale;
+                final gap = hasTargets ? 20.0 : 32.0;
+                // With the card "daqui pra frente" the ring shrinks until both cards show; where even that isn't
+                // enough (a small iPhone, large text) that card goes first.
+                final left = box.maxHeight - 12 - gap - cards - 16;
+                final wanted = hasTargets ? left.clamp(_smallestRing, _ringWithCard) : fullSize;
+                // It stays first once it was, so no button moves away under a finger.
+                _targetFirst = hasTargets && !unseen && (_targetFirst || left < _smallestRing);
+                final upNext = _UpNextCard(widget.slotKey, key: const ValueKey('next'));
+                final target = FreyaTargetCard(
+                  widget.slotKey,
+                  padding: EdgeInsets.only(
+                    top: _targetFirst ? 0 : 14,
+                    bottom: _targetFirst ? 14 : 0,
                   ),
+                );
+                final targetCard = Opacity(
+                  key: const ValueKey('target'),
+                  opacity: unseen ? 0 : 1,
+                  child: target,
+                );
+                final placed = _placed;
+                _placed = !hasTargets || !unseen;
+                return TweenAnimationBuilder<double>(
+                  tween: Tween(end: math.min(wanted, fullSize)),
+                  duration: MediaQuery.disableAnimationsOf(context) || unseen || !placed
+                      ? Duration.zero
+                      : const Duration(milliseconds: 250),
+                  curve: Curves.easeOut,
+                  builder: (context, size, _) {
+                    final topGap = math.max(
+                      12.0,
+                      (box.maxHeight - size - gap - cards) * 0.4,
+                    );
+                    return FreyaScrollMore(
+                      child: Stack(
+                        children: [
+                          // The rune pattern spans the page width behind the ring only.
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            top: 0,
+                            height: topGap + size + 24,
+                            child: FreyaRunePattern(
+                              focus: Offset(box.maxWidth / 2, topGap + size / 2),
+                              radius: size / 2,
+                            ),
+                          ),
+                          Padding(
+                            padding: EdgeInsets.fromLTRB(20, topGap, 20, 16),
+                            child: Column(
+                              children: [
+                                Center(child: ringOf(size)),
+                                SizedBox(height: gap),
+                                Column(
+                                  key: _cards,
+                                  children: _targetFirst
+                                      ? [targetCard, upNext]
+                                      : [upNext, targetCard],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
                 );
               },
             ),
@@ -274,7 +339,7 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
   }
 }
 
-/// "—— de 2:00 ——": the planned rest under the countdown, between two short rules.
+/// "—— Descanso ——" under the time of a rest that has no planned length, between two short rules.
 class _RuledCaption extends StatelessWidget {
   const _RuledCaption(this.text);
 
@@ -302,7 +367,7 @@ class _RuledCaption extends StatelessWidget {
 
 /// "A seguir": the set after this rest, as a chamfered card. Nothing after the day's last set.
 class _UpNextCard extends ConsumerWidget {
-  const _UpNextCard(this.slotKey);
+  const _UpNextCard(this.slotKey, {super.key});
 
   final String slotKey;
 
@@ -319,11 +384,12 @@ class _UpNextCard extends ConsumerWidget {
     }
     final data = next.setConfigData!;
     final name = data.exercise.getTranslation(Localizations.localeOf(context).languageCode).name;
-    final total = gymState
-        .getPageByIndex(next.pageIndex)
-        ?.slotPages
-        .where((e) => e.type == SlotPageType.log)
-        .length;
+    final sets = [
+      ...?gymState
+          .getPageByIndex(next.pageIndex)
+          ?.slotPages
+          .where((e) => e.type == SlotPageType.log),
+    ];
     final setText =
         freyaSetText(
           context,
@@ -333,82 +399,51 @@ class _UpNextCard extends ConsumerWidget {
           repUnit: freyaRepUnit(data.repetitionsUnit),
         ) ??
         data.textRepr;
-    final caption = text.bodySmall!.copyWith(
-      color: c.secondaryLabel,
-      letterSpacing: 0.6,
-      fontWeight: FontWeight.w600,
-    );
-    final rule = Container(width: 1, color: c.edge);
-
-    Widget stat(String label, String value) => Column(
-      children: [
-        Text(label.toUpperCase(), style: caption, textAlign: TextAlign.center),
-        const SizedBox(height: 4),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Text(value, style: freyaNumberStyle(30, color: c.label)),
-        ),
-      ],
-    );
-
-    final setStat = stat(
-      i18n.set,
-      total == null ? '${next.setIndex + 1}' : '${next.setIndex + 1}/$total',
-    );
-    final targetStat = stat('Meta', setText);
-
     return Semantics(
       container: true,
       label:
-          'A seguir: $name, ${total == null ? '' : i18n.workoutNotificationSetOf(next.setIndex + 1, total)}, $setText',
+          'A seguir: $name, ${i18n.workoutNotificationSetOf(next.setIndex + 1, sets.length)}, $setText',
       excludeSemantics: true,
       child: FreyaChamferCard(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            IntrinsicHeight(
-              child: Row(
-                children: [
-                  Container(
-                    width: 56,
-                    height: 56,
-                    decoration: BoxDecoration(
-                      color: c.fill,
-                      borderRadius: const BorderRadius.all(Radius.circular(12)),
-                      border: Border.all(color: c.label.withValues(alpha: 0.06)),
+            Text('A seguir', style: text.bodyMedium!.copyWith(color: c.secondaryLabel)),
+            Text(name, style: text.headlineSmall),
+            const SizedBox(height: 8),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 12,
+              runSpacing: 4,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 8,
+                  children: [
+                    if (sets.length <= 6)
+                      for (final s in sets)
+                        FreyaSetDot(
+                          done: gymState.progressOf(s.key).done,
+                          current: s.key == next.key,
+                        ),
+                    Text(
+                      '${next.setIndex + 1}/${sets.length}',
+                      style: freyaNumberStyle(20, color: c.secondaryLabel, weight: FontWeight.w600),
                     ),
-                    child: Center(child: FreyaDumbbellIcon(size: 30, color: c.label)),
-                  ),
-                  const SizedBox(width: 14),
-                  rule,
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text('A SEGUIR', style: caption),
-                        const SizedBox(height: 2),
-                        Text(name, style: text.headlineSmall),
-                      ],
+                  ],
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 6,
+                  children: [
+                    Flexible(
+                      child: Text(setText, style: freyaNumberStyle(24, color: c.label)),
                     ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            Divider(height: 1, thickness: 1, color: c.separator),
-            const SizedBox(height: 12),
-            // Side by side at every text size: FittedBox scales the numbers down instead of stacking them.
-            IntrinsicHeight(
-              child: Row(
-                children: [
-                  Expanded(flex: 2, child: setStat),
-                  rule,
-                  Expanded(flex: 3, child: targetStat),
-                ],
-              ),
+                  ],
+                ),
+              ],
             ),
           ],
         ),

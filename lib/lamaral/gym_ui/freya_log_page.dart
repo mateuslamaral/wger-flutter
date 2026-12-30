@@ -39,9 +39,11 @@ import 'package:wger/features/routines/validators.dart';
 import 'package:wger/features/routines/widgets/gym_mode/log_page.dart' show LogsPlatesWidget;
 import 'package:wger/features/routines/widgets/gym_mode/navigation.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
+import 'package:wger/lamaral/gym_ui/progression/target_card.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 
+import 'dashboard/freya_dash_parts.dart';
 import 'freya_gym.dart';
 
 class FreyaLogPage extends ConsumerStatefulWidget {
@@ -107,37 +109,45 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
           style: text.headlineMedium!.copyWith(fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 12),
-        Row(
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 20,
+          runSpacing: 8,
           children: [
-            for (final p in logPages) ...[
-              FreyaSetDot(
-                done: gymState.progressOf(p.key).done,
-                current: p.key == slotPage.key,
-              ),
-              const SizedBox(width: 8),
-            ],
-            const SizedBox(width: 4),
-            Flexible(
-              child: Text(
-                i18n.workoutNotificationSetOf(slotPage.setIndex + 1, logPages.length),
-                style: text.titleSmall,
+            Semantics(
+              label: i18n.workoutNotificationSetOf(slotPage.setIndex + 1, logPages.length),
+              excludeSemantics: true,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 8,
+                children: [
+                  if (logPages.length <= 6)
+                    for (final p in logPages)
+                      FreyaSetDot(
+                        done: gymState.progressOf(p.key).done,
+                        current: p.key == slotPage.key,
+                      ),
+                  Text(
+                    '${slotPage.setIndex + 1}/${logPages.length}',
+                    style: freyaNumberStyle(17, color: c.secondaryLabel, weight: FontWeight.w600),
+                  ),
+                ],
               ),
             ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Text.rich(
-          TextSpan(
-            children: [
-              const TextSpan(text: 'Meta  '),
+            Text.rich(
               TextSpan(
-                text: target,
-                style: freyaNumberStyle(17, color: c.label, weight: FontWeight.w600),
+                children: [
+                  const TextSpan(text: 'Meta  '),
+                  TextSpan(
+                    text: target,
+                    style: freyaNumberStyle(17, color: c.label, weight: FontWeight.w600),
+                  ),
+                  if (data.type != SlotEntryType.normal) TextSpan(text: data.type.typeLabel),
+                ],
               ),
-              if (data.type != SlotEntryType.normal) TextSpan(text: data.type.typeLabel),
-            ],
-          ),
-          style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
+              style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
+            ),
+          ],
         ),
         if (data.comment.isNotEmpty) ...[
           const SizedBox(height: 4),
@@ -186,6 +196,8 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
               children: [
+                // Without rest screens: about the set before this one
+                FreyaTargetCard(widget.slotKey, padding: const EdgeInsets.only(bottom: 20)),
                 // The header is already display-sized: past 1.6x it would push the steppers below the fold
                 // (accessibility audit A-004). The steppers themselves scale fully.
                 MediaQuery.withClampedTextScaling(maxScaleFactor: 1.6, child: header),
@@ -208,12 +220,13 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
                     ), // upstream's key: its gym_mode tests drive this button
                     onPressed: _saving ? null : () => _save(log),
                     icon: Icons.check_rounded,
-                    label: isNewEntry ? 'Registrar série' : 'Salvar alterações',
+                    label: isNewEntry ? 'Registrar' : 'Salvar',
                   ),
                   if (!isNewEntry)
-                    TextButton(
+                    TextButton.icon(
                       onPressed: () => ref.read(gymStateProvider.notifier).startNewEntry(),
-                      child: Text(i18n.addSet),
+                      icon: const Icon(Icons.add_rounded),
+                      label: Text(i18n.set, semanticsLabel: i18n.addSet),
                     ),
                 ],
               ),
@@ -241,6 +254,7 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
       return;
     }
     final focus = FocusManager.instance.primaryFocus;
+    final edited = log.id != null;
     setState(() => _saving = true);
     try {
       await ref.read(gymStateProvider.notifier).logCurrentSet();
@@ -254,12 +268,15 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
       return;
     }
     focus?.unfocus();
-    showSnackbar(
-      context,
-      i18n.successfullySaved,
-      center: true,
-      duration: const Duration(seconds: 2),
-    );
+    // A new set moves the diamonds on; a changed one leaves no trace on the screen
+    if (edited) {
+      showSnackbar(
+        context,
+        i18n.successfullySaved,
+        center: true,
+        duration: const Duration(seconds: 2),
+      );
+    }
   }
 
   Widget _tiles(BuildContext context, Log log, num repStep, num weightStep) {
@@ -273,6 +290,7 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
     final repUnit = freyaRepUnit(log.repetitionsUnitObj);
     final reps = _StepperTile(
       label: repUnit ?? i18n.repetitions,
+      short: repUnit ?? 'Reps',
       value: log.repetitions,
       onChanged: (v) => logNotifier.setRepetitions(v),
       step: repStep,
@@ -281,6 +299,7 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
     final unit = log.weightUnitObj?.name ?? 'kg';
     final weight = _StepperTile(
       label: '${i18n.weight} ($unit)',
+      short: unit,
       value: log.weight,
       onChanged: setWeight,
       step: weightStep,
@@ -309,7 +328,7 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
         child: TextButton.icon(
           onPressed: () => setState(() => _rirOpen = true),
           icon: const Icon(Icons.add_rounded),
-          label: const Text('Reps em reserva (RiR)'),
+          label: const Text('RiR', semanticsLabel: 'Repetições em reserva'),
         ),
       );
     }
@@ -328,7 +347,9 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
         children: [
           Row(
             children: [
-              Expanded(child: Text('Reps em reserva (RiR)', style: text.titleSmall)),
+              Expanded(
+                child: Text('RiR', semanticsLabel: 'Repetições em reserva', style: text.titleSmall),
+              ),
               Semantics(
                 toggled: half,
                 label: 'Mais meia repetição em reserva',
@@ -429,16 +450,20 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               child: Row(
                 children: [
-                  Icon(Icons.history_rounded, color: c.secondaryLabel, size: 20),
+                  Icon(
+                    Icons.history_rounded,
+                    semanticLabel: last == null ? null : 'Última vez',
+                    color: c.secondaryLabel,
+                    size: 22,
+                  ),
                   const SizedBox(width: 10),
                   Expanded(
                     // Only today's sets so far: no "Última vez", but the list stays so a set can be copied.
                     child: last == null
-                        ? Text('Séries de hoje', style: text.bodyLarge)
+                        ? Text('Hoje', style: text.bodyLarge)
                         : Text.rich(
                             TextSpan(
                               children: [
-                                const TextSpan(text: 'Última vez: '),
                                 TextSpan(
                                   text: _logText(context, last),
                                   style: freyaNumberStyle(
@@ -468,8 +493,20 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
               Divider(indent: 16, color: c.separator),
               ListTile(
                 key: ValueKey('freya-past-log-${l.id}'),
-                title: Text(_logText(context, l)),
-                subtitle: Text(dateFormat.format(l.date)),
+                // Side by side while there is room, else the date below
+                title: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 12,
+                  children: [
+                    Text(_logText(context, l)),
+                    if (!DateUtils.isSameDay(l.date, clock.now()))
+                      Text(
+                        freyaAgo(context, l.date),
+                        style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
+                      ),
+                  ],
+                ),
                 onTap: () {
                   ref.read(gymLogProvider.notifier).copyValuesFrom(l);
                   ScaffoldMessenger.of(context).hideCurrentSnackBar();
@@ -527,6 +564,7 @@ class FreyaSetDot extends StatelessWidget {
 class _StepperTile extends StatelessWidget {
   const _StepperTile({
     required this.label,
+    required this.short,
     required this.value,
     required this.onChanged,
     required this.step,
@@ -534,6 +572,7 @@ class _StepperTile extends StatelessWidget {
   });
 
   final String label;
+  final String short;
   final num? value;
   final ValueChanged<num> onChanged;
   final num step;
@@ -607,7 +646,8 @@ class _StepperTile extends StatelessWidget {
       child: Column(
         children: [
           Text(
-            label.toUpperCase(),
+            short.toUpperCase(),
+            semanticsLabel: label,
             style: text.bodySmall!.copyWith(
               color: c.secondaryLabel,
               letterSpacing: 0.6,

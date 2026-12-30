@@ -59,9 +59,9 @@ void main() {
 
     testDash('what is left, and the bars', (tester) async {
       await pump(tester, dashPlan());
-      expect(find.text('Faltam 952\u00A0kcal'), findsOneWidget);
-      expect(find.text('1.448 de 2.400\u00A0kcal'), findsOneWidget);
-      expect(find.text('87 de 160\u00A0g'), findsOneWidget);
+      expect(find.text('1.448 /\u00A02.400\u00A0kcal'), findsOneWidget);
+      expect(find.text('87 /\u00A0160\u00A0g'), findsOneWidget);
+      expect(find.textContaining('Faltam'), findsNothing);
       final bars = tester.widgetList<FreyaBar>(find.byType(FreyaBar)).map((b) => b.value).toList();
       expect(bars, [closeTo(1448 / 2400, 1e-6), closeTo(86.88 / 160, 1e-6)]);
     });
@@ -78,7 +78,7 @@ void main() {
 
     testDash('without goals only what was eaten', (tester) async {
       await pump(tester, dashPlan(goals: false));
-      expect(find.text('Hoje'), findsNWidgets(2));
+      expect(find.text('Hoje'), findsOneWidget, reason: 'the page');
       expect(find.text('1.448\u00A0kcal'), findsOneWidget);
       expect(find.byType(FreyaBar), findsNothing);
     });
@@ -114,7 +114,7 @@ void main() {
     );
     await tester.tap(find.text('Tentar de novo'));
     await tester.pumpAndSettle();
-    expect(find.text('Faltam 952\u00A0kcal'), findsOneWidget);
+    expect(find.text('1.448 /\u00A02.400\u00A0kcal'), findsOneWidget);
   });
 
   group('weight', () {
@@ -146,11 +146,11 @@ void main() {
       final dash = await pump(tester);
       expect(numberShown(tester), startsWith('80'));
       // From 80,6; the 90 is 36 days old.
-      expect(find.text('−0,6\u00A0kg em 30\u00A0dias'), findsOneWidget);
+      expect(find.text('−0,6\u00A0kg · 30\u00A0dias'), findsOneWidget);
       await tapAndBack(tester, find.text('Peso'));
       final semantics = tester.ensureSemantics();
       expect(
-        tester.getSemantics(find.bySemanticsLabel('Registrar Peso')),
+        tester.getSemantics(find.byTooltip('Registrar Peso')),
         isSemantics(isButton: true, hasTapAction: true),
       );
       semantics.dispose();
@@ -161,7 +161,7 @@ void main() {
     testDash('in pounds for a pound profile', (tester) async {
       await pump(tester, metric: false);
       expect(numberShown(tester), startsWith('176,4'));
-      expect(find.text('−1,3\u00A0lb em 30\u00A0dias'), findsOneWidget);
+      expect(find.text('−1,3\u00A0lb · 30\u00A0dias'), findsOneWidget);
     });
 
     testDash('a single entry says when', (tester) async {
@@ -175,7 +175,7 @@ void main() {
         tester,
         entries: [entry(80.5, DateTime(2026, 12, 27, 23)), entry(80, DateTime(2026, 12, 29, 1))],
       );
-      expect(find.text('−0,5\u00A0kg em 2\u00A0dias'), findsOneWidget);
+      expect(find.text('−0,5\u00A0kg · 2\u00A0dias'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
       await pump(
         tester,
@@ -209,7 +209,7 @@ void main() {
       expect(find.text('Sistólica'), findsNothing);
       expect(find.text('Weight'), findsNothing);
       expect(find.textContaining('118/76', findRichText: true), findsOneWidget);
-      await tapAndBack(tester, find.text('Ver todas (4)'));
+      await tapAndBack(tester, find.text('4'));
       await tapAndBack(tester, find.text('Sono'));
       await tapAndBack(tester, find.byTooltip('Registrar Cintura'));
       expect(dash.pushed.map((p) => p.name), [
@@ -231,16 +231,16 @@ void main() {
       expect(find.byTooltip('Registrar IMC'), findsNothing);
       expect(find.byTooltip('Registrar Braço'), findsOneWidget);
       expect(find.text('—'), findsNWidgets(2));
-      expect(find.text('Nenhum registro ainda'), findsNWidgets(2));
+      expect(find.text('Nenhum registro'), findsNWidgets(2));
     });
   });
 
   group('trophies', () {
     testDash('the newest, personal records left out', (tester) async {
       final dash = await pumpDash(tester, cards: [DashboardWidget.trophies]);
-      expect(find.text('2\u00A0ganhos'), findsOneWidget);
+      expect(find.text('2'), findsOneWidget);
       expect(find.text('Semana completa'), findsOneWidget);
-      expect(find.text('Ganho em 22 de dezembro'), findsOneWidget);
+      expect(find.text('22 de dezembro'), findsOneWidget);
       await tapAndBack(tester, find.text('Troféus'));
       expect(dash.pushed.single.name, TrophyScreen.routeName);
     });

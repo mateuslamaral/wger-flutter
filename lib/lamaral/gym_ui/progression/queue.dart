@@ -90,6 +90,14 @@ class ProgressionRow {
     newValue: oldValue,
   );
 
+  /// From the number that wasn't saved back to the plan's: the one found there, or the one before it.
+  ProgressionRow toPlan() => ProgressionRow(
+    field: field,
+    configId: configId,
+    oldValue: newValue,
+    newValue: found ?? oldValue,
+  );
+
   Map<String, dynamic> toJson() => {
     'field': field.name,
     'config_id': configId,

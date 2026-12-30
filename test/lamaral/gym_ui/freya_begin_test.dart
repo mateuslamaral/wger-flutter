@@ -23,6 +23,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:wger/features/routines/notifications/workout_notification_service.dart';
 import 'package:wger/features/routines/providers/gym_state.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
+import 'package:wger/features/routines/providers/routines_notifier.dart';
 import 'package:wger/features/routines/screens/gym_mode.dart';
 import 'package:wger/lamaral/gym_ui/freya_begin.dart';
 import 'package:wger/lamaral/gym_ui/freya_gym.dart';
@@ -52,6 +53,7 @@ void main() {
       container = ProviderContainer.test(
         overrides: [
           workoutNotificationServiceProvider.overrideWithValue(MockWorkoutNotificationService()),
+          routinesRiverpodProvider.overrideWith(() => StubRoutines([getTestRoutine()])),
         ],
       );
       gym().initData(getTestRoutine(), 1, 1);

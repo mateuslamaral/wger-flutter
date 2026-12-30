@@ -57,6 +57,7 @@ Json entryJson({
   num? maxReps,
   num? maxWeight,
   int sets = 3,
+  int? rest,
   num? weightRounding = 2.5,
   num? repsRounding = 1,
   int? weightUnit = 1,
@@ -96,7 +97,7 @@ Json entryJson({
     'max_set_nr_configs': <Json>[],
     'rir_configs': <Json>[],
     'max_rir_configs': <Json>[],
-    'rest_configs': <Json>[],
+    'rest_configs': configs(6, rest),
     'max_rest_configs': <Json>[],
   };
 }
@@ -107,6 +108,13 @@ class FakeWger {
 
   List<Json> entries;
   bool offline = false;
+
+  /// The gym days list each set on its own, as the real server does: a superset or a drop-set round by round.
+  bool singleSets = false;
+  Set<int> supersets = const {};
+
+  /// The load of a second iteration (week); null: the plan has only one.
+  num? secondWeek;
 
   /// Server 2.7 doesn't send `text_repr_short` yet.
   bool shortText = false;
@@ -150,7 +158,9 @@ class FakeWger {
         return http.Response('{}', status);
       }
       final body = jsonEncode(
-        path.endsWith('structure') ? _structure() : [_days(path)],
+        path.endsWith('structure')
+            ? _structure()
+            : [_days(path), if (secondWeek != null) _week2(path)],
       );
       if (path.endsWith('structure')) {
         await duringRead?.call();
@@ -183,13 +193,23 @@ class FakeWger {
   Json _days(String path) {
     final old = _oldDayData;
     if (old == null) {
-      return _dayData();
+      return _dayData(gym: singleSets && path.endsWith('gym'));
     }
     if (path.endsWith('gym')) {
       _oldDayData = null;
       oldDays = false;
     }
     return old;
+  }
+
+  Json _week2(String path) {
+    final days = jsonDecode(jsonEncode(_dayData(gym: singleSets && path.endsWith('gym')))) as Json;
+    for (final slot in (days['slots'] as List).cast<Json>()) {
+      for (final set in (slot['sets'] as List).cast<Json>()) {
+        set['weight'] = secondWeek!.toStringAsFixed(2);
+      }
+    }
+    return {...days, 'iteration': 2, 'date': '2026-04-22'};
   }
 
   Json get _day => {
@@ -230,7 +250,24 @@ class FakeWger {
     ],
   };
 
-  Json _dayData() => {
+  List<Json> _gymSets(int slot) {
+    final own = [...entries.where((e) => e['slot'] == slot)];
+    int sets(Json e) =>
+        num.parse(((e['set_nr_configs'] as List).single as Json)['value'] as String).toInt();
+    final rounds = supersets.contains(slot) || own.every((e) => e['type'] == 'dropset');
+    return rounds
+        ? [
+            for (var n = 1; n <= 20; n++)
+              for (final e in own)
+                if (n <= sets(e)) _set(e),
+          ]
+        : [
+            for (final e in own)
+              for (var n = 1; n <= sets(e); n++) _set(e),
+          ];
+  }
+
+  Json _dayData({bool gym = false}) => {
     'iteration': 1,
     'date': '2026-04-15',
     'label': null,
@@ -239,15 +276,17 @@ class FakeWger {
       for (final s in {for (final e in entries) e['slot'] as int})
         {
           'comment': '',
-          'is_superset': false,
+          'is_superset': supersets.contains(s),
           'exercises': [
             for (final e in entries)
               if (e['slot'] == s) e['exercise'],
           ],
-          'sets': [
-            for (final e in entries)
-              if (e['slot'] == s) _set(e),
-          ],
+          'sets': gym
+              ? _gymSets(s)
+              : [
+                  for (final e in entries)
+                    if (e['slot'] == s) _set(e),
+                ],
         },
     ],
   };
@@ -258,7 +297,7 @@ class FakeWger {
       return l.isEmpty
           ? null
           : freyaServerRound(
-              num.parse((l.single as Json)['value'] as String),
+              num.parse((l.first as Json)['value'] as String), // later ones are for other weeks
               num.tryParse('${e[rounding]}'),
             );
     }
@@ -276,13 +315,15 @@ class FakeWger {
       'weight_unit': e['weight_unit'],
       'weight_rounding': e['weight_rounding'],
       'repetitions': r?.toStringAsFixed(2),
-      'max_repetitions': null,
+      'max_repetitions': (e['max_repetitions_configs'] as List).isEmpty
+          ? null
+          : ((e['max_repetitions_configs'] as List).single as Json)['value'],
       'repetitions_unit': e['repetition_unit'],
       'repetitions_rounding': e['repetition_rounding'],
       'rir': null,
       'max_rir': null,
       'rpe': null,
-      'rest': null,
+      'rest': first('rest_configs', '')?.toString(),
       'max_rest': null,
       'type': e['type'],
       'text_repr': '3 Sets, $short @ 2 RiR 120s rest',
@@ -330,6 +371,8 @@ class ProgressionHarness {
     AuthState? auth,
     bool started = true,
     this.unreadable = false,
+    this.exercises,
+    this.extra = const [],
   }) : _auth = _Auth(auth ?? signedIn()),
        _network = _Network(online) {
     container = ProviderContainer.test(overrides: overrides);
@@ -341,6 +384,8 @@ class ProgressionHarness {
 
   final FakeWger server;
   final bool unreadable;
+  final MockExerciseRepository? exercises;
+  final List<Override> extra;
   final _Auth _auth;
   final _Network _network;
   late final ProviderContainer container;
@@ -357,7 +402,9 @@ class ProgressionHarness {
       routinesRepositoryProvider.overrideWithValue(_Repo(_base, db)),
       if (unreadable)
         freyaProgressionStoreProvider.overrideWithValue(_Unreadable(SharedPreferencesAsync())),
+      ...extra,
       ...routineFormAmbientOverrides(
+        exercise: exercises,
         repetitionUnits: testRepetitionUnits,
         weightUnits: testWeightUnits,
       ),
