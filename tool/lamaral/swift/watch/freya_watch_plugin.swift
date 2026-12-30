@@ -156,17 +156,25 @@ final class FreyaWatchBridge: NSObject, WCSessionDelegate {
 
   private let healthStore = HKHealthStore()
 
-  /// Opens the watch app with a strength workout configuration (its handle(_:) starts today's session).
-  func startWatchApp(_ done: @escaping (String) -> Void) {
-    whenActivated(timeout: 2.5) { self.startActivated(done) }
+  /// Opens the watch app with a strength workout configuration. Not led (the settings tile): its handle(_:) starts
+  /// today's session. Led (gym mode, PROTOCOL §8): `locationType` `.unknown` marks it, and the watch follows the
+  /// phone instead. The watch builds its own configuration, so the marker never reaches Health.
+  func startWatchApp(led: Bool = false, _ done: @escaping (String) -> Void) {
+    whenActivated(timeout: 2.5) { self.startActivated(led: led, done) }
   }
 
-  private func startActivated(_ done: @escaping (String) -> Void) {
-    guard WCSession.isSupported(), WCSession.default.isPaired else { return done("unavailable") }
-    guard WCSession.default.isWatchAppInstalled else { return done("notInstalled") }
+  /// The workout configuration `startWatchApp` sends.
+  static func startConfiguration(led: Bool) -> HKWorkoutConfiguration {
     let config = HKWorkoutConfiguration()
     config.activityType = .traditionalStrengthTraining
-    config.locationType = .indoor
+    config.locationType = led ? .unknown : .indoor
+    return config
+  }
+
+  private func startActivated(led: Bool, _ done: @escaping (String) -> Void) {
+    guard WCSession.isSupported(), WCSession.default.isPaired else { return done("unavailable") }
+    guard WCSession.default.isWatchAppInstalled else { return done("notInstalled") }
+    let config = FreyaWatchBridge.startConfiguration(led: led)
     var finished = false
     let finish: (String) -> Void = { r in
       DispatchQueue.main.async {
@@ -230,7 +238,9 @@ final class FreyaWatchPlugin: NSObject, FlutterPlugin {
       bridge.transferEnd(json)
       result(nil)
     case "startWatchApp":
-      bridge.startWatchApp { result($0) }
+      // `{"led": true}` from gym mode; no arguments (the settings tile, older callers) is not led.
+      let led = (call.arguments as? [String: Any])?["led"] as? Bool ?? false
+      bridge.startWatchApp(led: led) { result($0) }
     case "sendLink":
       guard let json = call.arguments as? String else {
         return result(FlutterError(code: "BAD_ARGS", message: "json string expected", details: nil))

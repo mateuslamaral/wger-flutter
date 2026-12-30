@@ -37,17 +37,23 @@ const _sid = '0193f1a2-7b00-7c3d-8e4f-1a2b3c4d5e6f';
 const _owner = '7@3f2a9c1e';
 const _restEnd = 1797509250123;
 
-WatchLinkCommand _log(int seq, String key, {num reps = 10, String session = _sid}) =>
-    WatchLinkCommand.log(
-      at: 1797509190000,
-      sessionId: session,
-      seq: seq,
-      setKey: key,
-      values: WatchLinkValues(reps: reps, weight: 62.5, rir: 2),
-    );
+WatchLinkCommand _log(
+  int seq,
+  String key, {
+  num reps = 10,
+  String session = _sid,
+  String owner = _owner,
+}) => WatchLinkCommand.log(
+  owner: owner,
+  at: 1797509190000,
+  sessionId: session,
+  seq: seq,
+  setKey: key,
+  values: WatchLinkValues(reps: reps, weight: 62.5, rir: 2),
+);
 
 WatchLinkCommand _pause(int seq, {String session = _sid}) =>
-    WatchLinkCommand.pause(sessionId: session, seq: seq, paused: true);
+    WatchLinkCommand.pause(owner: _owner, sessionId: session, seq: seq, paused: true);
 
 const _plan = {
   '102:1': WatchSetPlan(
@@ -79,7 +85,7 @@ class _Gym implements WatchLinkGym {
   @override
   int? restEndsAt = _restEnd;
   final calls = <String>[];
-  bool failSelect = false;
+  bool failPause = false;
 
   @override
   void skipRest() => calls.add('skip');
@@ -89,14 +95,16 @@ class _Gym implements WatchLinkGym {
 
   @override
   void select(String setKey) {
-    if (failSelect) {
-      throw StateError('gym mode failed');
-    }
     calls.add('select $setKey');
   }
 
   @override
-  void setPaused(bool paused) => calls.add('paused $paused');
+  void setPaused(bool paused) {
+    if (failPause) {
+      throw StateError('gym mode failed');
+    }
+    calls.add('paused $paused');
+  }
 
   final loggedRows = <Log>[];
 
@@ -300,16 +308,22 @@ void main() {
     test('a stale Pular or +30 s (another rest) is dropped; the current one applies', () async {
       final h = await open();
       final stale = await h.handle(
-        const WatchLinkCommand.skipRest(sessionId: _sid, seq: 1, rest: _restEnd - 1),
+        const WatchLinkCommand.skipRest(owner: _owner, sessionId: _sid, seq: 1, rest: _restEnd - 1),
       );
       expect(stale, [(1, WatchCommandOutcome.staleRest)]);
       expect(gym.calls, isEmpty);
-      await h.handle(const WatchLinkCommand.addRest(sessionId: _sid, seq: 2, rest: _restEnd));
-      await h.handle(const WatchLinkCommand.skipRest(sessionId: _sid, seq: 3, rest: _restEnd));
+      await h.handle(
+        const WatchLinkCommand.addRest(owner: _owner, sessionId: _sid, seq: 2, rest: _restEnd),
+      );
+      await h.handle(
+        const WatchLinkCommand.skipRest(owner: _owner, sessionId: _sid, seq: 3, rest: _restEnd),
+      );
       expect(gym.calls, ['add', 'skip']);
       gym.restEndsAt = null;
       expect(
-        await h.handle(const WatchLinkCommand.skipRest(sessionId: _sid, seq: 4, rest: _restEnd)),
+        await h.handle(
+          const WatchLinkCommand.skipRest(owner: _owner, sessionId: _sid, seq: 4, rest: _restEnd),
+        ),
         [(4, WatchCommandOutcome.staleRest)],
         reason: 'no rest runs any more',
       );
@@ -318,10 +332,46 @@ void main() {
 
     test('select and pause reach gym mode with their target', () async {
       final h = await open();
-      await h.handle(const WatchLinkCommand.select(sessionId: _sid, seq: 1, setKey: '102:2'));
-      await h.handle(const WatchLinkCommand.pause(sessionId: _sid, seq: 2, paused: false));
+      await h.handle(
+        const WatchLinkCommand.select(owner: _owner, sessionId: _sid, setKey: '102:2'),
+      );
+      await h.handle(
+        const WatchLinkCommand.pause(owner: _owner, sessionId: _sid, seq: 1, paused: false),
+      );
       expect(gym.calls, ['select 102:2', 'paused false']);
+      expect(h.lastSeq, 1, reason: 'a select has no seq: the pause is the first in the sequence');
     });
+
+    test("another account's command is never applied, nor held under either account", () async {
+      final h = await open();
+      const other = '8@3f2a9c1e';
+      expect(await h.handle(_log(1, '102:1', owner: other)), [(1, WatchCommandOutcome.replay)]);
+      expect(await rows(), isEmpty);
+      expect(h.lastSeq, 0, reason: 'its seq is not this account’s sequence');
+      expect(await ledger.heldCommands(_owner), isEmpty);
+      expect(await ledger.heldCommands(other), isEmpty, reason: 'the plan is not its account’s');
+      // the same set from this account still applies as seq 1
+      expect(await h.handle(_log(1, '102:1')), [(1, WatchCommandOutcome.applied)]);
+    });
+
+    test(
+      'a select (a swipe, no seq) applies at once, outside the sequence, and not after close',
+      () async {
+        final h = await open();
+        expect(await h.handle(_log(2, '102:2')), [(2, WatchCommandOutcome.held)]);
+        const select = WatchLinkCommand.select(owner: _owner, sessionId: _sid, setKey: '102:2');
+        expect(await h.handle(select), isEmpty);
+        expect(gym.calls, ['select 102:2'], reason: 'not held behind the gap');
+        expect(h.lastSeq, 0);
+        expect(await ledger.linkSeq(_sid), isNull);
+        expect(await ledger.linkDone(_sid), isEmpty);
+        expect(paths.commands.listSync().where((e) => e.path.contains('ahead-')), hasLength(1));
+        await h.close();
+        await h.handle(select);
+        expect(gym.calls, ['select 102:2'], reason: 'the workout ended on the phone');
+        expect(await ledger.heldCommands(_owner), hasLength(1), reason: 'only the waiting log');
+      },
+    );
 
     test('a log for a set the plan does not have writes nothing and waits in Revisar', () async {
       final h = await open();
@@ -335,18 +385,17 @@ void main() {
 
     test('a failed apply keeps the command and the seq: nothing is skipped', () async {
       final h = await open();
-      gym.failSelect = true;
-      const select = WatchLinkCommand.select(sessionId: _sid, seq: 1, setKey: '102:2');
-      await expectLater(h.handle(select), throwsStateError);
+      gym.failPause = true;
+      await expectLater(h.handle(_pause(1)), throwsStateError);
       expect(h.lastSeq, 0);
       expect(await ledger.linkSeq(_sid), isNull);
       // the next command retries the kept one first, in order
-      gym.failSelect = false;
+      gym.failPause = false;
       expect(await h.handle(_pause(2)), [
         (1, WatchCommandOutcome.applied),
         (2, WatchCommandOutcome.applied),
       ]);
-      expect(gym.calls, ['select 102:2', 'paused true']);
+      expect(gym.calls, ['paused true', 'paused true']);
       expect(h.lastSeq, 2);
     });
 
@@ -390,11 +439,8 @@ void main() {
 
     test('a command behind a failed one is kept on disk too', () async {
       final h = await open();
-      gym.failSelect = true;
-      await expectLater(
-        h.handle(const WatchLinkCommand.select(sessionId: _sid, seq: 1, setKey: '102:2')),
-        throwsStateError,
-      );
+      gym.failPause = true;
+      await expectLater(h.handle(_pause(1)), throwsStateError);
       await expectLater(h.handle(_log(2, '102:2')), throwsStateError);
       expect(
         paths.commands.listSync().where((e) => e.path.contains('ahead-$_sid-2')),
@@ -418,17 +464,17 @@ void main() {
         final h = await open();
         await h.handle(_log(3, '102:2', reps: 7));
         expect(
-          await sweepWatchLinkAhead(ledger, paths, _owner, now),
+          await sweepWatchLinkAhead(ledger, paths, now),
           0,
           reason: 'its handler is open',
         );
-        expect(await aheadWatchLogs(paths), hasLength(1));
+        expect(await aheadWatchLogs(paths, _owner), hasLength(1));
         await h.close();
         // a file left by a process that died mid-session, with no handler open now
         File(
           '${paths.commands.path}/ahead-$_sid-9.json',
         ).writeAsStringSync(encodeWatchLink(_log(9, '102:1')));
-        expect(await sweepWatchLinkAhead(ledger, paths, _owner, now), 1);
+        expect(await sweepWatchLinkAhead(ledger, paths, now), 1);
         expect(paths.commands.listSync().where((e) => e.path.contains('ahead-')), isEmpty);
         expect((await ledger.heldCommands(_owner)).map((x) => x.seq), containsAll([3, 9]));
       },
@@ -441,7 +487,7 @@ void main() {
         File(
           '${paths.commands.path}/ahead-$_sid-2.json',
         ).writeAsStringSync(encodeWatchLink(_log(2, '102:2', reps: 7)));
-        expect(await sweepWatchLinkAhead(ledger, paths, _owner, now), 1);
+        expect(await sweepWatchLinkAhead(ledger, paths, now), 1);
         expect(await ledger.heldCommands(_owner), hasLength(1));
         final h = await open();
         expect(await ledger.heldCommands(_owner), isEmpty, reason: 'no stale copy left to keep');
@@ -520,6 +566,7 @@ void main() {
       await h.handle(_log(1, '102:1'));
       await h.handle(
         const WatchLinkCommand.log(
+          owner: _owner,
           at: 1797509190000,
           sessionId: _sid,
           seq: 2,
@@ -735,14 +782,13 @@ void main() {
     });
 
     Future<bool> hold(WatchLinkCommand c) =>
-        holdLateWatchCommand(ledger: ledger, paths: paths, owner: _owner, command: c, now: now);
+        holdLateWatchCommand(ledger: ledger, paths: paths, command: c, now: now);
 
     test("a late log of another account's session is not held under this one", () async {
       final held = await holdLateWatchCommand(
         ledger: ledger,
         paths: paths,
-        owner: '8@3f2a9c1e',
-        command: _log(5, '102:1'),
+        command: _log(5, '102:1', owner: '8@3f2a9c1e'),
         now: now,
       );
       expect(held, isFalse);
@@ -771,6 +817,14 @@ void main() {
       },
     );
 
+    test("a late log is held under the command's own account, not the signed-in one", () async {
+      const other = '9@3f2a9c1e';
+      const session = '0193f1a2-7b00-7c3d-8e4f-00000000cafe';
+      expect(await hold(_log(4, '102:2', session: session, owner: other)), isTrue);
+      expect((await ledger.heldCommands(other)).map((x) => (x.sessionId, x.seq)), [(session, 4)]);
+      expect(await ledger.heldCommands(_owner), isEmpty);
+    });
+
     test('a log at or below the last applied seq was applied before: dropped', () async {
       expect(await hold(_log(3, '102:2')), isFalse);
       expect(await ledger.heldCommands(_owner), isEmpty);
@@ -779,7 +833,9 @@ void main() {
     test('a late Pular, +30 s, select or pause means nothing any more: dropped', () async {
       expect(await hold(_pause(5)), isFalse);
       expect(
-        await hold(const WatchLinkCommand.skipRest(sessionId: _sid, seq: 6, rest: _restEnd)),
+        await hold(
+          const WatchLinkCommand.skipRest(owner: _owner, sessionId: _sid, seq: 6, rest: _restEnd),
+        ),
         isFalse,
       );
       expect(await ledger.heldCommands(_owner), isEmpty);
@@ -825,7 +881,7 @@ void main() {
         final routed = <int>[];
         expect(
           await drainQueuedWatchCommands(paths, (c) async {
-            routed.add(c.seq);
+            routed.add(c.seq!);
             return true;
           }),
           2,
@@ -850,6 +906,31 @@ void main() {
       queue('100-a.json', encodeWatchLink(_log(1, '102:1')));
       await wipeWatchLinkFor(ledger, paths, _owner);
       expect(paths.cmdInbox.listSync(), isEmpty);
+      await ledger.close();
+    });
+
+    test("the logout wipe keeps another account's queued and kept-ahead commands", () async {
+      final ledger = await WatchLedger.memory();
+      const other = '8@3f2a9c1e';
+      queue('100-a.json', encodeWatchLink(_log(1, '102:1')));
+      queue('200-b.json', encodeWatchLink(_log(1, '102:1', owner: other)));
+      queue('300-c.json', 'not a command');
+      await paths.commands.create(recursive: true);
+      File(
+        '${paths.commands.path}/ahead-$_sid-2.json',
+      ).writeAsStringSync(encodeWatchLink(_log(2, '102:2')));
+      const otherSid = '0193f1a2-7b00-7c3d-8e4f-00000000beef';
+      File(
+        '${paths.commands.path}/ahead-$otherSid-2.json',
+      ).writeAsStringSync(encodeWatchLink(_log(2, '102:2', session: otherSid, owner: other)));
+      expect(await aheadWatchLogs(paths, _owner), hasLength(1), reason: 'only its own');
+      await wipeWatchLinkFor(ledger, paths, _owner);
+      expect(paths.cmdInbox.listSync().map((e) => e.path.split('/').last), ['200-b.json']);
+      expect(await aheadWatchLogs(paths, other), hasLength(1));
+      expect(
+        paths.commands.listSync().where((e) => e.path.contains('ahead-$_sid')),
+        isEmpty,
+      );
       await ledger.close();
     });
   });

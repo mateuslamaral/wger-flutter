@@ -25,14 +25,17 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
 import 'package:collection/collection.dart';
 import 'package:drift/drift.dart' hide Column, Table;
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:powersync/powersync.dart' as ps;
+import 'package:wger/core/app_settings_notifier.dart';
 import 'package:wger/core/consts.dart';
 import 'package:wger/core/json.dart';
 import 'package:wger/core/network/auth_notifier.dart';
@@ -40,6 +43,7 @@ import 'package:wger/core/shared_preferences.dart';
 import 'package:wger/database/powersync/database.dart';
 import 'package:wger/features/routines/models/log.dart';
 import 'package:wger/features/routines/models/session.dart';
+import 'package:wger/features/routines/models/set_config_data.dart';
 import 'package:wger/features/routines/notifications/workout_notification_content.dart'
     show REST_EXTENSION;
 import 'package:wger/features/routines/notifications/workout_notification_controller.dart'
@@ -108,6 +112,21 @@ final freyaLinkQueueProvider =
       FreyaLinkQueueNotifier.new,
     );
 
+/// The session id a link that is still opening has already chosen, with how to create its workout session row: a set
+/// saved without the link after [freyaLinkOpenWait] joins that workout session instead of picking its own.
+typedef FreyaLinkChosen = ({String id, Future<void> Function() ensureSession});
+
+class FreyaLinkChosenNotifier extends Notifier<FreyaLinkChosen?> {
+  @override
+  FreyaLinkChosen? build() => null;
+
+  void set(FreyaLinkChosen? c) => state = c;
+}
+
+final freyaLinkChosenProvider = NotifierProvider<FreyaLinkChosenNotifier, FreyaLinkChosen?>(
+  FreyaLinkChosenNotifier.new,
+);
+
 /// How long a set logged while the link opens waits for it before it is saved without the link.
 const freyaLinkOpenWait = Duration(seconds: 10);
 
@@ -122,15 +141,26 @@ Future<void> freyaLinkWrite(
   required bool wasDone,
   required Future<void> Function() add,
   required Future<void> Function() update,
+  Duration wait = freyaLinkOpenWait,
 }) async {
   final pending = ref.read(freyaLinkQueueProvider);
   final setKey = watchLinkSetKey(pageKey);
   WatchCommandHandler? handler;
   if (pending != null && setKey != null) {
     try {
-      handler = await pending.timeout(freyaLinkOpenWait);
+      handler = await pending.timeout(wait);
     } catch (e) {
       _logger.warning('watch link: not open in time, set saved without it (${e.runtimeType})');
+      // The link already chose its workout session: the set joins it, so the workout isn't split in two.
+      final chosen = ref.read(freyaLinkChosenProvider);
+      if (chosen != null && log.id == null && log.sessionId == null) {
+        try {
+          await chosen.ensureSession();
+          log.sessionId = chosen.id;
+        } catch (e) {
+          _logger.warning('watch link: its workout session not created (${e.runtimeType})');
+        }
+      }
     }
   }
   if (handler == null || setKey == null) {
@@ -288,12 +318,34 @@ num? _linkValue(num? v) => v != null && v.isFinite && v >= 0 && v <= 100000 ? v 
 /// 2020-09-13 … 2100-01-01 in ms (PROTOCOL §8).
 bool _linkInstant(int ms) => ms >= 1600000000000 && ms <= 4102444800000;
 
+/// Whether gym mode leads the watch: past its start page, or a set done. On the start page with nothing done (gym
+/// mode just opened, or waiting for "Começar treino") the link stays closed; a restore, a Dashboard or Continuar
+/// entry that lands on a set, a swipe and "Começar treino" all lead.
+bool freyaLinkLeads(GymModeState s) =>
+    s.progress.values.any((p) => p.done) ||
+    !s.pages.any((p) => p.type == PageType.start && p.pageIndex == s.currentPage);
+
+final RegExp _controlChars = RegExp(r'[\x00-\x1f\x7f-\x9f]');
+
+/// An exercise name as the link carries it: no control characters, at most 120 runes, null when empty.
+String? freyaLinkExerciseName(String? name) {
+  final clean = name?.replaceAll(_controlChars, ' ').trim();
+  if (clean == null || clean.isEmpty) {
+    return null;
+  }
+  final runes = clean.runes;
+  return runes.length <= 120 ? clean : String.fromCharCodes(runes.take(120)).trimRight();
+}
+
 /// The `live` for gym state [s] (PROTOCOL §8), or null when [s] can't be named on the link (no routine id).
+/// [sentAt]: when it is built (whole ms); [language]: the exercise name's language, as gym mode shows it.
 WatchLinkLive? freyaLive(
   GymModeState s, {
   required String owner,
   required String sessionId,
   required int lastSeq,
+  required int sentAt,
+  String language = 'en',
 }) {
   final routineId = s.routine.id;
   if (!s.isInitialized || routineId == null || routineId < 1 || s.dayId < 1 || s.iteration < 1) {
@@ -337,7 +389,21 @@ WatchLinkLive? freyaLive(
     done: done.take(500).toList(),
     lastSeq: lastSeq,
     unsent: 0,
+    workoutStart: s.workoutStart.millisecondsSinceEpoch,
+    sentAt: sentAt,
+    exercise: _exerciseName(config, language),
   );
+}
+
+String? _exerciseName(SetConfigData? config, String language) {
+  if (config == null) {
+    return null;
+  }
+  try {
+    return freyaLinkExerciseName(config.exercise.getTranslation(language).name);
+  } catch (e) {
+    return null; // an exercise not hydrated yet: no name rather than no live
+  }
 }
 
 /// The link session of a workout, saved with it so a restart mid-workout keeps naming it the same.
@@ -411,6 +477,12 @@ class _Session {
 
   /// The phone's rows the handler was told about, by set key.
   Map<String, String> phoneRows = const {};
+
+  int _lastSentAt = 0;
+
+  /// A `live`'s `sentAt`: now, and always after the previous one, so the watch never takes a newer `live` for an old
+  /// one (it keeps the newest `sentAt` it accepted).
+  int nextSentAt() => _lastSentAt = math.max(clock.now().millisecondsSinceEpoch, _lastSentAt + 1);
 
   void see(GymModeState s) {
     workoutStart = s.workoutStart;
@@ -554,7 +626,7 @@ class FreyaGymLink implements WatchLinkGym {
     }
     final session = _session;
     if (session == null) {
-      if (!_opening && s.isInitialized && _ref.read(gymModeVisibleProvider)) {
+      if (!_opening && s.isInitialized && _ref.read(gymModeVisibleProvider) && freyaLinkLeads(s)) {
         unawaited(_open());
       }
       return;
@@ -579,16 +651,8 @@ class FreyaGymLink implements WatchLinkGym {
       unawaited(_saveLinkSession(s.workoutStart, session.id));
     }
     session.validUntil = s.validUntil;
-    // Sets the handler doesn't know yet (saved without the link while it opened, restored meanwhile).
-    final rows = freyaLinkPhoneRows(s);
-    if (!const MapEquality<String, String>().equals(rows, session.phoneRows)) {
-      session.phoneRows = rows;
-      unawaited(
-        session.handler
-            .notePhoneRows(rows)
-            .catchError((Object e) => _logger.warning('link rows not noted (${e.runtimeType})')),
-      );
-    }
+    // The plan first (both go through the handler's queue in this order): a row of a set new to the plan is
+    // registered by the rows below, not skipped for good.
     final plan = freyaLinkPlan(s);
     if (!const MapEquality<String, WatchSetPlan>().equals(plan, session.plan)) {
       session.plan = plan;
@@ -598,6 +662,16 @@ class FreyaGymLink implements WatchLinkGym {
               WatchLinkSession(sessionId: session.id, owner: session.backend.owner, sets: plan),
             )
             .catchError((Object e) => _logger.warning('link plan not updated (${e.runtimeType})')),
+      );
+    }
+    // Sets the handler doesn't know yet (saved without the link while it opened, restored meanwhile).
+    final rows = freyaLinkPhoneRows(s);
+    if (!const MapEquality<String, String>().equals(rows, session.phoneRows)) {
+      session.phoneRows = rows;
+      unawaited(
+        session.handler
+            .notePhoneRows(rows)
+            .catchError((Object e) => _logger.warning('link rows not noted (${e.runtimeType})')),
       );
     }
     _sendLive();
@@ -648,6 +722,7 @@ class FreyaGymLink implements WatchLinkGym {
     _opening = true;
     final ready = Completer<WatchCommandHandler?>();
     final queue = _ref.read(freyaLinkQueueProvider.notifier)..set(ready.future);
+    final chosen = _ref.read(freyaLinkChosenProvider.notifier);
     var retry = false;
     try {
       final backend = await _ref.read(freyaLinkBackendProvider)();
@@ -661,6 +736,20 @@ class FreyaGymLink implements WatchLinkGym {
         return;
       }
       final id = await _idFor(s, backend) ?? ps.uuid.v7();
+      // Chosen: a set saved without the link from now on (the open takes over freyaLinkOpenWait) joins this
+      // workout session instead of picking its own.
+      final FreyaLinkChosen published = (
+        id: id,
+        ensureSession: () => backend.ensureSession(
+          WorkoutSession(
+            id: id,
+            routineId: s.routine.id,
+            dayId: s.dayId,
+            datetimeStart: s.workoutStart,
+          ),
+        ),
+      );
+      chosen.set(published);
       await _saveLinkSession(s.workoutStart, id);
       final plan = freyaLinkPlan(s);
       final opened = _Session(id, backend, plan, s)..phoneRows = freyaLinkPhoneRows(s);
@@ -693,10 +782,16 @@ class FreyaGymLink implements WatchLinkGym {
         }
       }
       _opening = false;
+      if (_ref.mounted) {
+        chosen.set(null); // open or not, the handler (or today's path) takes it from here
+      }
     }
     final session = _session;
     if (session == null) {
-      if (retry && _state.isInitialized && _ref.read(gymModeVisibleProvider)) {
+      if (retry &&
+          _state.isInitialized &&
+          _ref.read(gymModeVisibleProvider) &&
+          freyaLinkLeads(_state)) {
         unawaited(_open()); // gym mode was not ready yet when the backend came
       }
       return;
@@ -711,7 +806,7 @@ class FreyaGymLink implements WatchLinkGym {
     if (!_ref.mounted || _session != session) {
       return;
     }
-    final result = await _channel.startWatchApp();
+    final result = await _channel.startWatchApp(led: true);
     if (!_ref.mounted || _session != session) {
       return;
     }
@@ -762,7 +857,14 @@ class FreyaGymLink implements WatchLinkGym {
     }
   }
 
-  String? _liveJson() {
+  String get _language {
+    final locale =
+        _ref.read(appSettingsProvider).value?.userLocale ?? PlatformDispatcher.instance.locale;
+    return locale.languageCode;
+  }
+
+  /// This session's `live`; [sentAt] null stamps it now (a newer one each time).
+  String? _liveJson({int? sentAt}) {
     final session = _session;
     if (session == null) {
       return null;
@@ -772,18 +874,28 @@ class FreyaGymLink implements WatchLinkGym {
       owner: session.backend.owner,
       sessionId: session.id,
       lastSeq: session.handler.lastSeq,
+      sentAt: sentAt ?? session.nextSentAt(),
+      language: _language,
     );
     return live == null ? null : encodeWatchLink(live);
   }
+
+  /// What a `live` says, without its `sentAt`: a new stamp alone is no news.
+  String? _lastLiveContent;
 
   void _sendLive() {
     if (_status != FreyaLinkState.starting && _status != FreyaLinkState.following) {
       return;
     }
-    final json = _liveJson();
-    if (json == null || json == _lastLive) {
+    final content = _liveJson(sentAt: 0);
+    if (content == null || content == _lastLiveContent) {
       return;
     }
+    final json = _liveJson();
+    if (json == null) {
+      return;
+    }
+    _lastLiveContent = content;
     _lastLive = json;
     _resend?.cancel();
     unawaited(_channel.updateLinkContext(live: json));
@@ -868,10 +980,10 @@ class FreyaGymLink implements WatchLinkGym {
     if (backend == null) {
       return false;
     }
+    // Under the command's own account, never the signed-in one's.
     await holdLateWatchCommand(
       ledger: backend.ledger,
       paths: backend.paths,
-      owner: backend.owner,
       command: c,
       now: clock.now(),
     );

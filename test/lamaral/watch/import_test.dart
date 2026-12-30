@@ -815,8 +815,8 @@ void main() {
       await holdLateWatchCommand(
         ledger: env.ledger,
         paths: env.paths,
-        owner: owner,
         command: WatchLinkCommand.log(
+          owner: owner,
           at: 1797509190000,
           sessionId: session,
           seq: 1,
@@ -845,6 +845,7 @@ void main() {
         File('${env.paths.commands.path}/ahead-$sid-4.json').writeAsStringSync(
           encodeWatchLink(
             const WatchLinkCommand.log(
+              owner: fixtureOwner,
               at: 1797509190000,
               sessionId: sid,
               seq: 4,
@@ -869,6 +870,7 @@ void main() {
       File('${env.paths.cmdInbox.path}/100-a.json').writeAsStringSync(
         encodeWatchLink(
           const WatchLinkCommand.log(
+            owner: fixtureOwner,
             at: 1797509190000,
             sessionId: sid,
             seq: 2,
@@ -878,7 +880,9 @@ void main() {
         ),
       );
       File('${env.paths.cmdInbox.path}/200-b.json').writeAsStringSync(
-        encodeWatchLink(const WatchLinkCommand.pause(sessionId: sid, seq: 3, paused: true)),
+        encodeWatchLink(
+          const WatchLinkCommand.pause(owner: fixtureOwner, sessionId: sid, seq: 3, paused: true),
+        ),
       );
       expect((await env.importer().logoutCount(fixtureOwner)).sets, 1);
     });

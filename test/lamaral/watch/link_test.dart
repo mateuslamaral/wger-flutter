@@ -51,7 +51,7 @@ void main() {
     'number forms: ids, seq and times are whole JSON integers on both sides (fixtures/link_number_forms.json)',
     () {
       final cases = (_json('link_number_forms')! as List).cast<Map<String, Object?>>();
-      expect(cases, hasLength(11));
+      expect(cases, hasLength(16));
       for (final c in cases) {
         final src = _fixture(c['fixture']! as String);
         final from = c['from']! as String;
@@ -125,6 +125,9 @@ void main() {
       done: ['101:1', '102:1'],
       lastSeq: 4,
       unsent: 0,
+      workoutStart: 1797508800000,
+      sentAt: 1797509160000,
+      exercise: 'Supino reto',
     );
     const ended = WatchLinkLive(
       owner: '7@3f2a9c1e',
@@ -141,12 +144,16 @@ void main() {
       done: ['101:1', '102:1', '102:2'],
       lastSeq: 5,
       unsent: 0,
+      workoutStart: 1797508800000,
+      sentAt: 1797509160000,
+      exercise: null,
     );
     final sent = <String, WatchLinkMessage>{
       'link_live_active': live,
       'link_live_ended': ended,
       'link_status': const WatchLinkStatus(),
       'link_cmd_log': const WatchLinkCommand.log(
+        owner: '7@3f2a9c1e',
         at: 1797509190000,
         sessionId: _sid,
         seq: 5,
@@ -154,17 +161,29 @@ void main() {
         values: WatchLinkValues(reps: 10, weight: 62.5, rir: null),
       ),
       'link_cmd_skip_rest': const WatchLinkCommand.skipRest(
+        owner: '7@3f2a9c1e',
         sessionId: _sid,
         seq: 6,
         rest: 1797509250123,
       ),
       'link_cmd_add_rest': const WatchLinkCommand.addRest(
+        owner: '7@3f2a9c1e',
         sessionId: _sid,
         seq: 7,
         rest: 1797509250123,
       ),
-      'link_cmd_pause': const WatchLinkCommand.pause(sessionId: _sid, seq: 9, paused: true),
-      'link_cmd_end': const WatchLinkCommand.end(sessionId: _sid, seq: 10, saveToHealth: true),
+      'link_cmd_pause': const WatchLinkCommand.pause(
+        owner: '7@3f2a9c1e',
+        sessionId: _sid,
+        seq: 9,
+        paused: true,
+      ),
+      'link_cmd_end': const WatchLinkCommand.end(
+        owner: '7@3f2a9c1e',
+        sessionId: _sid,
+        seq: 10,
+        saveToHealth: true,
+      ),
       'link_end': WatchLinkEnd(
         sessionId: _sid,
         save: true,

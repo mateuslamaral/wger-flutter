@@ -286,7 +286,7 @@ class WatchImporter {
     }
     await ledger.prune(now);
     if (owner != null) {
-      await sweepWatchLinkAhead(ledger, paths, owner, now);
+      await sweepWatchLinkAhead(ledger, paths, now);
     }
     await pruneWatchLinkPlans(paths, now);
     if (report.changed || report.failed > 0) {
@@ -935,13 +935,13 @@ class WatchImporter {
     for (final h in await ledger.heldCommands(owner)) {
       sets.add('cmd:${h.sessionId}:${h.seq}');
     }
-    for (final c in await aheadWatchLogs(paths)) {
+    for (final c in await aheadWatchLogs(paths, owner)) {
       sets.add('queued:${c.sessionId}:${c.seq}');
     }
     // Watch logs queued for gym mode and not handled yet: the wipe deletes them too.
     for (final f in await watchEventFiles(paths.cmdInbox)) {
       final c = parseWatchLink(await _read(f) ?? '').message;
-      if (c is WatchLinkCommand && c.op == WatchLinkOp.log) {
+      if (c is WatchLinkCommand && c.op == WatchLinkOp.log && c.owner == owner) {
         sets.add('queued:${c.sessionId}:${c.seq}');
       }
     }

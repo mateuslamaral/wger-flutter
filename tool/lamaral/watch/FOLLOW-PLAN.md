@@ -1,4 +1,4 @@
-# Step 4: the Watch follows the iPhone (plan, revision 3: approved, being built)
+# Step 4: the Watch follows the iPhone (plan, revision 3: approved, built; the switch stays off)
 
 Base: lamaral `a1d0f2ef`, branch `freya-link/step4-follow`. The switch (`freyaTogetherProvider`) stays **off**; turning it
 on is its own PR. Design source: health `runbooks/freya-phone-watch-interaction-REVIEW.md` §4.1–§4.3, and PROTOCOL §8

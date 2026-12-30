@@ -8,6 +8,13 @@ import WatchKit
 final class Connectivity: NSObject, WCSessionDelegate {
   /// Called on the main queue with each strictly parsed message.
   var onInbound: ((Inbound) -> Void)?
+  /// Follow mode (PROTOCOL §8): a v2 `live`, `end` or `status` from the phone (message, context or userInfo). For a
+  /// message the returned string is the reply (under `freya`); nil replies nothing that counts (`[:]`).
+  var onLink: ((LinkMessage) -> String?)?
+  /// A queued `freya_cmd` transfer finished (`ok`: without an error).
+  var onCommandTransferred: ((String, Bool) -> Void)?
+  /// Reachability changed (the link came back or dropped).
+  var onReachability: ((Bool) -> Void)?
   /// Called on the main queue once activated (flush unsent events, resend due ones).
   var onActivated: (() -> Void)?
 
@@ -26,6 +33,42 @@ final class Connectivity: NSObject, WCSessionDelegate {
     guard activated else { Log.code("wc.send.deferred"); return }
     WCSession.default.transferUserInfo(["freya_event": json])
   }
+
+  var reachable: Bool { activated && WCSession.default.isReachable }
+
+  /// Follow mode: one command or `status` by message. `done` gets the reply's string, or nil (not delivered, no
+  /// reply that counts). Not reachable: nil at once.
+  func sendLink(_ json: String, _ done: @escaping (String?) -> Void) {
+    guard reachable else { return done(nil) }
+    WCSession.default.sendMessage(["freya": json], replyHandler: { r in
+      let s = r["freya"] as? String
+      DispatchQueue.main.async { done(s) }
+    }, errorHandler: { _ in
+      Log.code("wc.link.failed")
+      DispatchQueue.main.async { done(nil) }
+    })
+  }
+
+  /// Follow mode: a command queued for the phone (`freya_cmd`, gym mode's handler, never the importer).
+  func transferCommand(_ json: String) {
+    guard activated else { Log.code("wc.cmd.deferred"); return }
+    WCSession.default.transferUserInfo(["freya_cmd": json])
+  }
+
+  /// Command strings WatchConnectivity still holds for delivery.
+  func outstandingCommandJSON() -> Set<String> {
+    guard activated else { return [] }
+    return Set(WCSession.default.outstandingUserInfoTransfers.compactMap { $0.userInfo["freya_cmd"] as? String })
+  }
+
+  /// A full wipe: the waiting commands' transfers go too.
+  func cancelOutstandingCommands() {
+    guard activated else { return }
+    WCSession.default.outstandingUserInfoTransfers.filter { $0.userInfo["freya_cmd"] != nil }.forEach { $0.cancel() }
+  }
+
+  /// The application context the phone set last (the copy and the follow keys), for a led start and Acompanhar.
+  var receivedContext: [String: Any] { activated ? WCSession.default.receivedApplicationContext : [:] }
 
   /// Event strings WatchConnectivity still holds for delivery.
   func outstandingEventJSON() -> Set<String> {
@@ -62,14 +105,50 @@ final class Connectivity: NSObject, WCSessionDelegate {
     WCSession.default.sendMessage(["nudge": 1], replyHandler: { _ in }, errorHandler: { _ in Log.code("wc.nudge.failed") })
   }
 
+  /// The phone's context holds up to three keys (`freya`: copy or wipe, `freya_live`, `freya_end`), its userInfo one
+  /// (`freya`: copy or ack, or `freya_end`). Each key is parsed on its own: a bad `live` never costs the copy.
   private func handle(_ dict: [String: Any], source: StaticString) {
     guard !dict.isEmpty else { return }
-    do {
-      let msg = try Inbound.parse(message: dict)
-      DispatchQueue.main.async { self.onInbound?(msg) }
-    } catch {
-      Log.error("wc.parse.rejected")
+    if let s = dict["freya"] as? String {
+      do {
+        let msg = try Inbound.parse(s)
+        DispatchQueue.main.async { self.onInbound?(msg) }
+      } catch {
+        Log.error("wc.parse.rejected")
+      }
     }
+    for key in ["freya_live", "freya_end"] {
+      guard let s = dict[key] as? String else { continue }
+      do {
+        let m = try LinkMessage.parse(s)
+        DispatchQueue.main.async { _ = self.onLink?(m) }
+      } catch {
+        Log.error("wc.link.rejected")
+      }
+    }
+  }
+
+  /// Follow mode: the phone's `live`, `end` or `status` by message, answered at once.
+  func session(_ session: WCSession, didReceiveMessage message: [String: Any],
+               replyHandler: @escaping ([String: Any]) -> Void) {
+    guard let m = try? LinkMessage.parse(message: message) else {
+      Log.error("wc.link.rejected")
+      return replyHandler([:])
+    }
+    DispatchQueue.main.async {
+      if let reply = self.onLink?(m) { replyHandler(["freya": reply]) } else { replyHandler([:]) }
+    }
+  }
+
+  func session(_ session: WCSession, didFinish userInfoTransfer: WCSessionUserInfoTransfer, error: Error?) {
+    guard let json = userInfoTransfer.userInfo["freya_cmd"] as? String else { return }
+    let ok = error == nil
+    DispatchQueue.main.async { self.onCommandTransferred?(json, ok) }
+  }
+
+  func sessionReachabilityDidChange(_ session: WCSession) {
+    let r = session.isReachable
+    DispatchQueue.main.async { self.onReachability?(r) }
   }
 
   func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState, error: Error?) {

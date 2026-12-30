@@ -98,6 +98,9 @@ final class WatchLinkLive extends WatchLinkMessage {
     required this.done,
     required this.lastSeq,
     required this.unsent,
+    required this.workoutStart,
+    required this.sentAt,
+    required this.exercise,
   });
 
   final String owner;
@@ -120,8 +123,18 @@ final class WatchLinkLive extends WatchLinkMessage {
   /// The last command applied (0 before the first).
   final int lastSeq;
 
-  /// Sets waiting on the watch for its own road to the server (health review §4.9.4); 0 until that road exists.
+  /// Sets waiting on the watch for its own road to the server (health review §4.9.4), plus its follow-mode commands
+  /// not yet covered by the phone.
   final int unsent;
+
+  /// When the workout started, in whole ms on the sender's clock: the watch's Health workout starts there.
+  final int workoutStart;
+
+  /// When this `live` was built, in whole ms on the sender's clock. Its age is judged by this, never by arrival.
+  final int sentAt;
+
+  /// The current set's exercise as the sender shows it (1–120 characters, no control characters); null when none.
+  final String? exercise;
 
   @override
   Map<String, Object?> toJson() => {
@@ -141,6 +154,9 @@ final class WatchLinkLive extends WatchLinkMessage {
     'done': done,
     'lastSeq': lastSeq,
     'unsent': unsent,
+    'workoutStart': workoutStart,
+    'sentAt': sentAt,
+    'exercise': exercise,
   };
 }
 
@@ -148,6 +164,7 @@ final class WatchLinkLive extends WatchLinkMessage {
 final class WatchLinkCommand extends WatchLinkMessage {
   const WatchLinkCommand._({
     required this.op,
+    required this.owner,
     required this.sessionId,
     required this.seq,
     this.setKey,
@@ -160,6 +177,7 @@ final class WatchLinkCommand extends WatchLinkMessage {
 
   /// [at]: when the set was logged on the sending device, in whole ms.
   const WatchLinkCommand.log({
+    required String owner,
     required String sessionId,
     required int seq,
     required String setKey,
@@ -167,6 +185,7 @@ final class WatchLinkCommand extends WatchLinkMessage {
     required int at,
   }) : this._(
          op: WatchLinkOp.log,
+         owner: owner,
          sessionId: sessionId,
          seq: seq,
          setKey: setKey,
@@ -175,32 +194,64 @@ final class WatchLinkCommand extends WatchLinkMessage {
        );
 
   /// [rest]: the `endsAt` of the rest the sender saw.
-  const WatchLinkCommand.skipRest({required String sessionId, required int seq, required int rest})
-    : this._(op: WatchLinkOp.skipRest, sessionId: sessionId, seq: seq, rest: rest);
-
-  const WatchLinkCommand.addRest({required String sessionId, required int seq, required int rest})
-    : this._(op: WatchLinkOp.addRest, sessionId: sessionId, seq: seq, rest: rest);
-
-  const WatchLinkCommand.select({
+  const WatchLinkCommand.skipRest({
+    required String owner,
     required String sessionId,
     required int seq,
+    required int rest,
+  }) : this._(op: WatchLinkOp.skipRest, owner: owner, sessionId: sessionId, seq: seq, rest: rest);
+
+  const WatchLinkCommand.addRest({
+    required String owner,
+    required String sessionId,
+    required int seq,
+    required int rest,
+  }) : this._(op: WatchLinkOp.addRest, owner: owner, sessionId: sessionId, seq: seq, rest: rest);
+
+  /// A swipe: never sequenced (no seq), sent by message only.
+  const WatchLinkCommand.select({
+    required String owner,
+    required String sessionId,
     required String setKey,
-  }) : this._(op: WatchLinkOp.select, sessionId: sessionId, seq: seq, setKey: setKey);
+  }) : this._(
+         op: WatchLinkOp.select,
+         owner: owner,
+         sessionId: sessionId,
+         seq: null,
+         setKey: setKey,
+       );
 
   /// [paused]: the target state (the watch's pause is a toggle).
-  const WatchLinkCommand.pause({required String sessionId, required int seq, required bool paused})
-    : this._(op: WatchLinkOp.pause, sessionId: sessionId, seq: seq, paused: paused);
+  const WatchLinkCommand.pause({
+    required String owner,
+    required String sessionId,
+    required int seq,
+    required bool paused,
+  }) : this._(op: WatchLinkOp.pause, owner: owner, sessionId: sessionId, seq: seq, paused: paused);
 
   /// Watch-led end, with the phone's Salvar no Saúde choice.
   const WatchLinkCommand.end({
+    required String owner,
     required String sessionId,
     required int seq,
     required bool saveToHealth,
-  }) : this._(op: WatchLinkOp.end, sessionId: sessionId, seq: seq, saveToHealth: saveToHealth);
+  }) : this._(
+         op: WatchLinkOp.end,
+         owner: owner,
+         sessionId: sessionId,
+         seq: seq,
+         saveToHealth: saveToHealth,
+       );
 
   final WatchLinkOp op;
+
+  /// The account of the copy the watch followed: a command is applied only to a session of that owner, and a late
+  /// one is held for Revisar only under it.
+  final String owner;
   final String sessionId;
-  final int seq;
+
+  /// 1…1000000; null only for [WatchLinkOp.select], which is never sequenced.
+  final int? seq;
   final String? setKey;
   final WatchLinkValues? values;
   final int? rest;
@@ -219,6 +270,7 @@ final class WatchLinkCommand extends WatchLinkMessage {
     'v': watchLinkVersion,
     'kind': 'cmd',
     'op': op.name,
+    'owner': owner,
     'sessionId': sessionId,
     'seq': seq,
     'setKey': setKey,
@@ -376,11 +428,15 @@ const _liveKeys = {
   'done',
   'lastSeq',
   'unsent',
+  'workoutStart',
+  'sentAt',
+  'exercise',
 };
 const _cmdKeys = {
   'v',
   'kind',
   'op',
+  'owner',
   'sessionId',
   'seq',
   'setKey',
@@ -501,7 +557,26 @@ WatchLinkLive _live(Map<String, Object?> raw) {
     done: List.unmodifiable(keys),
     lastSeq: _int(m['lastSeq'], 0, 1000000),
     unsent: _int(m['unsent'], 0, 100000),
+    workoutStart: _int(m['workoutStart'], _endsAtMin, _endsAtMax),
+    sentAt: _int(m['sentAt'], _endsAtMin, _endsAtMax),
+    exercise: _exercise(m['exercise']),
   );
+}
+
+final RegExp _control = RegExp(r'[\x00-\x1f\x7f-\x9f]');
+
+/// 1–120 runes (the watch counts Unicode scalars, the same), no control characters (Cc).
+String? _exercise(Object? v) {
+  if (v == null) {
+    return null;
+  }
+  if (v is! String) {
+    throw const _Fail(WatchParseError.type);
+  }
+  if (v.isEmpty || v.runes.length > 120 || _control.hasMatch(v)) {
+    throw const _Fail(WatchParseError.value);
+  }
+  return v;
 }
 
 WatchLinkCommand _command(Map<String, Object?> raw) {
@@ -513,8 +588,9 @@ WatchLinkCommand _command(Map<String, Object?> raw) {
   }
   final c = WatchLinkCommand._(
     op: op,
+    owner: _match(m['owner'], _owner),
     sessionId: _match(m['sessionId'], _anyUuid),
-    seq: _int(m['seq'], 1, 1000000),
+    seq: m['seq'] == null ? null : _int(m['seq'], 1, 1000000),
     setKey: _matchOrNull(m['setKey'], _setKey),
     values: _values(m['values']),
     rest: m['rest'] == null ? null : _int(m['rest'], _endsAtMin, _endsAtMax),
@@ -522,7 +598,10 @@ WatchLinkCommand _command(Map<String, Object?> raw) {
     saveToHealth: _boolOrNull(m['saveToHealth']),
     at: m['at'] == null ? null : _int(m['at'], _endsAtMin, _endsAtMax),
   );
-  // Each op carries exactly its own fields; the others are null.
+  // Each op carries exactly its own fields; the others are null. Only `select` has no seq.
+  if ((c.seq == null) != (op == WatchLinkOp.select)) {
+    throw const _Fail(WatchParseError.value);
+  }
   final has = (
     c.setKey != null,
     c.values != null,

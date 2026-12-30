@@ -371,6 +371,28 @@
         }
       }
     },
+    "Acompanhar": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow"
+          }
+        }
+      }
+    },
+    "Aguardando o iPhone…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the iPhone…"
+          }
+        }
+      }
+    },
     "Ajustar": {
       "extractionState": "manual",
       "localizations": {
@@ -514,6 +536,17 @@
         }
       }
     },
+    "Continuar": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue"
+          }
+        }
+      }
+    },
     "DESCANSO": {
       "extractionState": "manual",
       "localizations": {
@@ -565,6 +598,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Rest over"
+          }
+        }
+      }
+    },
+    "Descartar": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Discard"
           }
         }
       }
@@ -1086,6 +1130,17 @@
         }
       }
     },
+    "Salvar": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save"
+          }
+        }
+      }
+    },
     "Salvar no Saúde": {
       "extractionState": "manual",
       "localizations": {
@@ -1240,6 +1295,17 @@
         }
       }
     },
+    "Treinar só no relógio": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Train on the watch only"
+          }
+        }
+      }
+    },
     "Treino": {
       "extractionState": "manual",
       "localizations": {
@@ -1273,6 +1339,28 @@
         }
       }
     },
+    "Treino no iPhone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workout on the iPhone"
+          }
+        }
+      }
+    },
+    "Treino no iPhone terminou?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Did the iPhone workout end?"
+          }
+        }
+      }
+    },
     "Treino retomado": {
       "extractionState": "manual",
       "localizations": {
@@ -1302,6 +1390,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "Speed"
+          }
+        }
+      }
+    },
+    "Voltar": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back"
           }
         }
       }

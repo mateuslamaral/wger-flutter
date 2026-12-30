@@ -5,7 +5,7 @@ import SwiftUI
 struct EndConfirmView: View {
   @EnvironmentObject private var m: AppModel
   var body: some View {
-    if let s = m.session {
+    if let s = m.shown {
       let c = SessionEngine.counts(s)
       ScrollView {
         VStack(alignment: .leading, spacing: Theme.stackSpacing) {
@@ -32,7 +32,7 @@ struct SummaryView: View {
   @State private var busy = false
 
   var body: some View {
-    if let s = m.session {
+    if let s = m.shown {
       let c = SessionEngine.counts(s)
       let minutes = Int((SessionEngine.elapsed(s, now: m.now) / 60).rounded())
       let stats = [m.L.t("%lld min", minutes)] + (m.averageHeartRate.map { [m.L.t("%lld bpm méd.", Int($0.rounded()))] } ?? [])

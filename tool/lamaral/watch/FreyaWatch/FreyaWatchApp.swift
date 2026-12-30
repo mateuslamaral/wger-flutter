@@ -41,8 +41,11 @@ final class AppDelegate: NSObject, WKApplicationDelegate, UNUserNotificationCent
   }
 
   /// The iPhone's `startWatchApp(with:)` (stage-1 phone tile, stage-2 arrival automation) starts today's session.
+  /// Gym mode's led start (follow mode, step 4) carries `locationType = .unknown`; the start tile keeps `.indoor`.
+  /// A led start runs HealthKit at once and waits for the phone's `live`; it never starts a workout of its own.
   func handle(_ workoutConfiguration: HKWorkoutConfiguration) {
-    Task { @MainActor in AppModel.shared.startToday() }
+    let led = workoutConfiguration.locationType == .unknown
+    Task { @MainActor in if led { AppModel.shared.ledStart() } else { AppModel.shared.startToday() } }
   }
 
   /// The rest-end backup (`Descanso acabou`). While the workout runs the app counts as frontmost, so it lands here.
@@ -70,7 +73,11 @@ struct RootView: View {
   var body: some View {
     NavigationStack {
       Group {
-        if let s = m.session {
+        if m.followWaitScreen != nil {
+          FollowWaitView()
+        } else if m.followPrompt {
+          FollowPromptView()
+        } else if let s = m.shown {
           switch s.phase {
           case .active: SessionView()
           case .endPrompt: EndConfirmView()
