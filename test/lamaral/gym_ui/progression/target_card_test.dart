@@ -524,6 +524,45 @@ void main() {
       await g.close();
     });
 
+    for (final (answer, weight) in [('Manter 70~kg', 70), ('Usar 62,5~kg', 62.5)]) {
+      testGym('$answer: the repetitions behind it are sent and stay, without any reload', (
+        t,
+      ) async {
+        final g = await GymHarness.open(t, _bench());
+        await g.log(8, 62.5);
+        g.h.online(false);
+        await g.tap('Subir meta para  62,5~kg');
+        gymNow = gymNow.add(const Duration(days: 1));
+        final next = [set(9, 62.5, exercise: g.logs.first.exerciseId, session: 's2')];
+        final offer = await g.h.offer(next);
+        await g.h.progression.accept(offer!, sessionId: 's2');
+        await g.settle();
+        expect(g.h.shown(1), (9, 62.5));
+        g.server.setValue(1, 'weight_configs', 70);
+        var reads = 0;
+        g.server.duringRead = () async {
+          if (++reads > 1) {
+            throw http.ClientException('gone again');
+          }
+        };
+        g.h.online(true);
+        await t.pump(const Duration(seconds: 40)); // the app's own retries run out
+        await g.settle();
+        expect(g.h.shown(1), (8, 70));
+        g.server.duringRead = () async {
+          if (g.server.repsOf(1) == 9) {
+            throw http.ClientException('gone again');
+          }
+        };
+        await g.tap(answer);
+        await t.pump(const Duration(seconds: 40));
+        await g.settle();
+        expect((g.server.repsOf(1), g.server.weightOf(1)), (9, weight));
+        expect(g.h.shown(1), (9, weight));
+        await g.close();
+      });
+    }
+
     testGym('an undo that met another number: the reload fails, that number shows', (t) async {
       final g = await GymHarness.open(t, _bench());
       await g.log(8, 62.5);

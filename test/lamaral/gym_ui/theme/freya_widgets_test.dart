@@ -48,7 +48,7 @@ void main() {
           ),
         ),
       );
-      await t.pumpAndSettle(); // it asks for the frame itself
+      await t.pumpAndSettle();
     }
 
     await pump(200);

@@ -614,8 +614,7 @@ class FreyaProgression {
       return false;
     }
     // His number shows again, and those waiting behind it
-    final shown = [for (final j in jobs) ..._data.jobsOf(j.entryId)];
-    _reverts.removeWhere((r) => shown.any((j) => j.sameWork(r)));
+    _reverts.removeWhere((r) => jobs.any((j) => j.entryId == r.entryId));
     var data = _data;
     for (final job in jobs) {
       final block = data.blockOf(job.entryId, job.exerciseId);
@@ -664,6 +663,8 @@ class FreyaProgression {
     for (final job in _data.jobs.where(
       (j) => j.changeId == changeId && j.inConflict,
     )) {
+      // The routine in memory is back already; what waited behind it shows again, and stays once it is sent
+      _reverts.removeWhere((r) => r.entryId == job.entryId);
       final block = data.blockOf(job.entryId, job.exerciseId);
       final change = block?.changes.firstWhereOrNull((c) => c.id == changeId);
       if (block != null && change != null) {
