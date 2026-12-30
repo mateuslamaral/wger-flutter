@@ -132,6 +132,7 @@ final class WatchLateCommandItem extends WatchReviewItem {
     this.values,
     this.plan, {
     this.older = const [],
+    this.loggedAt,
   });
 
   /// The newest late edit of this set; [older] are earlier ones of the same set, which go with it.
@@ -144,6 +145,9 @@ final class WatchLateCommandItem extends WatchReviewItem {
 
   /// The set as planned when the workout started; null when that plan is gone (then it can only be discarded).
   final WatchSetPlan? plan;
+
+  /// When the watch logged it (the command's `at`).
+  final DateTime? loggedAt;
 
   bool get canKeep => plan != null && values != null && setKey != null;
 }
@@ -272,6 +276,7 @@ Future<List<WatchReviewItem>> loadWatchReview(WatchImporter imp, String owner) a
         ok.command.values,
         ok.plan,
         older: older[key] ?? const [],
+        loggedAt: ok.command.loggedAt,
       ),
     );
   }
@@ -339,7 +344,7 @@ Future<void> watchActCopyToToday(WatchImporter imp, WatchHeldItem item) async {
 
 /// Late command `Manter`. When the phone already has a row for this set (the watch logged it live, this is a later
 /// edit), that row takes the new values; otherwise a new row from the set's plan goes into the workout it belongs
-/// to, or the session of that day. Dated when the command was held (the command carries no time of its own).
+/// to, or the session of that day, dated when the watch logged it.
 Future<void> watchActKeepLateCommand(WatchImporter imp, WatchLateCommandItem item) async {
   final plan = item.plan;
   final values = item.values;
@@ -347,7 +352,7 @@ Future<void> watchActKeepLateCommand(WatchImporter imp, WatchLateCommandItem ite
     return;
   }
   final db = imp.db;
-  final at = item.held.firstSeen;
+  final at = item.loggedAt ?? item.held.firstSeen;
   final known = await imp.ledger.linkRow(item.held.sessionId, item.setKey!);
   await db.transaction(() async {
     final row = known == null

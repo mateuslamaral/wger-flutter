@@ -97,6 +97,7 @@ final class WatchLinkLive extends WatchLinkMessage {
     required this.phase,
     required this.done,
     required this.lastSeq,
+    required this.unsent,
   });
 
   final String owner;
@@ -119,6 +120,9 @@ final class WatchLinkLive extends WatchLinkMessage {
   /// The last command applied (0 before the first).
   final int lastSeq;
 
+  /// Sets waiting on the watch for its own road to the server (health review §4.9.4); 0 until that road exists.
+  final int unsent;
+
   @override
   Map<String, Object?> toJson() => {
     'v': watchLinkVersion,
@@ -136,6 +140,7 @@ final class WatchLinkLive extends WatchLinkMessage {
     'phase': phase.name,
     'done': done,
     'lastSeq': lastSeq,
+    'unsent': unsent,
   };
 }
 
@@ -150,14 +155,24 @@ final class WatchLinkCommand extends WatchLinkMessage {
     this.rest,
     this.paused,
     this.saveToHealth,
+    this.at,
   });
 
+  /// [at]: when the set was logged on the sending device, in whole ms.
   const WatchLinkCommand.log({
     required String sessionId,
     required int seq,
     required String setKey,
     required WatchLinkValues values,
-  }) : this._(op: WatchLinkOp.log, sessionId: sessionId, seq: seq, setKey: setKey, values: values);
+    required int at,
+  }) : this._(
+         op: WatchLinkOp.log,
+         sessionId: sessionId,
+         seq: seq,
+         setKey: setKey,
+         values: values,
+         at: at,
+       );
 
   /// [rest]: the `endsAt` of the rest the sender saw.
   const WatchLinkCommand.skipRest({required String sessionId, required int seq, required int rest})
@@ -192,6 +207,13 @@ final class WatchLinkCommand extends WatchLinkMessage {
   final bool? paused;
   final bool? saveToHealth;
 
+  /// `log` only: when the set was logged, in whole ms (the row's date, not when the phone applied it).
+  final int? at;
+
+  /// [at] as a UTC instant.
+  DateTime? get loggedAt =>
+      at == null ? null : DateTime.fromMillisecondsSinceEpoch(at!, isUtc: true);
+
   @override
   Map<String, Object?> toJson() => {
     'v': watchLinkVersion,
@@ -204,6 +226,7 @@ final class WatchLinkCommand extends WatchLinkMessage {
     'rest': rest,
     'paused': paused,
     'saveToHealth': saveToHealth,
+    'at': at,
   };
 }
 
@@ -236,10 +259,13 @@ final class WatchLinkStatus extends WatchLinkMessage {
 
 @immutable
 final class WatchLinkIdle extends WatchLinkMessage {
-  const WatchLinkIdle();
+  const WatchLinkIdle({this.unsent = 0});
+
+  /// As [WatchLinkLive.unsent].
+  final int unsent;
 
   @override
-  Map<String, Object?> toJson() => {'v': watchLinkVersion, 'kind': 'idle'};
+  Map<String, Object?> toJson() => {'v': watchLinkVersion, 'kind': 'idle', 'unsent': unsent};
 }
 
 /// The JSON string the plugin sends under the `freya` key.
@@ -279,7 +305,7 @@ WatchLinkParseResult parseWatchLink(String text) {
       'live' => _live(raw),
       'cmd' => _command(raw),
       'status' => _bare(raw, const WatchLinkStatus()),
-      'idle' => _bare(raw, const WatchLinkIdle()),
+      'idle' => _idle(raw),
       _ => throw const _Fail(WatchParseError.kind),
     };
     return WatchLinkParseResult.ok(m);
@@ -349,6 +375,7 @@ const _liveKeys = {
   'phase',
   'done',
   'lastSeq',
+  'unsent',
 };
 const _cmdKeys = {
   'v',
@@ -361,6 +388,7 @@ const _cmdKeys = {
   'rest',
   'paused',
   'saveToHealth',
+  'at',
 };
 
 Map<String, Object?> _object(Object? o, Set<String> keys) {
@@ -472,6 +500,7 @@ WatchLinkLive _live(Map<String, Object?> raw) {
     phase: phase,
     done: List.unmodifiable(keys),
     lastSeq: _int(m['lastSeq'], 0, 1000000),
+    unsent: _int(m['unsent'], 0, 100000),
   );
 }
 
@@ -491,6 +520,7 @@ WatchLinkCommand _command(Map<String, Object?> raw) {
     rest: m['rest'] == null ? null : _int(m['rest'], _endsAtMin, _endsAtMax),
     paused: _boolOrNull(m['paused']),
     saveToHealth: _boolOrNull(m['saveToHealth']),
+    at: m['at'] == null ? null : _int(m['at'], _endsAtMin, _endsAtMax),
   );
   // Each op carries exactly its own fields; the others are null.
   final has = (
@@ -499,12 +529,13 @@ WatchLinkCommand _command(Map<String, Object?> raw) {
     c.rest != null,
     c.paused != null,
     c.saveToHealth != null,
+    c.at != null,
   );
   final ok = switch (op) {
-    WatchLinkOp.log => has == (true, true, false, false, false),
-    WatchLinkOp.skipRest || WatchLinkOp.addRest => has == (false, false, true, false, false),
-    WatchLinkOp.select => has == (true, false, false, false, false),
-    WatchLinkOp.pause => has == (false, false, false, true, false),
+    WatchLinkOp.log => has == (true, true, false, false, false, true),
+    WatchLinkOp.skipRest || WatchLinkOp.addRest => has == (false, false, true, false, false, false),
+    WatchLinkOp.select => has == (true, false, false, false, false, false),
+    WatchLinkOp.pause => has == (false, false, false, true, false, false),
     // `end` is the Watch-led op: only the watch receives it.
     WatchLinkOp.end => false,
   };
@@ -512,6 +543,12 @@ WatchLinkCommand _command(Map<String, Object?> raw) {
     throw const _Fail(WatchParseError.value);
   }
   return c;
+}
+
+WatchLinkIdle _idle(Map<String, Object?> raw) {
+  final m = _object(raw, const {'v', 'kind', 'unsent'});
+  _version(m);
+  return WatchLinkIdle(unsent: _int(m['unsent'], 0, 100000));
 }
 
 WatchLinkMessage _bare(Map<String, Object?> raw, WatchLinkMessage m) {

@@ -51,7 +51,7 @@ void main() {
     'number forms: ids, seq and times are whole JSON integers on both sides (fixtures/link_number_forms.json)',
     () {
       final cases = (_json('link_number_forms')! as List).cast<Map<String, Object?>>();
-      expect(cases, hasLength(9));
+      expect(cases, hasLength(11));
       for (final c in cases) {
         final src = _fixture(c['fixture']! as String);
         final from = c['from']! as String;
@@ -124,6 +124,7 @@ void main() {
       phase: WatchLinkPhase.active,
       done: ['101:1', '102:1'],
       lastSeq: 4,
+      unsent: 0,
     );
     const ended = WatchLinkLive(
       owner: '7@3f2a9c1e',
@@ -139,12 +140,14 @@ void main() {
       phase: WatchLinkPhase.ended,
       done: ['101:1', '102:1', '102:2'],
       lastSeq: 5,
+      unsent: 0,
     );
     final sent = <String, WatchLinkMessage>{
       'link_live_active': live,
       'link_live_ended': ended,
       'link_status': const WatchLinkStatus(),
       'link_cmd_log': const WatchLinkCommand.log(
+        at: 1797509190000,
         sessionId: _sid,
         seq: 5,
         setKey: '102:2',
@@ -206,6 +209,13 @@ void main() {
       ),
       'status with a key': ('link_status', (m) => m['sessionId'] = _sid),
       'idle with a key': ('link_idle', (m) => m['owner'] = '7@3f2a9c1e'),
+      'log without its time': ('link_cmd_log', (m) => m['at'] = null),
+      'log with a time out of range': ('link_cmd_log', (m) => m['at'] = 1000),
+      'pause with a time': ('link_cmd_pause', (m) => m['at'] = 1797509190000),
+      'cmd without the at key': ('link_cmd_pause', (m) => m.remove('at')),
+      'live without unsent': ('link_live_active', (m) => m.remove('unsent')),
+      'live with a negative unsent': ('link_live_active', (m) => m['unsent'] = -1),
+      'idle without unsent': ('link_idle', (m) => m.remove('unsent')),
     };
     for (final MapEntry(key: name, value: (fixture, mutate)) in rejected.entries) {
       test(name, () => expect(_mutated(fixture, mutate).error, isNotNull));

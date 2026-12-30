@@ -38,6 +38,7 @@ const _restEnd = 1797509250123;
 
 WatchLinkCommand _log(int seq, String key, {num reps = 10, String session = _sid}) =>
     WatchLinkCommand.log(
+      at: 1797509190000,
       sessionId: session,
       seq: seq,
       setKey: key,
@@ -182,7 +183,11 @@ void main() {
       );
       expect((r.repetitions, r.weight, r.rir), (10, 62.5, 2));
       expect((r.repetitionsTarget, r.weightTarget, r.rirTarget), (8, 60, 2));
-      expect(r.date.isAtSameMomentAs(now), isTrue);
+      expect(
+        r.date.isAtSameMomentAs(DateTime.fromMillisecondsSinceEpoch(1797509190000, isUtc: true)),
+        isTrue,
+        reason: 'dated when the watch logged it',
+      );
       expect(h.lastSeq, 1);
     });
 
@@ -202,6 +207,66 @@ void main() {
         expect((await rows()).map((x) => x['reps']), containsAll([11, 8]));
       },
     );
+
+    test(
+      'a set gym mode logged before the link opened is updated by a watch log, not doubled',
+      () async {
+        const phoneId = '0193f1a2-7b00-7c3d-8e4f-0000000000b1';
+        await WorkoutLogRepository(db).addLocalDrift(
+          _plan['102:1']!.toLog(
+            sessionId: _sid,
+            values: const WatchLinkValues(reps: 8, weight: 60, rir: 2),
+            date: now,
+          )..id = phoneId,
+        );
+        final h = await WatchCommandHandler.open(
+          session: const WatchLinkSession(sessionId: _sid, owner: _owner, sets: _plan),
+          gym: gym,
+          repo: WorkoutLogRepository(db),
+          ledger: ledger,
+          paths: paths,
+          now: () => now,
+          phoneRows: {'102:1': phoneId},
+        );
+        await h.handle(_log(1, '102:1', reps: 9));
+        final r = await rows();
+        expect(r, hasLength(1));
+        expect((r.single['id'], r.single['reps']), (phoneId, 9));
+      },
+    );
+
+    test('after an exercise swap, a watch log is saved under the new exercise', () async {
+      final h = await open();
+      await h.updatePlan(
+        WatchLinkSession(
+          sessionId: _sid,
+          owner: _owner,
+          sets: {
+            for (final MapEntry(:key, :value) in _plan.entries)
+              key: WatchSetPlan(
+                slotEntryId: value.slotEntryId,
+                exerciseId: 46,
+                routineId: value.routineId,
+                iteration: value.iteration,
+                repetitionsUnitId: value.repetitionsUnitId,
+                weightUnitId: value.weightUnitId,
+                repetitionsTarget: value.repetitionsTarget,
+                weightTarget: value.weightTarget,
+                rirTarget: value.rirTarget,
+                dayId: value.dayId,
+              ),
+          },
+        ),
+      );
+      await h.handle(_log(1, '102:1'));
+      expect((await db.select(db.workoutLogTable).get()).single.exerciseId, 46);
+      expect((await readWatchLinkPlan(paths, _sid))!.sets['102:1']!.exerciseId, 46);
+      expect(
+        () =>
+            h.updatePlan(const WatchLinkSession(sessionId: _sid, owner: '8@3f2a9c1e', sets: _plan)),
+        throwsArgumentError,
+      );
+    });
 
     test('a replayed log (the queued copy) writes nothing new', () async {
       final h = await open();
@@ -446,6 +511,7 @@ void main() {
       await h.handle(_log(1, '102:1'));
       await h.handle(
         const WatchLinkCommand.log(
+          at: 1797509190000,
           sessionId: _sid,
           seq: 2,
           setKey: '102:1',

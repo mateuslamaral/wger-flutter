@@ -7,5 +7,7 @@
   {"fixture": "link_live_active", "from": "\"total\":90", "to": "\"total\":90.0", "accept": false},
   {"fixture": "link_live_active", "from": "\"iteration\":2", "to": "\"iteration\":2.0", "accept": false},
   {"fixture": "link_live_active", "from": "\"reps\":10", "to": "\"reps\":10.0", "accept": true},
+  {"fixture": "link_cmd_log", "from": "\"at\":1797509190000", "to": "\"at\":1797509190000.0", "accept": false},
+  {"fixture": "link_live_active", "from": "\"unsent\":0", "to": "\"unsent\":0.0", "accept": false},
   {"fixture": "link_live_active", "from": "\"setKey\":\"102:2\"", "to": "\"setKey\":\"102:2\\n\"", "accept": false}
 ]
