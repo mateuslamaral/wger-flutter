@@ -24,11 +24,13 @@
 #   After the upload it follows the build until App Store Connect has processed it and an internal group has it.
 #   Every run ends with one status line (also in build/lamaral/status-<build>.txt): OK, or the step that failed.
 #   --check-signing reads the same release.conf and fails when the certificate or a profile has under 60 days left.
-#   Review gate: a real unattended release refuses to start, before anything is built, unless reviews/<commit>.review
-#   next to release.conf records goals and requirements met and the UI, usability and security reviews passed for
-#   exactly the commit released, each by someone other than the author (format: unattended.py review). The record lives
-#   outside the repo, so a coding session's commits can never carry it. Dry runs and --check-signing go on without it
-#   and say that a real release would be refused.
+#   Review gate: every real upload, unattended or by hand (account or key mode), refuses to start, before anything is
+#   built, unless reviews/<commit>.review next to release.conf (FREYA_RELEASE_CONF's folder; by hand too) records goals
+#   and requirements met and the UI, usability and security reviews passed for exactly the commit released, each by
+#   someone other than the author (format: unattended.py review). The record lives outside the repo, so a coding
+#   session's commits can never carry it. Dry runs and --check-signing go on without it; the unattended ones say that a
+#   real release would be refused.
+#   The record guards against forgetting the reviews; it is not proof that they happened (anyone at this Mac can write it).
 #
 # Test hook: FREYA_RELEASE_FAIL_AT=upload makes step 6 fail before the upload runs (trap check).
 #
@@ -120,15 +122,15 @@ case "$1" in
     [ $# -le 1 ] || usage ;;
 esac
 
+CONF=${FREYA_RELEASE_CONF:-"$HOME/Library/Application Support/Freya/release.conf"}
+REVIEWS="$(dirname "$CONF")/reviews"        # review records (header: review gate), for every real upload
 # Unattended and the monthly check: settings from release.conf only (parsed, never sourced).
 if [ "$UNATTENDED" = 1 ] || [ "$MODE" = check ]; then
   STEP=settings
   for v in FREYA_SIGNING FREYA_SIGNING_DIR FREYA_SIGNING_OP_ITEM FREYA_TESTFLIGHT_GROUP; do
     [ -z "${!v:-}" ] || die "$v is set in the environment: this mode reads its settings from release.conf only"
   done
-  CONF=${FREYA_RELEASE_CONF:-"$HOME/Library/Application Support/Freya/release.conf"}
   conf_out=$(python3 tool/lamaral/unattended.py conf "$CONF") || die "release.conf ($CONF) is not usable (above)"
-  REVIEWS="$(dirname "$CONF")/reviews"
   while IFS=$'\t' read -r k v; do
     case "$k" in FREYA_SIGNING|FREYA_SIGNING_DIR|FREYA_TESTFLIGHT_GROUP) export "$k=$v" ;; esac
   done <<<"$conf_out"
@@ -152,6 +154,9 @@ branch=$(git rev-parse --abbrev-ref HEAD)
 
 # The review record of a commit (header: review gate). Prints the summary or the problems; status 1 when incomplete.
 review_check() { python3 tool/lamaral/unattended.py review "$REVIEWS" "$1" "$PWD"; }
+review_refused() { # <commit>
+  die "no complete review record for $1 in $REVIEWS (above): a real release needs goals and requirements met and UI, usability and security reviews passed, each by someone other than the author; nothing was built"
+}
 review_refusal_note() { # <commit> <what goes on anyway>
   echo "NOTE: a real release of $(git rev-parse --short "$1") would be refused at step 'review' (above); $2"
 }
@@ -230,6 +235,11 @@ if ! git merge-base --is-ancestor origin/lamaral HEAD; then
   die "HEAD and origin/lamaral have diverged (each has commits the other lacks): origin/lamaral must be an ancestor of HEAD"
 fi
 START_HEAD=$(git rev-parse HEAD)          # the commit that is tested, built and tagged: checked again before the tag
+if [ "$UNATTENDED" = 0 ] && [ "$MODE" = release ]; then
+  # Review gate by hand (header): the same record as unattended, before anything is built. By-hand dry runs skip it.
+  STEP=review
+  review_check "$START_HEAD" || review_refused "$START_HEAD"
+fi
 if [ "$UNATTENDED" = 1 ]; then
   STEP=unattended-checks
   # Only reviewed code: exactly origin/lamaral, so the push afterwards carries the tag and nothing else.
@@ -239,7 +249,7 @@ if [ "$UNATTENDED" = 1 ]; then
   # Review gate (header), before the Mac checks and long before the build: exactly this commit, reviewed by others.
   STEP=review
   if ! review_check "$START_HEAD"; then
-    [ "$MODE" = dry ] || die "no complete review record for $START_HEAD in $REVIEWS (above): a real release needs goals and requirements met and UI, usability and security reviews passed, each by someone other than the author; nothing was built"
+    [ "$MODE" = dry ] || review_refused "$START_HEAD"
     review_refusal_note "$START_HEAD" "this dry run goes on"
   fi
   STEP=unattended-checks
