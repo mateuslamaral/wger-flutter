@@ -24,6 +24,11 @@
 #   After the upload it follows the build until App Store Connect has processed it and an internal group has it.
 #   Every run ends with one status line (also in build/lamaral/status-<build>.txt): OK, or the step that failed.
 #   --check-signing reads the same release.conf and fails when the certificate or a profile has under 60 days left.
+#   Review gate: a real unattended release refuses to start, before anything is built, unless reviews/<commit>.review
+#   next to release.conf records goals and requirements met and the UI, usability and security reviews passed for
+#   exactly the commit released, each by someone other than the author (format: unattended.py review). The record lives
+#   outside the repo, so a coding session's commits can never carry it. Dry runs and --check-signing go on without it
+#   and say that a real release would be refused.
 #
 # Test hook: FREYA_RELEASE_FAIL_AT=upload makes step 6 fail before the upload runs (trap check).
 #
@@ -123,6 +128,7 @@ if [ "$UNATTENDED" = 1 ] || [ "$MODE" = check ]; then
   done
   CONF=${FREYA_RELEASE_CONF:-"$HOME/Library/Application Support/Freya/release.conf"}
   conf_out=$(python3 tool/lamaral/unattended.py conf "$CONF") || die "release.conf ($CONF) is not usable (above)"
+  REVIEWS="$(dirname "$CONF")/reviews"
   while IFS=$'\t' read -r k v; do
     case "$k" in FREYA_SIGNING|FREYA_SIGNING_DIR|FREYA_TESTFLIGHT_GROUP) export "$k=$v" ;; esac
   done <<<"$conf_out"
@@ -143,6 +149,12 @@ FLUTTER=${FLUTTER:-$HOME/sdk/flutter-3.47.9/bin/flutter}
 STEP=branch
 branch=$(git rev-parse --abbrev-ref HEAD)
 [ "$MODE" = check ] || [ "$branch" = lamaral ] || die "branch is '$branch', not lamaral"
+
+# The review record of a commit (header: review gate). Prints the summary or the problems; status 1 when incomplete.
+review_check() { python3 tool/lamaral/unattended.py review "$REVIEWS" "$1" "$PWD"; }
+review_refusal_note() { # <commit> <what goes on anyway>
+  echo "NOTE: a real release of $(git rev-parse --short "$1") would be refused at step 'review' (above); $2"
+}
 
 features_line() { grep -v '^#' tool/lamaral/features.conf | grep -v '^[[:space:]]*$' | paste -sd' ' -; }
 
@@ -174,6 +186,7 @@ push_and_summary() {
 
 if [ "$MODE" = check ]; then
   STEP=signing-check
+  review_check "$(git rev-parse HEAD)" || review_refusal_note HEAD "the signing check goes on"
   signing_preflight
   signing_setup
   if ! signing_days_ok "$SIGN_MIN_DAYS"; then
@@ -210,7 +223,12 @@ git fetch -q --tags origin || die "git fetch --tags origin failed"
 highest=$(git tag -l 'lamaral-20*' | sed 's/^lamaral-//' | grep -E '^[0-9]{10}$' | sort -n | tail -1 || true)
 [ -z "$highest" ] || [ "$B" -gt "$highest" ] || die "build $B is not greater than the highest tag (lamaral-$highest)"
 git fetch -q origin lamaral || die "git fetch origin lamaral failed"
-git merge-base --is-ancestor origin/lamaral HEAD || die "origin/lamaral is not an ancestor of HEAD (diverged)"
+if ! git merge-base --is-ancestor origin/lamaral HEAD; then
+  if git merge-base --is-ancestor HEAD origin/lamaral; then
+    die "HEAD is behind origin/lamaral by $(git rev-list --count HEAD..origin/lamaral) commit(s): update first (git merge --ff-only origin/lamaral)"
+  fi
+  die "HEAD and origin/lamaral have diverged (each has commits the other lacks): origin/lamaral must be an ancestor of HEAD"
+fi
 START_HEAD=$(git rev-parse HEAD)          # the commit that is tested, built and tagged: checked again before the tag
 if [ "$UNATTENDED" = 1 ]; then
   STEP=unattended-checks
@@ -218,6 +236,13 @@ if [ "$UNATTENDED" = 1 ]; then
   [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/lamaral)" ] \
     || die "unattended releases build origin/lamaral exactly; HEAD is $(git rev-parse --short HEAD), origin/lamaral is $(git rev-parse --short origin/lamaral)"
   signing_unattended_ok || die "unattended releases sign from the local folder only (release.conf)"
+  # Review gate (header), before the Mac checks and long before the build: exactly this commit, reviewed by others.
+  STEP=review
+  if ! review_check "$START_HEAD"; then
+    [ "$MODE" = dry ] || die "no complete review record for $START_HEAD in $REVIEWS (above): a real release needs goals and requirements met and UI, usability and security reviews passed, each by someone other than the author; nothing was built"
+    review_refusal_note "$START_HEAD" "this dry run goes on"
+  fi
+  STEP=unattended-checks
   pm=$(pmset -g batt 2>/dev/null || true)
   python3 tool/lamaral/unattended.py power <<<"$pm" || die "not on AC power (above)"
   lid=$(ioreg -r -k AppleClamshellState -d 1 2>/dev/null || true)
