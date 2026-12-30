@@ -75,4 +75,36 @@ grep -q 'Freya Test' "$T/identities" || fail "the .p12 was not imported into the
 before: $before
 after:  $after"
 [ -z "$(find "$T/profiles1" "$T/profiles2" -type f)" ] || fail "profiles left installed"
-echo "signing keychain test OK (refused untrusted identity, cleaned up, search list restored)"
+
+# The same setup from the local signing folder (FREYA_SIGNING_DIR, unattended releases): no `op` on PATH at all. The
+# folder must come out exactly as it went in (signing.sh only copies from it), and cleanup must be the same.
+F="$T/folder"
+mkdir -m 700 "$F"
+tmutil addexclusion "$F"
+for f in asc-key-id asc-issuer-id asc-app-id p12-password AuthKey.p8 distribution.p12; do cp "$T/item/$f" "$F/$f"; done
+for b in org.lamaral.wger org.lamaral.wger.rest org.lamaral.wger.watchkitapp org.lamaral.wger.watchkitapp.widgets; do
+  printf 'not reached: the identity check fails first\n' >"$F/$b.mobileprovision"
+done
+chmod 600 "$F"/*
+folder_before=$(cd "$F" && shasum -a 256 * && stat -f '%Lp %N' . *)
+before=$(security list-keychains -d user)
+set +e
+(
+  export PATH="/usr/bin:/bin:/usr/sbin:/sbin" FREYA_SIGNING_DIR="$F" FREYA_PROFILE_DIRS="$T/profiles1:$T/profiles2"
+  export FREYA_TEST_RAW_PROFILES=1
+  . tool/lamaral/signing.sh
+  trap 'echo "WORK=$SIGN_WORK KC=$SIGN_KC" >"'"$T"'/state2"; signing_cleanup' EXIT
+  signing_preflight
+  signing_setup
+) 2>"$T/err2"
+rc=$?
+set -e
+after=$(security list-keychains -d user)
+[ "$rc" != 0 ] || fail "folder mode: an untrusted self-signed identity was accepted"
+grep -q 'exactly one valid signing identity' "$T/err2" || fail "folder mode: unexpected failure: $(cat "$T/err2")"
+[ "$folder_before" = "$(cd "$F" && shasum -a 256 * && stat -f '%Lp %N' . *)" ] || fail "folder mode: the folder changed"
+# shellcheck disable=SC1090
+. "$T/state2"
+[ ! -e "$WORK" ] && [ ! -e "$KC" ] || fail "folder mode: work folder or temp keychain left behind"
+[ "$before" = "$after" ] || fail "folder mode: keychain search list changed"
+echo "signing keychain test OK (both sources: refused untrusted identity, cleaned up, search list restored, folder unchanged)"
