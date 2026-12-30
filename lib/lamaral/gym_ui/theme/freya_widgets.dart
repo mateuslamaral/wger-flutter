@@ -349,26 +349,30 @@ class FreyaSquareButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = FreyaColors.of(context);
     final side = 44 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.3);
-    return Tooltip(
-      message: tooltip,
-      child: Semantics(
-        button: true,
-        label: tooltip,
-        excludeSemantics: true,
-        // excludeSemantics takes the InkWell's own away.
-        onTap: onPressed,
-        child: Material(
-          color: c.fill,
-          shape: RoundedRectangleBorder(
-            borderRadius: const BorderRadius.all(Radius.circular(12)),
-            side: BorderSide(color: c.label.withValues(alpha: 0.08)),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onPressed,
-            child: SizedBox.square(
-              dimension: side,
-              child: Icon(icon, color: c.label, size: 22),
+    // On its own for VoiceOver, also beside a title that is one
+    return Semantics(
+      container: true,
+      child: Tooltip(
+        message: tooltip,
+        child: Semantics(
+          button: true,
+          // Its name is the tooltip's: with a label too, VoiceOver says it twice
+          excludeSemantics: true,
+          // excludeSemantics takes the InkWell's own away.
+          onTap: onPressed,
+          child: Material(
+            color: c.fill,
+            shape: RoundedRectangleBorder(
+              borderRadius: const BorderRadius.all(Radius.circular(12)),
+              side: BorderSide(color: c.label.withValues(alpha: 0.08)),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onPressed,
+              child: SizedBox.square(
+                dimension: side,
+                child: Icon(icon, color: c.label, size: 22),
+              ),
             ),
           ),
         ),
@@ -508,4 +512,69 @@ class FreyaLinkLabel extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Its content scrolls. While there is more below, the last bit fades out and the scroll bar shows, so a text that is cut
+/// there doesn't look like the end.
+class FreyaScrollMore extends StatefulWidget {
+  const FreyaScrollMore({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<FreyaScrollMore> createState() => _FreyaScrollMoreState();
+}
+
+class _FreyaScrollMoreState extends State<FreyaScrollMore> {
+  /// Less than this is only the empty space at the end.
+  static const _tail = 14.0;
+  static const _fade = 32.0;
+
+  final _scroll = ScrollController();
+  bool _more = false;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  bool _look(ScrollMetrics m) {
+    final more = m.extentAfter > _tail;
+    if (more != _more) {
+      // The metrics can come in the middle of a layout
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          setState(() => _more = more);
+        }
+      });
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) => NotificationListener<ScrollMetricsNotification>(
+    onNotification: (n) => _look(n.metrics),
+    child: NotificationListener<ScrollUpdateNotification>(
+      onNotification: (n) => _look(n.metrics),
+      child: ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (box) => LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.white,
+            Colors.white,
+            Colors.white.withValues(alpha: _more ? 0 : 1),
+          ],
+          stops: [0, 1 - (_fade / math.max(box.height, _fade)), 1],
+        ).createShader(box),
+        child: Scrollbar(
+          controller: _scroll,
+          thumbVisibility: _more,
+          child: SingleChildScrollView(controller: _scroll, child: widget.child),
+        ),
+      ),
+    ),
+  );
 }

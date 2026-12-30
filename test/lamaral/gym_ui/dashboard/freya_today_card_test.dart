@@ -73,12 +73,11 @@ void main() {
 
   testDash('planned: the button begins, the name shows the exercises', (tester) async {
     final dash = await pump(tester);
-    expect(find.text('Treino de hoje'), findsOneWidget);
-    expect(find.textContaining('4\u00A0exercícios'), findsOneWidget);
+    expect(find.textContaining('exercícios'), findsNothing);
     expect(find.textContaining('18\u00A0séries'), findsOneWidget);
-    expect(find.textContaining('52\u00A0min'), findsOneWidget);
+    expect(find.textContaining('última: 52\u00A0min'), findsOneWidget);
 
-    await tester.tap(find.text('Começar treino'));
+    await tester.tap(find.text('Começar'));
     await tester.pumpAndSettle();
     expect(gymArgs(dash), (true, 1, peito.id, 1));
 
@@ -108,11 +107,11 @@ void main() {
     );
     final dash = await pump(tester, sessions: [dashSession(0, pernas, sets: 7, open: true)]);
     expect(find.text('Treino aberto'), findsOneWidget);
-    expect(find.text('7 de 24\u00A0séries'), findsOneWidget);
+    expect(find.text('7/24\u00A0séries'), findsOneWidget);
     expect(tester.widget<FreyaBar>(find.byType(FreyaBar)).value, 7 / 24);
-    expect(find.text('Começar treino'), findsNothing);
+    expect(find.text('Começar'), findsNothing);
     expect(find.text('Outro treino'), findsNothing);
-    await tester.tap(find.text('Continuar treino'));
+    await tester.tap(find.text('Continuar'));
     await tester.pumpAndSettle();
     expect(dash.pushed.single.arguments, isA<FreyaContinueWorkout>());
     expect(gymArgs(dash), (false, 1, pernas.id, 1));
@@ -125,8 +124,8 @@ void main() {
       () => SharedPreferencesAsync().setStringList('freyaEndedWorkouts', [s.id!]),
     );
     await pump(tester, sessions: [...dashSessions, s]);
-    expect(find.text('Treino de hoje feito'), findsOneWidget);
-    expect(find.text('2 de 3\u00A0dias de treino'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('^Treino de hoje feito')), findsOneWidget);
+    expect(find.text('2/3\u00A0treinos'), findsOneWidget);
   });
 
   testDash('what was stored does not come back once gym mode was opened', (tester) async {
@@ -152,7 +151,7 @@ void main() {
     await tester.pumpAndSettle();
     gym.clear();
     await tester.pumpAndSettle();
-    expect(find.text('Começar treino'), findsOneWidget);
+    expect(find.text('Começar'), findsOneWidget);
   });
 
   testDash("the plan's days fail to load: it can be tried again", (tester) async {
@@ -176,9 +175,9 @@ void main() {
 
   testDash('open but begun elsewhere: shows it, never "Continuar"', (tester) async {
     final dash = await pump(tester, sessions: [dashSession(0, pernas, sets: 7, open: true)]);
-    expect(find.text('7 de 24\u00A0séries'), findsOneWidget);
-    expect(find.text('Continuar treino'), findsNothing);
-    await tester.tap(find.text('Abrir treino'));
+    expect(find.text('7/24\u00A0séries'), findsOneWidget);
+    expect(find.text('Continuar'), findsNothing);
+    await tester.tap(find.text('Abrir'));
     await tester.pumpAndSettle();
     expect(dash.pushed.single.arguments, isNot(isA<FreyaContinueWorkout>()));
     expect(gymArgs(dash), (false, 1, pernas.id, 1));
@@ -212,9 +211,9 @@ void main() {
 
   testDash('done: no start button, the next workout named', (tester) async {
     await pump(tester, sessions: [dashSession(0, peito)]);
-    expect(find.text('Treino de hoje feito'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('^Treino de hoje feito')), findsOneWidget);
     expect(find.text('18\u00A0séries · 52\u00A0min'), findsOneWidget);
-    expect(find.text('Começar treino'), findsNothing);
+    expect(find.text('Começar'), findsNothing);
     await tester.tap(find.text('Próximo: Pernas · sexta'));
     await tester.pumpAndSettle();
     expect(find.byType(FreyaWorkoutsScreen), findsOneWidget);
@@ -223,7 +222,7 @@ void main() {
   testDash('rest day, and a day outside the routine', (tester) async {
     await pump(tester, routines: () => StubRoutines([dashRoutine(todayDay: descanso)]));
     expect(find.text('Dia de descanso'), findsOneWidget);
-    expect(find.text('Próximo treino: Pernas · sexta'), findsOneWidget);
+    expect(find.text('Próximo: Pernas · sexta'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await pump(tester, routines: () => StubRoutines([dashRoutine(today: false)]));
     expect(find.text('Nenhum treino marcado'), findsOneWidget);
@@ -290,10 +289,10 @@ void main() {
       cards: _cards,
       overrides: dashOverrides(sessions: sessions.stream),
     );
-    expect(find.text('Começar treino'), findsNothing);
+    expect(find.text('Começar'), findsNothing);
     sessions.add([dashSession(0, peito)]);
     await tester.pumpAndSettle();
-    expect(find.text('Treino de hoje feito'), findsOneWidget);
+    expect(find.bySemanticsLabel(RegExp('^Treino de hoje feito')), findsOneWidget);
   });
 
   group('the other workouts', () {
@@ -335,7 +334,7 @@ void main() {
       final semantics = tester.ensureSemantics();
       await seedTrainingDays(tester, {1, 2, 5});
       await pump(tester);
-      expect(find.text('1 de 3\u00A0dias de treino'), findsOneWidget);
+      expect(find.text('1/3\u00A0treinos'), findsOneWidget);
       for (final label in [
         RegExp('^segunda.*, feito', caseSensitive: false),
         RegExp('^terça.*hoje', caseSensitive: false),
@@ -374,11 +373,11 @@ void main() {
     testDash('a workout still open is not a day trained yet', (tester) async {
       await seedTrainingDays(tester, {1, 2, 5});
       await pump(tester, sessions: [...dashSessions, dashSession(0, peito, sets: 7, open: true)]);
-      expect(find.text('1 de 3\u00A0dias de treino'), findsOneWidget);
+      expect(find.text('1/3\u00A0treinos'), findsOneWidget);
       expect(find.byIcon(Icons.check_rounded), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
       await pump(tester, sessions: [...dashSessions, dashSession(0, peito)]);
-      expect(find.text('2 de 3\u00A0dias de treino'), findsOneWidget);
+      expect(find.text('2/3\u00A0treinos'), findsOneWidget);
     });
 
     testDash('the summary behind it says the same while a workout is open', (tester) async {
@@ -402,7 +401,7 @@ void main() {
         tester,
         sessions: [...dashSessions, dashSession(0, peito, sets: 7, open: true)],
       );
-      expect(find.text('1\u00A0treino nesta semana'), findsOneWidget);
+      expect(find.text('1\u00A0treino'), findsOneWidget);
       expect(find.byIcon(Icons.check_rounded), findsOneWidget);
     });
 
@@ -410,14 +409,17 @@ void main() {
       await seedTrainingDays(tester, {5});
       await pump(tester);
       expect(find.byIcon(Icons.add_rounded), findsOneWidget);
-      expect(find.textContaining('é um treino extra'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(RegExp('treino extra, fora dos dias definidos')),
+        findsOneWidget,
+      );
     });
 
     testDash('without days set it counts, and offers to set them', (tester) async {
       await pump(tester);
-      expect(find.text('1\u00A0treino nesta semana'), findsOneWidget);
+      expect(find.text('1\u00A0treino'), findsOneWidget);
       expect(find.byIcon(Icons.check_rounded), findsOneWidget);
-      expect(find.textContaining('treino extra'), findsNothing);
+      expect(find.bySemanticsLabel(RegExp('treino extra')), findsNothing);
       await tester.tap(find.text('Definir dias de treino'));
       await tester.pumpAndSettle();
       expect(find.byType(FreyaTrainingDaysScreen), findsOneWidget);

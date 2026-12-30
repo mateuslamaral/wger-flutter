@@ -35,6 +35,7 @@ import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 
+import 'dashboard/freya_dash_parts.dart';
 import 'freya_gym.dart';
 import 'freya_log_page.dart';
 
@@ -84,8 +85,8 @@ class FreyaStartPage extends ConsumerWidget {
         scrollKey: const ValueKey('freya-start-scroll'),
         pinButtons: true,
         header: FreyaGymHeader(
-          title: 'Treino de hoje',
-          subtitle: gym.routine.name,
+          title: day.name,
+          subtitle: categories,
           canEnd: true,
         ),
         buttons: Padding(
@@ -93,7 +94,7 @@ class FreyaStartPage extends ConsumerWidget {
           child: FreyaPrimaryButton(
             key: const ValueKey('freya-start-button'),
             icon: Icons.play_arrow_rounded,
-            label: started ? 'Continuar treino' : 'Começar treino',
+            label: started ? 'Continuar' : 'Começar',
             onPressed: () {
               final notifier = ref.read(gymStateProvider.notifier);
               if (started) {
@@ -114,17 +115,6 @@ class FreyaStartPage extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Semantics(
-                  header: true,
-                  child: Text(
-                    day.name,
-                    style: text.headlineLarge!.copyWith(fontWeight: FontWeight.w800),
-                  ),
-                ),
-                if (categories.isNotEmpty) ...[
-                  const SizedBox(height: 2),
-                  Text(categories, style: text.bodyLarge!.copyWith(color: c.secondaryLabel)),
-                ],
                 if (day.isSpecialType) ...[
                   const SizedBox(height: 12),
                   FreyaChamferCard(
@@ -134,12 +124,9 @@ class FreyaStartPage extends ConsumerWidget {
                     ),
                   ),
                 ],
-                const SizedBox(height: 16),
-                _Numbers(
-                  exercises: exercises.length,
-                  sets: sets.length,
-                  last: _lastDuration(gym),
-                ),
+                FreyaFacts([
+                  freyaCount(sets.length, 'série', 'séries'),
+                ], last: _lastDuration(gym)),
                 if (exercises.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   FreyaChamferCard(
@@ -172,7 +159,7 @@ class FreyaStartPage extends ConsumerWidget {
                         children: [
                           Icon(Icons.settings_outlined, color: c.secondaryLabel, size: 22),
                           const SizedBox(width: 12),
-                          Expanded(child: Text('Ajustes do treino', style: text.bodyLarge)),
+                          Expanded(child: Text('Ajustes', style: text.bodyLarge)),
                           Icon(Icons.chevron_right_rounded, color: c.secondaryLabel),
                         ],
                       ),
@@ -258,68 +245,6 @@ class FreyaOptionTile extends StatelessWidget {
   );
 }
 
-/// Exercises, sets and how long the last one took.
-class _Numbers extends StatelessWidget {
-  const _Numbers({required this.exercises, required this.sets, required this.last});
-
-  final int exercises;
-  final int sets;
-  final Duration? last;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = FreyaColors.of(context);
-    final text = Theme.of(context).textTheme;
-    final h = last?.inHours ?? 0;
-    final m = (last?.inMinutes ?? 0).remainder(60);
-
-    Widget number(String label, String value, {String? spoken}) => Semantics(
-      container: true,
-      label: '$label, ${spoken ?? value}',
-      excludeSemantics: true,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(label, style: text.bodyMedium!.copyWith(color: c.secondaryLabel)),
-          ),
-          const SizedBox(height: 4),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(value, style: freyaNumberStyle(28, color: c.label)),
-          ),
-        ],
-      ),
-    );
-    final items = [
-      number('Exercícios', '$exercises'),
-      number('Séries', '$sets'),
-      if (last != null)
-        number(
-          'Última vez',
-          h == 0 ? '$m min' : '${h}h ${m}min',
-          spoken:
-              '${h == 0 ? '' : '$h ${h == 1 ? 'hora' : 'horas'} e '}$m ${m == 1 ? 'minuto' : 'minutos'}',
-        ),
-    ];
-    return FreyaChamferCard(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      child: freyaBigText(context)
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 12,
-              children: items,
-            )
-          : Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 16,
-              children: [for (final i in items) Expanded(child: i)],
-            ),
-    );
-  }
-}
-
 /// One exercise: its name, what is planned and a diamond per set (green once done).
 class _ExerciseRow extends StatelessWidget {
   const _ExerciseRow({
@@ -356,6 +281,7 @@ class _ExerciseRow extends StatelessWidget {
             spacing: 8,
             children: [for (final d in done) FreyaSetDot(done: d)],
           );
+    final showDots = dots != null && !freyaBigText(context);
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -363,19 +289,17 @@ class _ExerciseRow extends StatelessWidget {
           exercise.getTranslation(Localizations.localeOf(context).languageCode).name,
           style: text.titleMedium,
         ),
-        for (final MapEntry(key: plan, value: line) in lines.entries)
+        for (final line in lines.values)
           Padding(
             padding: const EdgeInsets.only(top: 2),
-            child: Text(
-              [count(line), if (plan.isNotEmpty) plan].join(' · '),
-              style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
-            ),
+            child: _plan(context, line, count(line), bare: showDots && lines.length == 1),
           ),
-        if (doneCount > 0)
+        if (doneCount > 0 && !showDots)
           Padding(
             padding: const EdgeInsets.only(top: 2),
             child: Text(
-              '$doneCount de ${done.length} feitas',
+              '$doneCount/${done.length}',
+              semanticsLabel: '$doneCount de ${done.length} feitas',
               style: text.bodyMedium!.copyWith(color: c.success, fontWeight: FontWeight.w600),
             ),
           ),
@@ -390,7 +314,11 @@ class _ExerciseRow extends StatelessWidget {
                 children: [
                   Expanded(child: body),
                   const SizedBox(width: 12),
-                  ExcludeSemantics(child: dots),
+                  Semantics(
+                    label: doneCount > 0 ? '$doneCount de ${done.length} feitas' : null,
+                    excludeSemantics: true,
+                    child: dots,
+                  ),
                 ],
               ),
       ),
@@ -398,8 +326,34 @@ class _ExerciseRow extends StatelessWidget {
   }
 }
 
+/// The plan of [line], the rest behind a stopwatch; [bare] without the number of sets, which the diamonds show.
+Widget _plan(BuildContext context, List<SlotPageEntry> line, String count, {required bool bare}) {
+  final c = FreyaColors.of(context);
+  final s = line.first.setConfigData!;
+  final plan = freyaPlanText(context, s, withRest: false);
+  final full = freyaPlanText(context, s);
+  final rest = s.restTime;
+  return Text.rich(
+    TextSpan(
+      children: [
+        TextSpan(text: [if (!bare) count, if (plan.isNotEmpty) plan].join(' · ')),
+        if (rest != null && rest > 0) ...[
+          const TextSpan(text: '   '),
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Icon(Icons.timer_outlined, size: 17, color: c.secondaryLabel),
+          ),
+          TextSpan(text: '\u00A0${_restText(rest.round(), s.maxRestTime?.round())}'),
+        ],
+      ],
+    ),
+    semanticsLabel: [count, if (full.isNotEmpty) full].join(' · '),
+    style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: c.secondaryLabel),
+  );
+}
+
 /// "8–10 × 80 kg · 2 RiR · descanso 2 min": a planned set without the number of sets.
-String freyaPlanText(BuildContext context, SetConfigData s) {
+String freyaPlanText(BuildContext context, SetConfigData s, {bool withRest = true}) {
   String range(num a, num? b) => b == null || b <= a
       ? freyaNum(context, a)
       : '${freyaNum(context, a)}–${freyaNum(context, b)}';
@@ -431,7 +385,7 @@ String freyaPlanText(BuildContext context, SetConfigData s) {
   return [
     if ('$set$type'.isNotEmpty) '$set$type'.trim(),
     if (s.rir != null) '${range(s.rir!, s.maxRir)}\u00A0RiR',
-    if (rest != null && rest > 0)
+    if (withRest && rest != null && rest > 0)
       'descanso\u00A0${_restText(rest.round(), s.maxRestTime?.round())}',
   ].join(' · ');
 }

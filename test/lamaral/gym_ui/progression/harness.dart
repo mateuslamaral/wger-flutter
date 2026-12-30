@@ -297,7 +297,7 @@ class FakeWger {
       return l.isEmpty
           ? null
           : freyaServerRound(
-              num.parse((l.single as Json)['value'] as String),
+              num.parse((l.first as Json)['value'] as String), // later ones are for other weeks
               num.tryParse('${e[rounding]}'),
             );
     }

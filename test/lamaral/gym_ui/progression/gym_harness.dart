@@ -247,7 +247,7 @@ class GymHarness {
       form.setWeight(weight);
     }
     await t.pump();
-    await t.tap(find.text('Registrar série'));
+    await t.tap(find.text('Registrar'));
     await settle();
     gymNow = gymNow.add(const Duration(seconds: 4));
     await t.pump(const Duration(seconds: 3)); // the snackbar leaves
@@ -267,7 +267,13 @@ class GymHarness {
 
   Future<void> skipRest() async {
     gymNow = gymNow.add(const Duration(seconds: 60));
-    await tap('Pular descanso');
+    await tap('Pular');
+  }
+
+  /// Taps the card's undo, an icon alone.
+  Future<void> undo() async {
+    await t.tap(find.byTooltip('Desfazer'));
+    await settle();
   }
 
   /// Whether a text on screen contains [part], spaces made plain.

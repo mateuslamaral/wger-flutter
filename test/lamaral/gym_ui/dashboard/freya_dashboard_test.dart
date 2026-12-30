@@ -33,6 +33,7 @@ import 'package:wger/lamaral/reminders/settings.dart';
 import '../../../helpers/pump_app.dart';
 import '../../../screenshots/screenshots_01_dashboard.dart';
 import '../../reminders/helpers.dart' hide routine;
+import '../freya_a11y.dart';
 import 'dash_fixture.dart';
 
 void main() {
@@ -76,7 +77,7 @@ void main() {
 
   testDash('the last row opens the card settings', (tester) async {
     final dash = await pumpDash(tester, height: 3000);
-    await tester.tap(find.text('Organizar o painel'));
+    await tester.tap(find.text('Organizar'));
     await tester.pumpAndSettle();
     expect(dash.pushed.single.name, ConfigureDashboardWidgetsScreen.routeName);
   });
@@ -116,8 +117,8 @@ void main() {
   for (final how in ['resumed', 'left open']) {
     testDash('$how on the next day, all of the page is about that day', (tester) async {
       await onClock(tester, (moveTo) async {
-        expect(find.text('Faltam 952\u00A0kcal'), findsOneWidget);
-        expect(find.text('hoje'), findsWidgets);
+        expect(find.text('1.448 /\u00A02.400\u00A0kcal'), findsOneWidget);
+        expect(find.text('ontem'), findsNothing);
         moveTo(dashNow.add(const Duration(days: 1)));
         if (how == 'resumed') {
           await resume(tester);
@@ -127,7 +128,7 @@ void main() {
         }
         expect(find.text('Quarta, 30 de dezembro'), findsNWidgets(2)); // the page, the calendar
         expect(find.text('Dia de descanso'), findsOneWidget);
-        expect(find.text('Faltam 2.400\u00A0kcal'), findsOneWidget);
+        expect(find.text('0 /\u00A02.400\u00A0kcal'), findsOneWidget);
         expect(find.text('hoje'), findsNothing);
         expect(find.text('ontem'), findsWidgets);
       });
@@ -147,7 +148,7 @@ void main() {
             await tester.pumpAndSettle();
           }
           expect(find.text('Treino aberto'), findsNothing);
-          expect(find.text('Treino de hoje feito'), findsOneWidget);
+          expect(find.bySemanticsLabel(RegExp('^Treino de hoje feito')), findsOneWidget);
         },
       );
     });
@@ -201,6 +202,45 @@ void main() {
     expect((bar.destinations.first as NavigationDestination).label, freyaDashboardTitle);
   });
 
+  testDash('every button that is only an icon has a Portuguese name, said once, and 44 pt', (
+    tester,
+  ) async {
+    await pumpDash(tester, height: 3000);
+    final semantics = tester.ensureSemantics();
+    await tester.pump();
+    expect(
+      tappableNames(tester),
+      containsAll([
+        'Conectando',
+        'Configurações',
+        'Registrar Peso',
+        'Registrar Cintura',
+        'Mês anterior',
+        'Próximo mês',
+      ]),
+    );
+    await tester.tap(find.text('Outro treino'));
+    await tester.pumpAndSettle();
+    expect(
+      tappableNames(tester),
+      containsAll(['Fechar', 'Começar Costas e bíceps', 'Começar Pernas']),
+    );
+    semantics.dispose();
+    await expectTouchable(tester, reason: 'the list of workouts');
+  });
+
+  testDash('what is only a number on screen is a sentence for VoiceOver', (tester) async {
+    await pumpDash(tester, height: 3000);
+    for (final said in [
+      'ver todas, 4',
+      '2.ganhos',
+      '1.448 de 2.400.kcal',
+      'última vez 52 minutos',
+    ]) {
+      expect(find.bySemanticsLabel(RegExp(said)), findsOneWidget, reason: said);
+    }
+  });
+
   testDash('everything that can be tapped has a name', (tester) async {
     // Without the calendar: its package leaves the blank days before the 1st tappable (they do nothing).
     await pumpDash(
@@ -239,6 +279,6 @@ void main() {
       await tester.pumpAndSettle();
     }
     expect(find.text('Nenhum troféu ainda.'), findsOneWidget);
-    expect(find.text('0\u00A0treinos nesta semana'), findsOneWidget);
+    expect(find.text('0\u00A0treinos'), findsNWidgets(2)); // the week and the month
   });
 }

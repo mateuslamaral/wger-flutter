@@ -39,7 +39,8 @@ class ProgressionOverlay {
 
   final List<ProgressionJob> jobs;
 
-  /// Undone before anything was sent: puts the old number back into routines already in memory.
+  /// Undone before anything was sent, or met another number on the server: puts the plan's number back into routines
+  /// already in memory.
   final List<ProgressionJob> reverts;
 }
 

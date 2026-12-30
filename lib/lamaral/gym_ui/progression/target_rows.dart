@@ -39,26 +39,31 @@ import 'package:wger/lamaral/gym_ui/progression/rules.dart';
 /// One exercise on the card. [set] is a planned set of it: its name, unit and target.
 @immutable
 sealed class FreyaTargetRow {
-  const FreyaTargetRow(this.set);
+  const FreyaTargetRow(this.set, {this.dropNr});
 
   final SetConfigData set;
+
+  /// Which load of a drop-set, from 1.
+  final int? dropNr;
 }
 
-/// "Usar … daqui pra frente".
+/// "Subir meta para …": from now on.
 class FreyaOfferRow extends FreyaTargetRow {
-  const FreyaOfferRow(super.set, this.offer, {this.sessionId, this.dropNr, this.others = const []});
+  const FreyaOfferRow(super.set, this.offer, {this.sessionId, super.dropNr});
 
   final ProgressionOffer offer;
   final String? sessionId;
-
-  /// Which load of a drop-set, from 1, and the loads that stay.
-  final int? dropNr;
-  final List<num> others;
 }
 
-/// "Nova meta", with "Desfazer".
+/// "✓ Meta …", with "Desfazer".
 class FreyaTakenRow extends FreyaTargetRow {
-  const FreyaTakenRow(super.set, this.change, {required this.left, required this.delivery});
+  const FreyaTakenRow(
+    super.set,
+    this.change, {
+    required this.left,
+    required this.delivery,
+    super.dropNr,
+  });
 
   final ProgressionChange change;
 
@@ -69,7 +74,7 @@ class FreyaTakenRow extends FreyaTargetRow {
 
 /// A change that needs him: the plan was changed elsewhere, or the server refused.
 class FreyaProblemRow extends FreyaTargetRow {
-  const FreyaProblemRow(super.set, this.job, this.change);
+  const FreyaProblemRow(super.set, this.job, this.change, {super.dropNr});
 
   final ProgressionJob job;
   final ProgressionChange change;
@@ -130,7 +135,7 @@ final freyaTargetRowsProvider = FutureProvider.autoDispose.family<List<FreyaTarg
     final set = _plannedSet(routine, job.entryId, job.exerciseId);
     final change = progression.changeOf(job);
     if (set != null && change != null) {
-      rows.add(FreyaProblemRow(set, job, change));
+      rows.add(FreyaProblemRow(set, job, change, dropNr: _dropNr(routine, set)));
     }
   }
 
@@ -157,6 +162,7 @@ final freyaTargetRowsProvider = FutureProvider.autoDispose.family<List<FreyaTarg
           taken,
           left: _setsLeft(gym, ids, set.exerciseId),
           delivery: progression.deliveryOf(taken.id),
+          dropNr: _dropNr(routine, planned),
         ),
       );
       continue;
@@ -164,7 +170,14 @@ final freyaTargetRowsProvider = FutureProvider.autoDispose.family<List<FreyaTarg
     final offer = await progression.offerFor(routine: routine, sets: sets);
     if (offer != null) {
       shown.addAll(offer.entries.map((e) => e.id));
-      rows.add(_offerRow(gym, planned, offer, sets.last));
+      rows.add(
+        FreyaOfferRow(
+          planned,
+          offer,
+          sessionId: sets.last.sessionId,
+          dropNr: _dropNr(routine, planned),
+        ),
+      );
     }
   }
   return rows;
@@ -195,28 +208,17 @@ int _setsLeft(GymModeState gym, Set<int> entryIds, int exerciseId) => gym.pages
     )
     .length;
 
-FreyaOfferRow _offerRow(GymModeState gym, SetConfigData set, ProgressionOffer offer, Log last) {
-  final drops = <int, SetConfigData>{};
-  if (set.type == SlotEntryType.dropset) {
-    for (final slot in gym.dayDataGym.slots) {
-      if (slot.setConfigs.any((s) => s.slotEntryId == set.slotEntryId)) {
-        for (final s in slot.setConfigs) {
-          if (s.type == SlotEntryType.dropset && s.exerciseId == set.exerciseId) {
-            drops.putIfAbsent(s.slotEntryId, () => s);
-          }
-        }
-      }
-    }
+/// Which load of its drop-set [set] is, from 1. Null: no drop-set, or one with a single load.
+int? _dropNr(Routine routine, SetConfigData set) {
+  if (set.type != SlotEntryType.dropset) {
+    return null;
   }
-  final changing = {for (final e in offer.entries) e.id};
-  return FreyaOfferRow(
-    set,
-    offer,
-    sessionId: last.sessionId,
-    dropNr: drops.length < 2 ? null : drops.keys.toList().indexOf(set.slotEntryId) + 1,
-    others: [
-      for (final d in drops.values)
-        if (!changing.contains(d.slotEntryId)) ?d.weight,
-    ],
-  );
+  final slot = routine.dayDataGym
+      .expand((d) => d.slots)
+      .firstWhere((s) => s.setConfigs.any((c) => c.slotEntryId == set.slotEntryId));
+  final loads = {
+    for (final s in slot.setConfigs)
+      if (s.type == SlotEntryType.dropset && s.exerciseId == set.exerciseId) s.slotEntryId,
+  }.toList();
+  return loads.length < 2 ? null : loads.indexOf(set.slotEntryId) + 1;
 }

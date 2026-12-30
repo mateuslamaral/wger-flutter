@@ -386,7 +386,7 @@ class FreyaProgression {
             (at.year == now.year && at.month == now.month && at.day == now.day));
   }
 
-  /// "Usar … daqui pra frente". Returns the change's id for [undo]. Works offline: the new target shows at once and is
+  /// "Subir meta para …". Returns the change's id for [undo]. Works offline: the new target shows at once and is
   /// sent later.
   Future<String?> accept(ProgressionOffer offer, {String? sessionId}) async {
     await _loaded;
@@ -609,6 +609,8 @@ class FreyaProgression {
         _anyTooNew(_blocksOf(changeId))) {
       return false;
     }
+    // His number shows again
+    _reverts.removeWhere((r) => jobs.any((j) => j.sameWork(r)));
     var data = _data;
     for (final job in jobs) {
       final block = data.blockOf(job.entryId, job.exerciseId);
@@ -958,6 +960,17 @@ class FreyaProgression {
     // Both numbers are read before either is written
     if (job.rows.isNotEmpty) {
       job = job.copyWith(rows: [for (final r in job.rows) _checked(r, entry)]);
+      if (job.inConflict) {
+        // The routine in memory still shows the target that wasn't saved, and the reload can fail
+        _reverts.add(
+          job.copyWith(
+            rows: [
+              for (final r in job.rows)
+                if (r.state != RowState.sent) r.toPlan(),
+            ],
+          ),
+        );
+      }
       await _set(_data.withJob(job));
       if (job.inConflict) {
         return;

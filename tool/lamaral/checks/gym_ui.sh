@@ -33,6 +33,7 @@ case "$state" in
     [ "$(grep -c 'freyaDashboard(visibleWidgets)' "$DASH")" = 1 ] || fail "U9 Dashboard hook missing or doubled in $DASH"
     [ "$(grep -c 'freyaCalendarShell(body)\|return FreyaCalendarCard(' "$CAL")" = 2 ] || fail "U9 calendar hooks missing or doubled in $CAL"
     [ "$(grep -c 'tooltip: .*lamaral:gym_ui' "$BAR")" = 2 ] || fail "U9 expected 2 named buttons in $BAR"
+    grep -q 'freyaSyncName(context, status.label)' "$BAR" || fail "U9 the cloud button has no Portuguese name in $BAR"
     [ "$(grep -c 'freyaDashboardTitle\|alwaysShow' "$TABS")" = 2 ] || fail "U9 tab names missing in $TABS"
     ;;
   off)

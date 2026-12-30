@@ -26,6 +26,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:wger/core/snackbar.dart';
+import 'package:wger/features/routines/providers/gym_state.dart';
+import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/lamaral/gym_ui/freya_gym.dart';
 import 'package:wger/lamaral/gym_ui/progression/progression.dart';
 import 'package:wger/lamaral/gym_ui/progression/queue.dart';
@@ -87,81 +89,153 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
     if (rows.isEmpty) {
       return const SizedBox.shrink();
     }
-    final many = rows.length > 1;
-    final offers = rows.whereType<FreyaOfferRow>().length;
+    // The name stays off only when the box above already shows this very exercise
+    final gym = ref.watch(gymStateProvider);
+    final page = gym.getSlotPageByKey(widget.pageKey);
+    final next = page == null || page.type == SlotPageType.log
+        ? page
+        : gym.getNextLogPage(page.pageIndex);
+    final many = rows.length > 1 || next?.setConfigData?.exercise.id != rows.first.set.exercise.id;
     return Padding(
       padding: widget.padding,
-      child: FreyaChamferCard(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (final (i, row) in rows.indexed) ...[
-              if (i > 0) const SizedBox(height: 18),
-              ...switch (row) {
-                final FreyaOfferRow r => _offer(r, many: many),
-                final FreyaTakenRow r => _taken(r, many: many),
-                final FreyaProblemRow r => _problem(r),
-              },
-            ],
-            if (offers > 0) ...[
-              const SizedBox(height: 8),
-              _quiet(
-                offers > 1
-                    ? 'Se não tocar, vale só para estas séries.'
-                    : 'Se não tocar, vale só para esta série.',
-                center: true,
-              ),
-            ],
-          ],
-        ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 10,
+        children: [
+          for (final row in rows)
+            switch (row) {
+              final FreyaOfferRow r => _offer(r, many: many),
+              final FreyaTakenRow r => _taken(r, many: many),
+              final FreyaProblemRow r => _problem(r),
+            },
+        ],
       ),
     );
   }
 
   // --- the three kinds of row --------------------------------------------------------------------------------------
 
-  List<Widget> _offer(FreyaOfferRow row, {required bool many}) {
+  /// One line for the offer and for what came of it, so nothing moves on a tap.
+  Widget _line({
+    required IconData icon,
+    required Color iconColor,
+    required Widget text,
+    String? above,
+    String? below,
+    Widget? end,
+    VoidCallback? onTap,
+    String? label,
+  }) {
+    final c = FreyaColors.of(context);
+    return Semantics(
+      container: true,
+      explicitChildNodes: label == null,
+      button: onTap != null,
+      label: label,
+      child: Material(
+        color: onTap == null ? c.card : c.fill,
+        shape: freyaChamfer(c, cut: freyaCutSmall),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 60),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(16, 8, end == null ? 16 : 8, 8),
+              child: Row(
+                children: [
+                  ExcludeSemantics(child: Icon(icon, size: 26, color: iconColor)),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: ExcludeSemantics(
+                      excluding: label != null,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (above != null && above.isNotEmpty) _quiet(above),
+                          text,
+                          if (below != null && below.isNotEmpty) _quiet(below),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (end != null) ...[const SizedBox(width: 10), end],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _goalText(String word, String number) {
+    final c = FreyaColors.of(context);
+    if (freyaBigText(context)) {
+      // The number on its own line, a little smaller rather than broken before its unit
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (word.isNotEmpty) _text([(word, false)]),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(number, style: freyaNumberStyle(22, color: c.label)),
+          ),
+        ],
+      );
+    }
+    return Text.rich(
+      TextSpan(
+        children: [
+          if (word.isNotEmpty) TextSpan(text: '$word  '),
+          TextSpan(
+            text: number,
+            style: freyaNumberStyle(22, color: c.label),
+          ),
+        ],
+      ),
+      style: Theme.of(
+        context,
+      ).textTheme.bodyLarge!.copyWith(color: c.label, fontWeight: FontWeight.w600),
+    );
+  }
+
+  Widget _offer(FreyaOfferRow row, {required bool many}) {
     final offer = row.offer;
-    final plan = offer.entries.first;
-    final done = _target(row, offer.doneReps, offer.doneWeight);
-    final goal = _goal(row, plan.shownReps, plan.shownWeight);
     final next = switch ((offer.reps, offer.weight)) {
       (final reps?, final weight?) => _target(row, reps, weight),
       (final reps?, null) => _reps(reps),
       (_, final weight) => _weight(row, weight!),
     };
-    final drop = row.dropNr == null ? null : 'Na\u00A0${row.dropNr}ª\u00A0carga';
-    return [
-      if (many) ...[
-        _text([(_name(row), true), (': $done', false)]),
-        _quiet([?drop, 'Meta $goal'].join(' · ')),
-      ] else
-        _text([
-          (drop == null ? 'Você fez ' : '$drop você fez ', false),
-          (done, true),
-          ('. A meta é $goal.', false),
-        ]),
-      const SizedBox(height: 10),
-      FreyaSecondaryButton(
-        compact: true,
-        label: 'Usar $next daqui pra frente',
-        onPressed: _busy
-            ? null
-            : () => _run((p) async {
-                final id = await p.accept(offer, sessionId: row.sessionId);
-                if (id == null) {
-                  return 'Não consegui mudar a meta. Tente de novo.';
-                }
-                unawaited(HapticFeedback.mediumImpact());
-                if (mounted) {
-                  _say('Nova meta: $next');
-                }
-                return null;
-              }),
-      ),
-      if (_note(row) case final note?) ...[const SizedBox(height: 8), _quiet(note, center: true)],
-    ];
+    final plan = offer.entries.first;
+    final down = offer.weight != null
+        ? !offer.heavier && offer.weight != plan.shownWeight
+        : (offer.reps ?? 0) < (plan.shownReps ?? 0);
+    final verb = down ? 'Baixar' : 'Subir';
+    return _line(
+      icon: down ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded,
+      iconColor: FreyaColors.of(context).accentBright,
+      above: many ? _name(row) : null,
+      text: _goalText('$verb meta para', next),
+      below: [if (_load(row) case final load?) 'só a $load', ?_note(row)].join(' · '),
+      label:
+          '$verb meta de ${_name(row)}${row.dropNr == null ? '' : ', ${_load(row)},'} para $next, nas próximas séries e treinos. '
+          'Agora é ${_goal(row, plan.shownReps, plan.shownWeight)}.',
+      onTap: _busy
+          ? null
+          : () => _run((p) async {
+              final id = await p.accept(offer, sessionId: row.sessionId);
+              if (id == null) {
+                return 'A meta não mudou. Tente de novo.';
+              }
+              unawaited(HapticFeedback.mediumImpact());
+              if (mounted) {
+                _say('Nova meta: $next');
+              }
+              return null;
+            }),
+    );
   }
 
   /// What the button changes besides the number he sees, or why it isn't the number he did.
@@ -171,16 +245,13 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
     final goal = plan.shownReps;
     final next = offer.reps ?? goal;
     if (offer.heavier && next != null && offer.doneReps < next && !plan.repsRange) {
-      return next == offer.startReps
-          ? 'Você começou este exercício com ${_num(next)}. A meta não desce disso.'
-          : 'A meta fica com ${_reps(next)}, como nas outras séries.';
+      return next == offer.startReps ? 'mínimo: ${_reps(next)}' : 'com ${_reps(next)}';
     }
     if (offer.reps != null && goal != null && offer.reps! < goal) {
-      return 'As repetições da meta passam de ${_num(goal)} para ${_num(offer.reps!)}.';
+      return null;
     }
     if (offer.reps != null && offer.reps! < offer.doneReps) {
-      final loaded = (plan.shownWeight ?? 0) != 0;
-      return '${_num(offer.reps!)} é o menor número de repetições de hoje${loaded ? ' com essa carga' : ''}.';
+      return 'menor série de hoje';
     }
     final done = offer.doneWeight;
     final step = plan.weightRounding;
@@ -188,69 +259,49 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
         done != null &&
         step != null &&
         !freyaSameNumber(offer.weight, done)) {
-      return 'A carga da rotina muda de ${_num(step)} em ${_weight(row, step)}.';
-    }
-    if (row.others.isNotEmpty && offer.weight != null) {
-      final loads = [for (final w in row.others) _num(w)];
-      final unit = _unit(row);
-      return loads.length == 1
-          ? 'A carga de ${loads.single}\u00A0$unit não muda.'
-          : 'As cargas de ${loads.take(loads.length - 1).join(', ')} e ${loads.last}\u00A0$unit não mudam.';
+      return 'de ${_num(step)} em ${_weight(row, step)}';
     }
     return null;
   }
 
-  List<Widget> _taken(FreyaTakenRow row, {required bool many}) {
+  Widget _taken(FreyaTakenRow row, {required bool many}) {
     final c = FreyaColors.of(context);
     final goal = _goal(row, row.set.repetitions, row.set.weight);
     final kept =
         row.delivery == ProgressionDelivery.offline || row.delivery == ProgressionDelivery.waiting;
-    final when = switch (row.left) {
-      0 when many => 'A partir do próximo treino.',
-      0 => '${_name(row)}, a partir do próximo treino.',
-      1 => 'Na série que falta e nos próximos treinos.',
-      final n => 'Nas $n séries que faltam e nos próximos treinos.',
-    };
-    final detail = switch (row.delivery) {
-      ProgressionDelivery.offline =>
-        'Guardada no iPhone. Vai para a rotina quando a internet voltar.',
-      ProgressionDelivery.waiting =>
-        'Guardada no iPhone. O servidor não respondeu, tento de novo sozinha.',
-      _ => when,
-    };
-    return [
-      MergeSemantics(
-        child: Row(
-          children: [
-            ExcludeSemantics(child: Icon(Icons.check_rounded, size: 28, color: c.success)),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (many) _quiet(_name(row)),
-                  _text([('Nova meta: $goal', true)]),
-                  const SizedBox(height: 2),
-                  _quiet(detail),
-                ],
-              ),
+    return _line(
+      icon: Icons.check_rounded,
+      iconColor: c.success,
+      above: many ? _name(row) : null,
+      text: _goalText('Meta', goal),
+      below: [
+        ?_load(row),
+        if (kept)
+          'envia depois'
+        else if (row.left == 0)
+          'nos próximos treinos'
+        else if (freyaBigText(context))
+          'e próximos'
+        else
+          'e nos próximos treinos',
+      ].join(' · '),
+      end: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (kept) ...[
+            ExcludeSemantics(
+              child: Icon(Icons.cloud_off_rounded, size: 22, color: c.secondaryLabel),
             ),
-            if (kept) ...[
-              const SizedBox(width: 8),
-              ExcludeSemantics(
-                child: Icon(Icons.cloud_off_rounded, size: 22, color: c.secondaryLabel),
-              ),
-            ],
+            const SizedBox(width: 10),
           ],
-        ),
+          FreyaSquareButton(
+            icon: Icons.undo_rounded,
+            tooltip: 'Desfazer',
+            onPressed: () => _undo(row.change.id),
+          ),
+        ],
       ),
-      const SizedBox(height: 12),
-      FreyaSecondaryButton(
-        compact: true,
-        label: 'Desfazer',
-        onPressed: _busy ? null : () => _undo(row.change.id),
-      ),
-    ];
+    );
   }
 
   void _undo(String changeId) => _run((p) async {
@@ -263,7 +314,7 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
     return null;
   });
 
-  List<Widget> _problem(FreyaProblemRow row) {
+  Widget _problem(FreyaProblemRow row) {
     final job = row.job;
     final id = row.change.id;
     // Only the numbers this change writes
@@ -275,75 +326,95 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
       number(ProgressionField.weight, of),
     );
     final wanted = numbers((r) => r.newValue);
+    Widget button(String label, VoidCallback onPressed) => FreyaSecondaryButton(
+      compact: true,
+      label: label,
+      onPressed: _busy ? null : onPressed,
+    );
 
     if (!job.inConflict) {
-      return [
-        _text([
-          (_name(row), true),
-          (
-            job.undo
-                ? ': o servidor recusou voltar a meta para $wanted.'
-                : ': o servidor recusou a nova meta de $wanted. Ela está só neste iPhone.',
-            false,
-          ),
-        ]),
-        const SizedBox(height: 10),
-        FreyaSecondaryButton(
-          compact: true,
-          label: 'Tentar de novo',
-          onPressed: _busy
-              ? null
-              : () => _run((p) async {
-                  await p.retry();
-                  return p.deliveryOf(id) == ProgressionDelivery.refused
-                      ? 'O servidor recusou de novo.'
-                      : null;
-                }),
-        ),
-        if (job.undo)
-          _link('Deixar ${numbers((r) => r.oldValue)}', () => _leave(id))
-        else
-          _link('Desfazer', () => _undo(id)),
-      ];
+      final again = button(
+        'Tentar de novo',
+        () => _run((p) async {
+          await p.retry();
+          return p.deliveryOf(id) == ProgressionDelivery.refused ? 'Não deu de novo.' : null;
+        }),
+      );
+      return _trouble(
+        row,
+        job.undo ? 'Não consegui desfazer' : 'Meta de $wanted não foi salva',
+        [
+          again,
+          if (job.undo)
+            button('Manter ${numbers((r) => r.oldValue)}', () => _leave(id))
+          else
+            button('Desfazer', () => _undo(id)),
+        ],
+      );
     }
-
     if (!job.canOverwrite) {
-      return [
-        _text([
-          (_name(row), true),
-          (': o plano mudou em outro lugar. Não troquei a meta para $wanted.', false),
-        ]),
-        const SizedBox(height: 10),
-        FreyaSecondaryButton(
-          compact: true,
-          label: 'Entendi',
-          onPressed: _busy ? null : () => _dismiss(id),
-        ),
-      ];
+      return _trouble(
+        row,
+        job.undo
+            ? 'O plano mudou. Não consegui desfazer'
+            : 'O plano mudou. Meta de $wanted não foi salva',
+        [button('OK', () => _dismiss(id))],
+      );
     }
     final found = numbers((r) => r.state == RowState.conflict ? r.found : null);
-    return [
-      _text([
-        (_name(row), true),
-        (': a meta já tinha mudado para ', false),
-        (found, true),
-        (job.undo ? '. Não voltei para $wanted.' : '. Não troquei por $wanted.', false),
-      ]),
-      const SizedBox(height: 10),
-      FreyaSecondaryButton(
-        compact: true,
-        label: job.undo ? 'Voltar para $wanted mesmo assim' : 'Usar $wanted mesmo assim',
-        onPressed: _busy
-            ? null
-            : () => _run(
-                (p) async => await p.overwriteConflict(id)
-                    ? null
-                    : 'Não consegui mudar a meta. Tente de novo.',
-              ),
+    return _trouble(row, 'A meta mudou em outro lugar', [
+      button('Manter $found', () => _dismiss(id)),
+      button(
+        'Usar $wanted',
+        () => _run(
+          (p) async => await p.overwriteConflict(id) ? null : 'A meta não mudou. Tente de novo.',
+        ),
       ),
-      _link('Deixar $found', () => _dismiss(id)),
-    ];
+    ]);
   }
+
+  /// What went wrong in one line, and the ways out side by side.
+  Widget _trouble(FreyaProblemRow row, String what, List<Widget> buttons) => FreyaChamferCard(
+    cut: freyaCutSmall,
+    padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        MergeSemantics(
+          child: Row(
+            children: [
+              ExcludeSemantics(
+                child: Icon(
+                  Icons.warning_amber_rounded,
+                  size: 26,
+                  color: FreyaColors.of(context).accentBright,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _quiet([_name(row), ?_load(row)].join(' · ')),
+                    _text([(what, true)]),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 10),
+        if (freyaBigText(context))
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 10,
+            children: buttons,
+          )
+        else
+          Row(spacing: 10, children: [for (final b in buttons) Expanded(child: b)]),
+      ],
+    ),
+  );
 
   void _dismiss(String changeId) => _run((p) async {
     await p.dismissConflict(changeId);
@@ -360,9 +431,12 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
   String _name(FreyaTargetRow row) =>
       row.set.exercise.getTranslation(Localizations.localeOf(context).languageCode).name;
 
+  /// "2ª carga" of a drop-set.
+  String? _load(FreyaTargetRow row) => row.dropNr == null ? null : '${row.dropNr}ª carga';
+
   String _num(num value) => freyaNum(context, value);
   String _unit(FreyaTargetRow row) => row.set.weightUnit?.name ?? 'kg';
-  String _reps(num reps) => '${_num(reps)}\u00A0${reps == 1 ? 'repetição' : 'repetições'}';
+  String _reps(num reps) => '${_num(reps)}\u00A0rep.';
   String _weight(FreyaTargetRow row, num weight) => '${_num(weight)}\u00A0${_unit(row)}';
 
   /// "8 × 62,5 kg", or the one number there is.
@@ -400,14 +474,5 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
     style: Theme.of(
       context,
     ).textTheme.bodyMedium!.copyWith(color: FreyaColors.of(context).secondaryLabel),
-  );
-
-  Widget _link(String label, VoidCallback onPressed) => TextButton(
-    style: TextButton.styleFrom(
-      foregroundColor: FreyaColors.of(context).label,
-      minimumSize: const Size(44, 44),
-    ),
-    onPressed: _busy ? null : onPressed,
-    child: Text(label),
   );
 }

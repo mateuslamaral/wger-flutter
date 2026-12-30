@@ -273,8 +273,11 @@ insert_before(CAL, "    return _shell(\n      context,\n      Column(\n",
               "      );\n"
               "    }\n\n",
               'lamaral:gym_ui:cal-card')
+insert_after(BAR, L10N,
+             "import 'package:wger/lamaral/gym_ui/dashboard/freya_dashboard.dart'; // lamaral:gym_ui:bar-import\n",
+             'lamaral:gym_ui:bar-import')
 insert_before(BAR, "          icon: Icon(status.icon),\n",
-              "          tooltip: status.label, // lamaral:gym_ui:sync-name\n", 'lamaral:gym_ui:sync-name')
+              "          tooltip: freyaSyncName(context, status.label), // lamaral:gym_ui:sync-name\n", 'lamaral:gym_ui:sync-name')
 insert_before(BAR, "          icon: const Icon(Icons.settings),\n",
               "          tooltip: AppLocalizations.of(context).settingsTitle, // lamaral:gym_ui:settings-name\n",
               'lamaral:gym_ui:settings-name')

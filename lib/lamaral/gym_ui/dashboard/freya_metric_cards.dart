@@ -127,10 +127,10 @@ class FreyaFoodCard extends ConsumerWidget {
           header: true,
           title: 'Nutrição',
           note: switch (left) {
-            null => 'Hoje',
+            null => null,
             0 => 'Meta atingida',
             < 0 => '${number.format(-left)}\u00A0kcal acima',
-            _ => 'Faltam ${number.format(left)}\u00A0kcal',
+            _ => null,
           },
           onTap: () => unawaited(
             Navigator.of(context).pushNamed(NutritionalPlanScreen.routeName, arguments: plan.id),
@@ -184,11 +184,17 @@ class _Nutrient extends StatelessWidget {
             spacing: 12,
             children: [
               Text(label, style: text.bodyMedium!.copyWith(color: c.secondaryLabel)),
-              Text(
-                goal == null
-                    ? '$amount\u00A0$unit'
-                    : '$amount de ${number.format(goal)}\u00A0$unit',
-                style: text.titleMedium,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  goal == null
+                      ? '$amount\u00A0$unit'
+                      : '$amount /\u00A0${number.format(goal)}\u00A0$unit',
+                  semanticsLabel: goal == null
+                      ? null
+                      : '$amount de ${number.format(goal)}\u00A0$unit',
+                  style: text.titleMedium,
+                ),
               ),
             ],
           ),
@@ -235,45 +241,49 @@ class _Metric extends StatelessWidget {
             button: true,
             child: InkWell(
               onTap: onOpen,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Flexible(child: Text(name, style: quiet)),
-                            Icon(Icons.chevron_right_rounded, size: 20, color: c.secondaryLabel),
-                          ],
-                        ),
-                        // On one line: "118/76 mmHg" shrinks a little rather than break inside its unit.
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: AlignmentDirectional.centerStart,
-                          child: Text.rich(
-                            TextSpan(
-                              text: value,
-                              style: freyaNumberStyle(26, color: c.label),
-                              children: [
-                                if (unit.isNotEmpty)
-                                  TextSpan(
-                                    text: '\u00A0$unit',
-                                    style: text.titleMedium!.copyWith(color: c.secondaryLabel),
-                                  ),
-                              ],
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 44),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Flexible(child: Text(name, style: quiet)),
+                              Icon(Icons.chevron_right_rounded, size: 20, color: c.secondaryLabel),
+                            ],
+                          ),
+                          // On one line: "118/76 mmHg" shrinks a little rather than break inside its unit.
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: AlignmentDirectional.centerStart,
+                            child: Text.rich(
+                              TextSpan(
+                                text: value,
+                                style: freyaNumberStyle(26, color: c.label),
+                                children: [
+                                  if (unit.isNotEmpty)
+                                    TextSpan(
+                                      text: '\u00A0$unit',
+                                      style: text.titleMedium!.copyWith(color: c.secondaryLabel),
+                                    ),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                        if (note.isNotEmpty) Text(note, style: quiet),
-                      ],
+                          if (note.isNotEmpty) Text(note, style: quiet),
+                        ],
+                      ),
                     ),
-                  ),
-                  if (points.length > 1 && !freyaBigText(context)) ...[
-                    const SizedBox(width: 8),
-                    FreyaSpark(points),
+                    if (points.length > 1 && !freyaBigText(context)) ...[
+                      const SizedBox(width: 8),
+                      FreyaSpark(points),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),
@@ -352,7 +362,7 @@ class FreyaWeightCard extends ConsumerWidget {
         final span = freyaCount(days, 'dia', 'dias');
         note = shown == show(0)
             ? 'igual há $span'
-            : '${change < 0 ? '−' : '+'}$shown\u00A0$label em $span';
+            : '${change < 0 ? '−' : '+'}$shown\u00A0$label · $span';
       }
     }
     return FreyaDashCard(
@@ -416,7 +426,8 @@ class FreyaMeasurementsCard extends ConsumerWidget {
         FreyaLinkRow(
           header: true,
           title: 'Medidas',
-          note: all.length > _maxMeasurements ? 'Ver todas (${all.length})' : null,
+          note: all.length > _maxMeasurements ? '${all.length}' : null,
+          noteLabel: 'ver todas, ${all.length}',
           onTap: () =>
               unawaited(Navigator.pushNamed(context, MeasurementCategoriesScreen.routeName)),
         ),
@@ -476,7 +487,11 @@ class FreyaMeasurementsCard extends ConsumerWidget {
       name: category.displayName(context),
       value: value,
       unit: value == '—' ? '' : measurementUnit(category.unit),
-      note: newest == null ? 'Nenhum registro ainda' : freyaAgo(context, newest),
+      note: switch (newest) {
+        null => 'Nenhum registro',
+        final d when freyaAgo(context, d) == 'hoje' => '',
+        final d => freyaAgo(context, d),
+      },
       points: points,
       onOpen: () => unawaited(
         Navigator.pushNamed(
@@ -516,7 +531,8 @@ class FreyaTrophiesCard extends ConsumerWidget {
         FreyaLinkRow(
           header: true,
           title: 'Troféus',
-          note: freyaCount(trophies.length, 'ganho', 'ganhos'),
+          note: '${trophies.length}',
+          noteLabel: freyaCount(trophies.length, 'ganho', 'ganhos'),
           onTap: () => unawaited(Navigator.of(context).pushNamed(TrophyScreen.routeName)),
         ),
         const SizedBox(height: 4),
@@ -533,7 +549,10 @@ class FreyaTrophiesCard extends ConsumerWidget {
                   children: [
                     Text(newest.trophy.name, style: text.titleMedium),
                     Text(
-                      'Ganho em ${DateFormat("d 'de' MMMM", formatLocale(context).toString()).format(newest.earnedAt)}',
+                      DateFormat(
+                        "d 'de' MMMM",
+                        formatLocale(context).toString(),
+                      ).format(newest.earnedAt),
                       style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
                     ),
                   ],
