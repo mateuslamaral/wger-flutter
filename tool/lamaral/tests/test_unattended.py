@@ -895,6 +895,44 @@ class Release(Tmp):
         self.assertIn("review record OK for", r.stdout)
         self.assertNotIn("would be refused", r.stdout)
 
+    def by_hand(self, *extra, **env):
+        """release.sh <build> as run by hand, account mode or key mode from the local signing folder (environment)."""
+        return self.release("2026123005", *extra, **env)
+
+    KEY_ENV = property(lambda self: {"FREYA_SIGNING": "key", "FREYA_SIGNING_DIR": str(self.t / "signing")})
+
+    def test_by_hand_release_refused_without_a_complete_record(self):
+        """Every real upload needs the record, by hand too: account mode and key mode from the local folder."""
+        for name, env in (("account", {}), ("key", self.KEY_ENV)):
+            for case, change, want in (("missing", None, "does not exist"),
+                                       ("failed", {"security": "failed"}, "security is 'failed'"),
+                                       ("author", {"ui.by": "coding session"}, "reviewed by the author")):
+                with self.subTest(signing=name, case=case):
+                    shutil.rmtree(self.t / "reviews", ignore_errors=True)
+                    if change is not None:
+                        self.review(**change)
+                    r = self.by_hand(**env)
+                    self.assertEqual(r.returncode, 1)
+                    self.assertIn(want, r.stderr)
+                    self.assertIn("no complete review record", r.stderr)
+                    self.assertEqual(self.status(), "FREYA RELEASE 2026123005 FAILED at step 'review' (exit 1): see the "
+                                                    "lines above and build/lamaral/")
+
+    def test_by_hand_release_with_a_record_goes_on(self):
+        for name, env in (("account", {}), ("key", self.KEY_ENV)):
+            with self.subTest(signing=name):
+                r = self.by_hand(**env)
+                self.assertIn("review record OK for", r.stdout)
+                self.assertNotIn("'review'", self.status())
+                self.assertIn("FAILED at step", self.status())     # later, at the stand-in tools
+
+    def test_by_hand_dry_run_unchanged(self):
+        """By-hand dry runs stay as they were: no record needed, and none is checked."""
+        shutil.rmtree(self.t / "reviews")
+        r = self.by_hand("--dry-run")
+        self.assertNotIn("review", r.stdout + r.stderr)
+        self.assertNotIn("'review'", self.status())
+
     def test_behind_is_not_called_diverged(self):
         self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "merged on GitHub")
         self.git("push", "-q", "origin", "lamaral")
