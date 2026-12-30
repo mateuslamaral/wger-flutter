@@ -103,8 +103,10 @@ class FreyaProgression {
   /// Jobs the server said no to. He is told; no timer tries them again, only what sends anyway (a load, a restart).
   final _refused = <ProgressionJob>[];
 
-  /// When he chose the plan's number over his, per entry: a set from before that offers it no more.
-  final _answered = <int, DateTime>{};
+  /// The set last asked about per entry, and the one after which he chose the plan's number over his: that one offers
+  /// it no more.
+  final _asked = <int, String?>{};
+  final _answered = <int, String?>{};
 
   /// The last try left something unsent.
   bool _failing = false;
@@ -151,6 +153,7 @@ class FreyaProgression {
     _repaired.clear();
     _refused.clear();
     _answered.clear();
+    _asked.clear();
     _failing = false;
     _data = const ProgressionData();
     _reverts.clear();
@@ -297,14 +300,16 @@ class FreyaProgression {
     if (entries.isEmpty) {
       return null;
     }
+    for (final e in entries) {
+      _asked[e.id] = done.id;
+    }
     num? startReps;
     var freePress = false;
     for (final e in entries) {
       final block = _blockFor(e);
-      final answered = _answered[e.id];
       if (_tooNew(e) ||
-          _data.jobsOf(e.id).any((j) => j.inConflict || _isRefused(j)) ||
-          answered != null && !done.date.isAfter(answered)) {
+          _data.jobsOf(e.id).any((j) => j.inConflict || j.rows.isNotEmpty && _isRefused(j)) ||
+          done.id != null && _answered[e.id] == done.id) {
         return null;
       }
       final history = block?.historyFor(e, settled: _settled(e.id));
@@ -661,7 +666,7 @@ class FreyaProgression {
           block.replace(change.undo()),
         );
       }
-      _answered[job.entryId] = clock.now();
+      _answered[job.entryId] = _asked[job.entryId];
       final written = [
         for (final r in job.rows.reversed)
           if (r.tried && r.state != RowState.conflict) r.reversed(),

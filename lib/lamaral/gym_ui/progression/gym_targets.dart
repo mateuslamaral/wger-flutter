@@ -19,7 +19,11 @@
 // Freya (lamaral fork) — health runbooks/freya-progression-PLAN.md §3: a running workout and the plan's targets.
 // Hook U10 (90_gym_ui.py) in gym_mode.dart and gym_state_notifier.dart.
 
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wger/features/routines/models/day_data.dart';
 import 'package:wger/features/routines/models/log.dart';
 import 'package:wger/features/routines/models/routine.dart';
@@ -31,8 +35,11 @@ import 'package:wger/features/routines/providers/routines_notifier.dart';
 import 'package:wger/lamaral/gym_ui/progression/rules.dart';
 
 /// Keeps the running workout's targets those of the loaded plan, for as long as gym mode is open. Call it in its build.
-void freyaFollowPlan(WidgetRef ref) =>
-    ref.listen(routinesRiverpodProvider, (_, _) => freyaTakePlan(ref));
+void freyaFollowPlan(WidgetRef ref) {
+  ref.listen(routinesRiverpodProvider, (_, _) => freyaTakePlan(ref));
+  // Notes the added sets from the first one on, also without a card
+  ref.listen(freyaAddedLogsProvider, (_, _) {});
+}
 
 /// The loaded plan's targets, now.
 void freyaTakePlan(WidgetRef ref) {
@@ -195,9 +202,68 @@ List<SlotPageEntry>? freyaLastRound(GymModeState gym, {SlotPageEntry? page}) {
   return freyaRoundOf(gym, last);
 }
 
-/// The planned sets of [exerciseId] done in this workout, oldest first. Only what gym mode has on its pages: a stored log
-/// alone doesn't say whether its set was added, which borrows a slot entry's id, and after a restart nothing else does.
-List<Log> freyaSetsToday(GymModeState gym, int exerciseId) => [
-  for (final MapEntry(:key, value: p) in gym.progress.entries)
-    if (p.done && !freyaIsAdded(key) && p.loggedEntry?.exerciseId == exerciseId) p.loggedEntry!,
-]..sort((a, b) => a.date.compareTo(b.date));
+/// The ids of the sets logged on added pages: such a set borrows a slot entry's id, and after a restart nothing else
+/// tells it from a planned one. The newest [_kept] stay on the phone.
+class FreyaAddedLogs extends AsyncNotifier<Set<String>> {
+  static const _key = 'freya_added_logs';
+  static const _kept = 100;
+
+  @override
+  Future<Set<String>> build() async {
+    ref.listen(gymStateProvider, (_, gym) => unawaited(_note(gym)));
+    final stored = await SharedPreferencesAsync().getStringList(_key) ?? const [];
+    return {...stored, ..._idsOf(ref.read(gymStateProvider))};
+  }
+
+  static Iterable<String> _idsOf(GymModeState gym) => [
+    for (final MapEntry(:key, :value) in gym.progress.entries)
+      if (freyaIsAdded(key)) ?value.loggedEntry?.id,
+  ];
+
+  Future<void> _note(GymModeState gym) async {
+    if (_idsOf(gym).isEmpty) {
+      return;
+    }
+    final known = await future;
+    final ids = {...known, ..._idsOf(gym)};
+    if (!ref.mounted || ids.length == known.length) {
+      return;
+    }
+    state = AsyncData(ids);
+    await SharedPreferencesAsync().setStringList(
+      _key,
+      ids.skip(math.max(0, ids.length - _kept)).toList(),
+    );
+  }
+}
+
+final freyaAddedLogsProvider = AsyncNotifierProvider<FreyaAddedLogs, Set<String>>(
+  FreyaAddedLogs.new,
+);
+
+/// The planned sets of [exerciseId] done in this workout, oldest first: the stored [logs] and what gym mode has itself,
+/// which is newer than the stored copy but only the last set of each page. Not those in [added].
+List<Log> freyaSetsToday(
+  GymModeState gym,
+  int exerciseId,
+  List<Log> logs, {
+  Set<String> added = const {},
+}) {
+  final own = {
+    for (final MapEntry(:key, value: p) in gym.progress.entries)
+      if (p.done) key: ?p.loggedEntry,
+  };
+  final ids = own.values.map((l) => l.id).nonNulls.toSet();
+  final sessions = own.values.map((l) => l.sessionId).nonNulls.toSet();
+  return [
+    for (final MapEntry(:key, value: l) in own.entries)
+      if (l.exerciseId == exerciseId && !freyaIsAdded(key)) l,
+    ...logs.where(
+      (l) =>
+          l.exerciseId == exerciseId &&
+          !ids.contains(l.id) &&
+          !added.contains(l.id) &&
+          (sessions.contains(l.sessionId) || !l.date.isBefore(gym.workoutStart)),
+    ),
+  ]..sort((a, b) => a.date.compareTo(b.date));
+}

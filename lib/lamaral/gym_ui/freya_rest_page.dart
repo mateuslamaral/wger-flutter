@@ -277,7 +277,7 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
                 _placed = !hasTargets || !unseen;
                 return TweenAnimationBuilder<double>(
                   tween: Tween(end: math.min(wanted, fullSize)),
-                  duration: MediaQuery.disableAnimationsOf(context) || !placed
+                  duration: MediaQuery.disableAnimationsOf(context) || unseen || !placed
                       ? Duration.zero
                       : const Duration(milliseconds: 250),
                   curve: Curves.easeOut,

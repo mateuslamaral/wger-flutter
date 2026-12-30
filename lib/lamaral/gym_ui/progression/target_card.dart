@@ -179,7 +179,8 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
       return 'As repetições da meta passam de ${_num(goal)} para ${_num(offer.reps!)}.';
     }
     if (offer.reps != null && offer.reps! < offer.doneReps) {
-      return '${_num(offer.reps!)} é o menor número de repetições de hoje com essa carga.';
+      final loaded = (plan.shownWeight ?? 0) != 0;
+      return '${_num(offer.reps!)} é o menor número de repetições de hoje${loaded ? ' com essa carga' : ''}.';
     }
     final done = offer.doneWeight;
     final step = plan.weightRounding;

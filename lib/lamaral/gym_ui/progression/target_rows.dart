@@ -28,6 +28,7 @@ import 'package:wger/features/routines/models/slot_entry.dart';
 import 'package:wger/features/routines/providers/gym_state.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/features/routines/providers/routines_notifier.dart';
+import 'package:wger/features/routines/providers/workout_logs_notifier.dart';
 import 'package:wger/lamaral/gym_ui/progression/block.dart';
 import 'package:wger/lamaral/gym_ui/progression/gym_targets.dart';
 import 'package:wger/lamaral/gym_ui/progression/link.dart';
@@ -106,7 +107,23 @@ final freyaTargetRowsProvider = FutureProvider.autoDispose.family<List<FreyaTarg
     for (final p in round)
       if (gym.progressOf(p.key).done && !freyaIsAdded(p.key)) p.setConfigData!,
   ];
+  // Everything is watched before the first await
+  final logs = {
+    for (final exercise in {for (final s in done) s.exerciseId})
+      exercise:
+          ref
+              .watch(
+                pastExerciseLogsProvider(
+                  routineId: routineId!,
+                  exerciseId: exercise,
+                  distinct: false,
+                ),
+              )
+              .value ??
+          const <Log>[],
+  };
   final progression = ref.watch(freyaProgressionProvider);
+  final added = await ref.watch(freyaAddedLogsProvider.future);
 
   final rows = <FreyaTargetRow>[];
   for (final job in await progression.problemsOf(routineId!)) {
@@ -122,7 +139,7 @@ final freyaTargetRowsProvider = FutureProvider.autoDispose.family<List<FreyaTarg
     if (shown.contains(set.slotEntryId)) {
       continue;
     }
-    final all = freyaSetsToday(gym, set.exerciseId);
+    final all = freyaSetsToday(gym, set.exerciseId, logs[set.exerciseId]!, added: added);
     final last = all.lastIndexWhere((l) => l.slotEntryId == set.slotEntryId);
     final sets = all.sublist(0, last + 1);
     // As the plan has it now, not as the page was made

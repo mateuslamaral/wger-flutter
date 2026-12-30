@@ -294,8 +294,8 @@ void main() {
   });
 
   group('the plan was changed elsewhere meanwhile', () {
-    Future<GymHarness> conflict(WidgetTester t) async {
-      final g = await GymHarness.open(t, _bench());
+    Future<GymHarness> conflict(WidgetTester t, {bool restPages = true}) async {
+      final g = await GymHarness.open(t, _bench(), restPages: restPages);
       g.h.online(false);
       await g.log(8, 62.5);
       await g.tap('Usar 62,5~kg daqui pra frente');
@@ -319,6 +319,15 @@ void main() {
       expect(g.shows(_use), isFalse, reason: 'he just answered that');
       // The next set can be offered again
       await g.skipRest();
+      await g.log(8, 67.5);
+      expect(g.texts, contains('Usar 67,5 kg daqui pra frente'));
+      await g.close();
+    });
+
+    testGym('rest screens off: the next set is offered again', (t) async {
+      final g = await conflict(t, restPages: false);
+      await g.tap('Deixar 65~kg');
+      expect(g.shows(_use), isFalse);
       await g.log(8, 67.5);
       expect(g.texts, contains('Usar 67,5 kg daqui pra frente'));
       await g.close();
@@ -463,7 +472,7 @@ void main() {
     expect(g.logs, hasLength(2));
     expect(g.logs.last.slotEntryId, 1, reason: "it borrows the entry's id");
     expect(g.shows(_use), isFalse);
-    expect([for (final l in freyaSetsToday(g.state, 5)) l.weight], [60]);
+    expect([for (final l in freyaSetsToday(g.state, 5, g.logs)) l.weight], [60]);
     await g.close();
   });
 
@@ -640,38 +649,40 @@ void main() {
     await g.close();
   });
 
-  testGym('the card appears in its place', (t) async {
-    final g = await GymHarness.open(t, _bench(), size: const Size(375, 667));
-    g.h.container.read(gymLogProvider.notifier).setWeight(62.5);
-    await t.pump();
-    await t.tap(find.text('Registrar série'));
-    final button = find.text('Usar 62,5\u00A0kg daqui pra frente');
-    final seen = <double>{};
-    for (var i = 0; i < 60; i++) {
-      await t.pump(const Duration(milliseconds: 16));
-      if (button.evaluate().isNotEmpty &&
-          t
-              .widgetList<Opacity>(find.ancestor(of: button, matching: find.byType(Opacity)))
-              .every((o) => o.opacity == 1)) {
-        seen.add(t.getCenter(button).dy.roundToDouble());
+  for (final size in const [Size(375, 667), Size(393, 852), Size(430, 932)]) {
+    testGym('the card appears in its place on $size', (t) async {
+      final g = await GymHarness.open(t, _bench(), size: size);
+      g.h.container.read(gymLogProvider.notifier).setWeight(62.5);
+      await t.pump();
+      await t.tap(find.text('Registrar série'));
+      final button = find.text('Usar 62,5\u00A0kg daqui pra frente');
+      final seen = <double>{};
+      for (var i = 0; i < 60; i++) {
+        await t.pump(const Duration(milliseconds: 16));
+        if (button.evaluate().isNotEmpty &&
+            t
+                .widgetList<Opacity>(find.ancestor(of: button, matching: find.byType(Opacity)))
+                .every((o) => o.opacity == 1)) {
+          seen.add(t.getCenter(button).dy.roundToDouble());
+        }
       }
-    }
-    expect(seen, hasLength(1));
-    await g.close();
-  });
+      expect(seen, hasLength(1));
+      await g.close();
+    });
 
-  testGym('the number is not the one he just did: the card says why', (t) async {
-    final g = await GymHarness.open(t, _bench());
-    await g.log(9, 60);
-    await g.skipRest();
-    await g.log(11, 60);
-    expect(g.texts, contains('Usar 9 repetições daqui pra frente'));
-    expect(g.texts, contains('9 é o menor número de repetições de hoje com essa carga.'));
-    await g.skipRest();
-    await g.log(8, 63);
-    expect(g.texts, contains('A carga da rotina muda de 2,5 em 2,5 kg.'));
-    await g.close();
-  });
+    testGym('the number is not the one he just did: the card says why', (t) async {
+      final g = await GymHarness.open(t, _bench());
+      await g.log(9, 60);
+      await g.skipRest();
+      await g.log(11, 60);
+      expect(g.texts, contains('Usar 9 repetições daqui pra frente'));
+      expect(g.texts, contains('9 é o menor número de repetições de hoje com essa carga.'));
+      await g.skipRest();
+      await g.log(8, 63);
+      expect(g.texts, contains('A carga da rotina muda de 2,5 em 2,5 kg.'));
+      await g.close();
+    });
+  }
 
   testGym('a rep range is shown whole, and only the load changes', (t) async {
     final g = await GymHarness.open(
@@ -686,14 +697,73 @@ void main() {
     await g.close();
   });
 
-  testGym('a load in another unit than the target stays as it is', (t) async {
+  for (final unit in [1, null]) {
+    testGym('a load in another unit than the target ($unit) stays as it is', (t) async {
+      final g = await GymHarness.open(t, _bench()..entry(1)['weight_unit'] = unit);
+      final form = g.h.container.read(gymLogProvider.notifier);
+      form.editLog(g.draft.copyWith(weightUnitId: 2));
+      g.server.setValue(1, 'weight_configs', 65);
+      unawaited(g.h.load());
+      await g.settle();
+      expect((g.draft.weight, g.draft.weightUnitId, g.draft.weightTarget), (60, 2, 65));
+      await g.close();
+    });
+
+    group('a finished page done once more counts both its sets', () {
+      Future<GymHarness> again(WidgetTester t, List<num> reps, num more) async {
+        final g = await GymHarness.open(t, _bench(sets: 3));
+        for (final r in reps) {
+          await g.log(r, 60);
+          await g.skipRest();
+        }
+        final key = 'log:1:${reps.length}';
+        final gym = g.h.container.read(gymStateProvider.notifier);
+        final page = g.state.pages.expand((p) => p.slotPages).firstWhere((p) => p.key == key);
+        gym.setCurrentPage(page.pageIndex);
+        await g.settle();
+        await g.tap('Adicionar séries');
+        await g.log(more, 60);
+        expect(g.logs, hasLength(reps.length + 1));
+        return g;
+      }
+
+      testGym('the lowest of the day counts', (t) async {
+        final g = await again(t, [8], 11);
+        expect(g.shows(_use), isFalse);
+        await g.close();
+      });
+
+      testGym('after the last planned set, the best planned number of them', (t) async {
+        final g = await again(t, [10, 10, 10], 6);
+        expect(g.texts, contains('Usar 10 repetições daqui pra frente'));
+        await g.close();
+      });
+    });
+  }
+
+  testGym('after a refused change was undone, the next set is offered', (t) async {
     final g = await GymHarness.open(t, _bench());
-    final form = g.h.container.read(gymLogProvider.notifier);
-    form.editLog(g.draft.copyWith(weightUnitId: 2));
-    g.server.setValue(1, 'weight_configs', 65);
-    unawaited(g.h.load());
-    await g.settle();
-    expect((g.draft.weight, g.draft.weightUnitId, g.draft.weightTarget), (60, 2, 65));
+    await g.log(8, 62.5);
+    g.server.beforeWrite = (_, _) => throw WgerHttpException(http.Response('{}', 400));
+    await g.tap('Usar 62,5~kg daqui pra frente');
+    await g.tap('Desfazer');
+    g.server.beforeWrite = null;
+    await g.skipRest();
+    await g.log(8, 65);
+    await g.tap('Usar 65~kg daqui pra frente');
+    expect(g.server.weightOf(1), 65);
+    await g.close();
+  });
+
+  testGym('bodyweight: no word about a load', (t) async {
+    final g = await GymHarness.open(
+      t,
+      FakeWger([entryJson(exercise: 5, weight: null, reps: 8, rest: 90)]),
+    );
+    await g.log(9, null);
+    await g.skipRest();
+    await g.log(11, null);
+    expect(g.texts, contains('9 é o menor número de repetições de hoje.'));
     await g.close();
   });
 }
