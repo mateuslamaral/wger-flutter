@@ -27,6 +27,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:wger/core/exceptions/http_exception.dart';
+import 'package:wger/features/routines/models/log.dart';
 import 'package:wger/features/routines/providers/gym_log_notifier.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/lamaral/gym_ui/progression/gym_targets.dart';
@@ -269,6 +270,46 @@ void main() {
     });
   }
 
+  for (final scale in [1.0, 1.3, 2.0, 3.0]) {
+    testGym('the open history at ${scale}x: an old set with its date, today without', (t) async {
+      final g = await GymHarness.open(t, _bench(), textScale: scale);
+      g.logs.add(
+        Log(
+          id: 'old',
+          exerciseId: 5,
+          routineId: 7,
+          repetitions: 8,
+          weight: 57.5,
+          date: DateTime(2025, 11, 28, 18),
+        ),
+      );
+      await g.log(8, 60);
+      await g.skipRest();
+      final row = find.byIcon(Icons.history_rounded);
+      await t.dragUntilVisible(row, find.byType(ListView).first, const Offset(0, -100));
+      await t.ensureVisible(row);
+      await g.settle();
+      expect(find.bySemanticsLabel(RegExp('Última vez')), findsOne);
+      await t.tap(row);
+      await g.settle();
+      await t.dragUntilVisible(
+        find.byKey(const ValueKey('freya-past-log-old')),
+        find.byType(ListView).first,
+        const Offset(0, -100),
+      );
+      await g.settle();
+      expect(t.takeException(), isNull);
+      final old = find.descendant(
+        of: find.byKey(const ValueKey('freya-past-log-old')),
+        matching: find.textContaining('8\u00A0×\u00A057,5'),
+      );
+      expect(t.getSize(old).width, greaterThan(60));
+      expect(find.text('em 28 de novembro de 2025'), findsOneWidget);
+      expect(find.text('hoje'), findsNothing);
+      await g.close();
+    });
+  }
+
   testGym('large text: what is cut at the bottom fades out, until he scrolls there', (t) async {
     final g = await GymHarness.open(t, _bench(), size: const Size(375, 667), textScale: 2);
     await g.log(8, 62.5);
@@ -453,6 +494,55 @@ void main() {
       expect(g.texts, contains('8 × 60 kg'));
       await g.skipRest();
       expect(g.draft.weightTarget, 60);
+      await g.close();
+    });
+
+    testGym('undone and taken again offline: what waits behind the conflict shows nowhere', (
+      t,
+    ) async {
+      final g = await GymHarness.open(t, _bench());
+      await g.log(8, 62.5);
+      await g.tap('Subir meta para  62,5~kg');
+      expect(g.server.weightOf(1), 62.5);
+      g.h.online(false);
+      await g.undo();
+      await g.tap('Subir meta para  62,5~kg');
+      g.server.setValue(1, 'weight_configs', 70);
+      var reads = 0;
+      g.server.duringRead = () async {
+        if (++reads > 1) {
+          throw http.ClientException('gone again');
+        }
+      };
+      g.h.online(true);
+      await g.settle();
+      expect(g.texts, contains('A meta mudou em outro lugar'));
+      expect(g.texts, contains('8 × 70 kg'));
+      expect(g.shows('62,5 kg'), isFalse);
+      expect(find.byTooltip('Desfazer'), findsNothing, reason: 'nothing was saved');
+      await t.pump(const Duration(seconds: 30)); // the app's own retries
+      await g.close();
+    });
+
+    testGym('an undo that met another number: the reload fails, that number shows', (t) async {
+      final g = await GymHarness.open(t, _bench());
+      await g.log(8, 62.5);
+      await g.tap('Subir meta para  62,5~kg');
+      g.h.online(false);
+      await g.undo();
+      expect(g.texts, contains('8 × 60 kg'));
+      g.server.setValue(1, 'weight_configs', 70);
+      var reads = 0;
+      g.server.duringRead = () async {
+        if (++reads > 1) {
+          throw http.ClientException('gone again');
+        }
+      };
+      g.h.online(true);
+      await g.settle();
+      expect(g.texts, contains('8 × 70 kg'));
+      expect(g.texts, isNot(contains('8 × 60 kg')));
+      await t.pump(const Duration(seconds: 30)); // the app's own retries
       await g.close();
     });
 
@@ -842,6 +932,7 @@ void main() {
     await g.skipRest();
     await g.log(8, 63);
     expect(g.texts, contains('de 2,5 em 2,5 kg'));
+    expect(find.bySemanticsLabel(RegExp(r'Agora é .*\. de 2,5 em 2,5.kg\.$')), findsOne);
     await g.close();
   });
 

@@ -197,12 +197,23 @@ void main() {
       final page = gym().state.pages.firstWhere((p) => p.type == PageType.set);
       gym().addExerciseAfterPage(page.key, newExercise: getTestExercises()[4]);
       await tester.pumpAndSettle();
+      expect(find.text('4\u00A0séries'), findsOneWidget, reason: 'nothing else to say');
       expect(
         find.bySemanticsLabel(
           RegExp('^${getTestExercises()[4].getTranslation('pt').name}\n4.séries'),
         ),
         findsOneWidget,
       );
+    });
+
+    at('all sets alike and more allowed: the range stays, the diamonds show the least', (
+      tester,
+    ) async {
+      final routine = getTestRoutine();
+      final plan = routine.dayData.first.slots.first;
+      plan.setConfigs = [plan.setConfigs.first.copyWith(nrOfSets: 3, maxNrOfSets: 5)];
+      await open(tester, routine: routine);
+      expect(find.textContaining(RegExp('3–5.séries')), findsOneWidget);
     });
 
     at('an exercise added or swapped during the workout is listed and counted', (tester) async {

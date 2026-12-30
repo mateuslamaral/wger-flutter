@@ -73,10 +73,17 @@ class FreyaProgressionLink extends Notifier<ProgressionOverlay> {
   });
 
   /// Hook H14: lays the waiting targets over [routine]. Safe to repeat: a number is only replaced where the plan still
-  /// has the old one. A change that met another number on the server waits for his answer: the server's plan shows.
+  /// has the old one. A change that met another number on the server waits for his answer, and so do those behind it: the
+  /// server's plan shows.
   void layOver(Routine routine) => _guarded(() {
-    for (final job in [...state.reverts, ...state.jobs]) {
-      if (job.routineId == routine.id && !job.inConflict) {
+    for (final job in state.reverts.where((j) => j.routineId == routine.id)) {
+      _layOver(routine, job);
+    }
+    final held = <int>{};
+    for (final job in state.jobs.where((j) => j.routineId == routine.id)) {
+      if (job.inConflict) {
+        held.add(job.entryId);
+      } else if (!held.contains(job.entryId)) {
         _layOver(routine, job);
       }
     }

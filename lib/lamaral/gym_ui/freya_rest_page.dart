@@ -339,7 +339,7 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
   }
 }
 
-/// "—— de 2:00 ——": the planned rest under the countdown, between two short rules.
+/// "—— Descanso ——" under the time of a rest that has no planned length, between two short rules.
 class _RuledCaption extends StatelessWidget {
   const _RuledCaption(this.text);
 

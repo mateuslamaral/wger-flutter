@@ -345,6 +345,10 @@ class FreyaProgression {
     final done = sets.last;
     final entries = freyaPlanEntriesFor(routine, done, added: added);
     final ids = {for (final e in entries) e.id};
+    // What waits behind a conflict isn't the target: that one is asked first
+    if (_data.jobs.any((j) => ids.contains(j.entryId) && j.inConflict)) {
+      return null;
+    }
     final count = sets
         .where((s) => ids.contains(s.slotEntryId) && s.exerciseId == done.exerciseId)
         .length;
@@ -609,8 +613,9 @@ class FreyaProgression {
         _anyTooNew(_blocksOf(changeId))) {
       return false;
     }
-    // His number shows again
-    _reverts.removeWhere((r) => jobs.any((j) => j.sameWork(r)));
+    // His number shows again, and those waiting behind it
+    final shown = [for (final j in jobs) ..._data.jobsOf(j.entryId)];
+    _reverts.removeWhere((r) => shown.any((j) => j.sameWork(r)));
     var data = _data;
     for (final job in jobs) {
       final block = data.blockOf(job.entryId, job.exerciseId);
@@ -961,15 +966,19 @@ class FreyaProgression {
     if (job.rows.isNotEmpty) {
       job = job.copyWith(rows: [for (final r in job.rows) _checked(r, entry)]);
       if (job.inConflict) {
-        // The routine in memory still shows the target that wasn't saved, and the reload can fail
-        _reverts.add(
-          job.copyWith(
-            rows: [
-              for (final r in job.rows)
-                if (r.state != RowState.sent) r.toPlan(),
-            ],
-          ),
-        );
+        // The routine in memory still shows this target and those waiting behind it, and the reload can fail: back one
+        // by one, the newest first
+        final waiting = _data.jobsOf(job.entryId).skipWhile((j) => !j.sameWork(job)).skip(1);
+        for (final j in [...waiting.toList().reversed, job]) {
+          _reverts.add(
+            j.copyWith(
+              rows: [
+                for (final r in j.rows)
+                  if (r.state != RowState.sent) r.toPlan(),
+              ],
+            ),
+          );
+        }
       }
       await _set(_data.withJob(job));
       if (job.inConflict) {

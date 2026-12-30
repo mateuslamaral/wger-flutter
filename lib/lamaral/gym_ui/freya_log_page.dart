@@ -226,7 +226,7 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
                     TextButton.icon(
                       onPressed: () => ref.read(gymStateProvider.notifier).startNewEntry(),
                       icon: const Icon(Icons.add_rounded),
-                      label: Text(i18n.set),
+                      label: Text(i18n.set, semanticsLabel: i18n.addSet),
                     ),
                 ],
               ),
@@ -493,13 +493,20 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
               Divider(indent: 16, color: c.separator),
               ListTile(
                 key: ValueKey('freya-past-log-${l.id}'),
-                title: Text(_logText(context, l)),
-                trailing: DateUtils.isSameDay(l.date, clock.now())
-                    ? null
-                    : Text(
+                // Side by side while there is room, else the date below
+                title: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 12,
+                  children: [
+                    Text(_logText(context, l)),
+                    if (!DateUtils.isSameDay(l.date, clock.now()))
+                      Text(
                         freyaAgo(context, l.date),
                         style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
                       ),
+                  ],
+                ),
                 onTap: () {
                   ref.read(gymLogProvider.notifier).copyValuesFrom(l);
                   ScaffoldMessenger.of(context).hideCurrentSnackBar();

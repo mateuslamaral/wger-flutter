@@ -90,7 +90,7 @@ class ProgressionRow {
     newValue: oldValue,
   );
 
-  /// From the number that wasn't saved back to the plan's: the one found there, or the last one known.
+  /// From the number that wasn't saved back to the plan's: the one found there, or the one before it.
   ProgressionRow toPlan() => ProgressionRow(
     field: field,
     configId: configId,

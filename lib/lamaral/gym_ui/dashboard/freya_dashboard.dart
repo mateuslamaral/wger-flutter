@@ -147,7 +147,6 @@ class _FreyaDashboardState extends ConsumerState<FreyaDashboard> {
   );
 }
 
-/// "Hoje", the date, and upstream's own sync and settings buttons.
 /// What the cloud button in the header is called: [label], or in Portuguese, which upstream doesn't have yet.
 String freyaSyncName(BuildContext context, String label) {
   if (Localizations.localeOf(context).languageCode != 'pt') {
@@ -166,6 +165,7 @@ String freyaSyncName(BuildContext context, String label) {
       label;
 }
 
+/// "Hoje", the date, and upstream's own sync and settings buttons.
 class _Header extends ConsumerWidget {
   const _Header();
 

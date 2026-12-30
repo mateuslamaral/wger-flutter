@@ -25,6 +25,7 @@ import 'package:wger/core/settings_dashboard_widgets_screen.dart';
 import 'package:wger/core/widgets/dashboard/calendar.dart';
 import 'package:wger/features/nutrition/providers/nutrition_notifier.dart';
 import 'package:wger/features/routines/models/session.dart';
+import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/lamaral/gym_ui/dashboard/freya_dashboard.dart';
 import 'package:wger/lamaral/gym_ui/dashboard/freya_metric_cards.dart';
 import 'package:wger/lamaral/gym_ui/dashboard/freya_today_card.dart';
@@ -119,6 +120,7 @@ void main() {
       await onClock(tester, (moveTo) async {
         expect(find.text('1.448 /\u00A02.400\u00A0kcal'), findsOneWidget);
         expect(find.text('ontem'), findsNothing);
+        expect(find.text('hoje'), findsNothing, reason: 'the page is about today');
         moveTo(dashNow.add(const Duration(days: 1)));
         if (how == 'resumed') {
           await resume(tester);
@@ -227,6 +229,32 @@ void main() {
     );
     semantics.dispose();
     await expectTouchable(tester, reason: 'the list of workouts');
+  });
+
+  testDash('the cloud button has a Portuguese name in every state', (tester) async {
+    await pumpDash(tester);
+    final context = tester.element(find.byType(FreyaDashboard));
+    final i = AppLocalizations.of(context);
+    expect(
+      [
+        i.syncStatusConnected,
+        i.syncStatusConnecting,
+        i.syncStatusDisconnected,
+        i.syncStatusUploading,
+        i.syncStatusDownloading,
+        i.syncStatusSyncing,
+        i.syncStatusError,
+      ].map((l) => freyaSyncName(context, l)),
+      [
+        'Sincronizado',
+        'Conectando',
+        'Sem conexão',
+        'Enviando',
+        'Recebendo',
+        'Sincronizando',
+        'Erro de sincronização',
+      ],
+    );
   });
 
   testDash('what is only a number on screen is a sentence for VoiceOver', (tester) async {

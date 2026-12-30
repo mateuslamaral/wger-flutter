@@ -548,6 +548,7 @@ class _FreyaScrollMoreState extends State<FreyaScrollMore> {
           setState(() => _more = more);
         }
       });
+      WidgetsBinding.instance.scheduleFrame();
     }
     return false;
   }

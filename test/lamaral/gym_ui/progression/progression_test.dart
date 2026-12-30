@@ -614,6 +614,33 @@ void main() {
       expect(h.shown(1), (12, 50));
     });
 
+    for (final reload in [true, false]) {
+      test('more repetitions waiting behind the load: neither shows (reload: $reload)', () async {
+        final h = await start(withStart());
+        h.online(false);
+        final a = await earlier(() => h.take([set(12, 42.5)]));
+        await h.take([set(13, 42.5, session: 's2')], session: 's2');
+        expect(h.shown(1), (13, 42.5));
+        h.server.setValue(1, 'weight_configs', 50);
+        var reads = 0;
+        h.server.duringRead = () async {
+          if (!reload && ++reads > 1) {
+            throw http.ClientException('gone again');
+          }
+        };
+        h.online(true);
+        await h.settle();
+        expect(h.server.writes, isEmpty);
+        expect(h.shown(1), (12, 50));
+        h.server.duringRead = null;
+        await h.progression.dismissConflict(a);
+        await h.progression.send(); // after the reload that is still being tried
+        await h.settle();
+        expect((h.server.repsOf(1), h.server.weightOf(1)), (13, 50), reason: 'its own change');
+        expect(h.shown(1), (13, 50));
+      });
+    }
+
     test('dismissed: the other number stays', () async {
       final (h, id) = await conflict();
       await h.progression.dismissConflict(id);

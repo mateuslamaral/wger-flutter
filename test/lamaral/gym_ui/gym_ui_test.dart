@@ -314,7 +314,7 @@ void main() {
         final reps = container().read(gymLogProvider)!.repetitions!;
         await tester.tap(find.text('Registrar'));
         await tester.pumpAndSettle();
-        await tester.pump(const Duration(seconds: 5)); // the snackbar leaves
+        expect(find.byType(SnackBar), findsNothing, reason: 'the diamonds show it');
         await tester.pumpAndSettle();
         expect(find.byType(FreyaRestPage), findsOneWidget);
 
@@ -324,8 +324,10 @@ void main() {
         expect(find.text('Registrar'), findsNothing);
         await tester.tap(find.bySemanticsLabel('Aumentar Repetições'));
         await tester.pump();
+        expect(find.bySemanticsLabel('Adicionar séries'), findsOneWidget);
         await tester.tap(find.text('Salvar'));
         await tester.pumpAndSettle();
+        expect(find.byType(SnackBar), findsOneWidget, reason: 'an edit leaves no other trace');
 
         final updated = verify(logRepo.updateLocalDrift(captureAny)).captured.single as Log;
         expect(updated.id, 'saved-1');

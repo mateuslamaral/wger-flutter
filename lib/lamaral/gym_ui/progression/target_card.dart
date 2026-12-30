@@ -213,15 +213,16 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
         ? !offer.heavier && offer.weight != plan.shownWeight
         : (offer.reps ?? 0) < (plan.shownReps ?? 0);
     final verb = down ? 'Baixar' : 'Subir';
+    final note = _note(row);
     return _line(
       icon: down ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded,
       iconColor: FreyaColors.of(context).accentBright,
       above: many ? _name(row) : null,
       text: _goalText('$verb meta para', next),
-      below: [if (_load(row) case final load?) 'só a $load', ?_note(row)].join(' · '),
+      below: [if (_load(row) case final load?) 'só a $load', ?note].join(' · '),
       label:
           '$verb meta de ${_name(row)}${row.dropNr == null ? '' : ', ${_load(row)},'} para $next, nas próximas séries e treinos. '
-          'Agora é ${_goal(row, plan.shownReps, plan.shownWeight)}.',
+          'Agora é ${_goal(row, plan.shownReps, plan.shownWeight)}.${note == null ? '' : ' $note.'}',
       onTap: _busy
           ? null
           : () => _run((p) async {

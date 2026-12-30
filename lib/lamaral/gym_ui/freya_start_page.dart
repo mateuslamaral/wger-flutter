@@ -123,6 +123,7 @@ class FreyaStartPage extends ConsumerWidget {
                       style: text.titleMedium,
                     ),
                   ),
+                  const SizedBox(height: 12),
                 ],
                 FreyaFacts([
                   freyaCount(sets.length, 'série', 'séries'),
@@ -292,7 +293,13 @@ class _ExerciseRow extends StatelessWidget {
         for (final line in lines.values)
           Padding(
             padding: const EdgeInsets.only(top: 2),
-            child: _plan(context, line, count(line), bare: showDots && lines.length == 1),
+            child: _plan(
+              context,
+              line,
+              count(line),
+              // The diamonds are the planned sets only
+              bare: showDots && lines.length == 1 && line.every((s) => (optional[s.key] ?? 0) == 0),
+            ),
           ),
         if (doneCount > 0 && !showDots)
           Padding(
@@ -326,19 +333,22 @@ class _ExerciseRow extends StatelessWidget {
   }
 }
 
-/// The plan of [line], the rest behind a stopwatch; [bare] without the number of sets, which the diamonds show.
+/// The plan of [line], the rest behind a stopwatch; [bare] without the number of sets, which the diamonds show, unless
+/// there is nothing else to say.
 Widget _plan(BuildContext context, List<SlotPageEntry> line, String count, {required bool bare}) {
   final c = FreyaColors.of(context);
   final s = line.first.setConfigData!;
   final plan = freyaPlanText(context, s, withRest: false);
   final full = freyaPlanText(context, s);
   final rest = s.restTime;
+  final rests = rest != null && rest > 0;
+  final shown = [if (!bare || plan.isEmpty && !rests) count, if (plan.isNotEmpty) plan].join(' · ');
   return Text.rich(
     TextSpan(
       children: [
-        TextSpan(text: [if (!bare) count, if (plan.isNotEmpty) plan].join(' · ')),
-        if (rest != null && rest > 0) ...[
-          const TextSpan(text: '   '),
+        TextSpan(text: shown),
+        if (rests) ...[
+          if (shown.isNotEmpty) const TextSpan(text: '   '),
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
             child: Icon(Icons.timer_outlined, size: 17, color: c.secondaryLabel),
