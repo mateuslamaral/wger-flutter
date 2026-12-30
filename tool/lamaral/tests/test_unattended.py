@@ -49,6 +49,27 @@ def fill(folder: Path, fields=None) -> None:
         os.chmod(p, 0o600)
 
 
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+
+def review_text(for_commit: str, **change) -> str:
+    """A complete review record (roles only, as on the public fork); change={key: value or None to leave it out}."""
+    rec = {"commit": for_commit, "author": "coding session"}
+    for area, ok in unattended.REVIEW_AREAS.items():
+        rec.update({area: ok, f"{area}.by": "independent reviewer", f"{area}.note": f"{area} checked, no findings"})
+    rec["security.by"] = "security reviewer"
+    rec.update(change)
+    return "".join(f"{k}={v}\n" for k, v in rec.items() if v is not None)
+
+
+def write_review(folder: Path, for_commit: str, mode=0o600, **change) -> Path:
+    folder.mkdir(exist_ok=True)
+    p = folder / f"{for_commit}.review"
+    p.write_text(review_text(for_commit, **change))
+    os.chmod(p, mode)
+    return p
+
+
 def tree_hash(folder: Path) -> dict:
     return {p.name: (hashlib.sha256(p.read_bytes()).hexdigest(), stat.S_IMODE(p.lstat().st_mode))
             for p in sorted(folder.iterdir())}
@@ -162,6 +183,76 @@ class BuildNumber(unittest.TestCase):
             nb("20261230", ["2026123101"])
         with self.assertRaisesRegex(ValueError, "no build number left"):
             nb("20261230", ["2026123099"])
+
+
+class Review(Tmp):
+    """The review record a real unattended release needs (unattended.py review)."""
+
+    def problems(self, commit=COMMIT, checkout=None):
+        return "\n".join(unattended.check_review(self.t / "reviews", commit, UID, checkout)[0])
+
+    def test_complete_record_passes(self):
+        write_review(self.t / "reviews", COMMIT)
+        problems, summary = unattended.check_review(self.t / "reviews", COMMIT, UID)
+        self.assertEqual(problems, [])
+        self.assertIn("review record OK for 01234567", summary)
+        self.assertIn("independent reviewer, security reviewer", summary)
+
+    def test_missing(self):
+        self.assertIn("does not exist", self.problems())
+
+    def test_incomplete(self):
+        for key in ("goals", "requirements.by", "ui.note", "usability", "security", "security.by", "author", "commit"):
+            with self.subTest(key=key):
+                write_review(self.t / "reviews", COMMIT, **{key: None})
+                self.assertIn("missing", self.problems())
+
+    def test_failed_or_pending(self):
+        for key, value in (("goals", "partly"), ("requirements", "not met"), ("ui", "failed"),
+                           ("usability", "pending"), ("security", "Passed")):
+            with self.subTest(key=key, value=value):
+                write_review(self.t / "reviews", COMMIT, **{key: value})
+                self.assertIn(f"{key} is '{value}'", self.problems())
+
+    def test_reviewer_is_the_author(self):
+        for by in ("coding session", "Coding-Session", "CODING SESSION"):
+            with self.subTest(by=by):
+                write_review(self.t / "reviews", COMMIT, **{"ui.by": by})
+                self.assertIn("ui was reviewed by the author", self.problems())
+
+    def test_another_commit(self):
+        other = "f" * 40
+        write_review(self.t / "reviews", COMMIT, commit=other)          # right file name, wrong commit inside
+        self.assertIn("for another commit", self.problems())
+        write_review(self.t / "reviews", other)                         # a record only for another commit
+        self.assertIn("does not exist", self.problems("e" * 40))
+        self.assertIn("not a full commit hash", self.problems(COMMIT[:8]))
+
+    def test_file_rules(self):
+        write_review(self.t / "reviews", COMMIT, mode=0o644)
+        self.assertIn("expected 600", self.problems())
+        real = write_review(self.t / "elsewhere", COMMIT)
+        (self.t / "reviews" / f"{COMMIT}.review").unlink()
+        (self.t / "reviews" / f"{COMMIT}.review").symlink_to(real)
+        self.assertIn("not a regular file", self.problems())
+        write_review(self.t / "reviews2", COMMIT, **{"x.note": "y"})
+        self.assertIn("unknown key", "\n".join(unattended.check_review(self.t / "reviews2", COMMIT, UID)[0]))
+
+    def test_inside_the_checkout_refused(self):
+        write_review(self.t / "reviews", COMMIT)
+        self.assertIn("inside the checkout", self.problems(checkout=self.t))
+        self.assertEqual(self.problems(checkout=self.t / "repo"), "")
+
+    def test_cli(self):
+        write_review(self.t / "reviews", COMMIT, ui="failed")
+        r = subprocess.run([sys.executable, str(LAMARAL / "unattended.py"), "review", str(self.t / "reviews"), COMMIT],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("ui is 'failed'", r.stderr)
+        write_review(self.t / "reviews", COMMIT)
+        r = subprocess.run([sys.executable, str(LAMARAL / "unattended.py"), "review", str(self.t / "reviews"), COMMIT],
+                           capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
 
 
 class PowerLid(unittest.TestCase):
@@ -608,6 +699,7 @@ class Release(Tmp):
         os.chmod(self.conf, 0o600)
         self.caff = self.t / "caff.log"
         self.addCleanup(self.kill_caffeinate)
+        self.review()          # a complete record for HEAD, so the later unattended checks can be reached
 
     def kill_caffeinate(self):
         if self.caff.exists():
@@ -739,17 +831,80 @@ class Release(Tmp):
         self.assertIn("git push --dry-run", r.stderr)
         self.assertIn("FAILED at step 'unattended-checks'", self.status())
 
+    def head(self) -> str:
+        return self.git("rev-parse", "HEAD").stdout.strip()
+
+    def review(self, for_commit=None, **change) -> Path:
+        return write_review(self.t / "reviews", for_commit or self.head(), **change)
+
     def test_checks_pass_then_build_number_and_caffeinate(self):
-        """All unattended checks pass; the run stops later only at the stand-in xcrun (no altool). Build number
-        2026…: the next free one; caffeinate ran in the background with -w on the release's own pid."""
+        """All unattended checks pass, the review record (setUp) included; the run stops later only at the stand-in
+        xcrun (no altool). Build number 2026…: the next free one; caffeinate ran in the background with -w on the
+        release's own pid."""
         r = self.release("--unattended")
         self.assertIn("unattended: build number 20", r.stdout)
+        self.assertIn("review record OK for", r.stdout)
         self.assertNotIn("unattended-checks", self.status())
+        self.assertNotIn("'review'", self.status())
         self.assertIn("FAILED at step 'preconditions'", self.status())
         line = self.caff.read_text().split()
         self.assertEqual(line[1:4], ["-i", "-s", "-w"])
         self.assertTrue(line[4].isdigit())
         self.assertLess(r.elapsed, 15)                 # caffeinate (20 s) did not hold the release up
+
+    def test_real_release_refused_without_a_complete_record(self):
+        """Missing, incomplete, failed, reviewed by the author, or for another commit: a real unattended release stops
+        at step 'review', before the Mac checks and before anything is built."""
+        other = self.git("rev-parse", "HEAD~1").stdout.strip()
+        cases = (("missing", {}, "does not exist"),
+                 ("incomplete", {"security.by": None}, "security.by (who reviewed) is missing"),
+                 ("failed", {"usability": "failed"}, "usability is 'failed'"),
+                 ("author", {"goals.by": "coding session"}, "reviewed by the author"),
+                 ("other commit", {"commit": other}, "for another commit"))
+        for name, change, want in cases:
+            with self.subTest(name):
+                shutil.rmtree(self.t / "reviews", ignore_errors=True)
+                if name != "missing":
+                    self.review(**change)
+                r = self.release("--unattended", FAKE_POWER="Battery Power")
+                self.assertEqual(r.returncode, 1)
+                self.assertIn(want, r.stderr)
+                self.assertIn("no complete review record", r.stderr)
+                self.assertIn("FAILED at step 'review'", self.status())
+                self.assertNotIn("not on AC power", r.stderr)      # stopped before the Mac checks
+        shutil.rmtree(self.t / "reviews")
+        self.review(for_commit=other)                               # a good record, but for the parent commit
+        self.assertIn("FAILED at step 'review'", (self.release("--unattended"), self.status())[1])
+
+    def test_dry_run_goes_on_without_a_record(self):
+        shutil.rmtree(self.t / "reviews")
+        r = self.release("--unattended", "--dry-run")
+        self.assertIn("does not exist", r.stderr)
+        self.assertIn("a real release of", r.stdout)
+        self.assertIn("would be refused at step 'review'", r.stdout)
+        self.assertIn("FAILED at step 'preconditions'", self.status())   # went on to the stand-in xcrun
+
+    def test_check_signing_says_a_release_would_be_refused(self):
+        shutil.rmtree(self.t / "reviews")
+        r = self.release("--check-signing")
+        self.assertIn("would be refused at step 'review'", r.stdout)
+        self.assertIn("the signing check goes on", r.stdout)
+        self.assertNotIn("'review'", self.status())
+        self.review()
+        r = self.release("--check-signing")
+        self.assertIn("review record OK for", r.stdout)
+        self.assertNotIn("would be refused", r.stdout)
+
+    def test_behind_is_not_called_diverged(self):
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "merged on GitHub")
+        self.git("push", "-q", "origin", "lamaral")
+        self.git("reset", "-q", "--hard", "HEAD~1")
+        r = self.release("--unattended")
+        self.assertIn("HEAD is behind origin/lamaral by 1 commit(s)", r.stderr)
+        self.assertNotIn("diverged", r.stderr)
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "local")
+        r = self.release("--unattended")
+        self.assertIn("have diverged", r.stderr)
 
     def push_fn(self) -> str:
         src = (self.repo / "tool" / "lamaral" / "release.sh").read_text()
