@@ -38,6 +38,7 @@ import 'package:powersync/powersync.dart' as ps;
 import 'package:wger/core/app_settings_notifier.dart';
 import 'package:wger/core/consts.dart';
 import 'package:wger/core/json.dart';
+import 'package:wger/core/keys.dart';
 import 'package:wger/core/network/auth_notifier.dart';
 import 'package:wger/core/shared_preferences.dart';
 import 'package:wger/database/powersync/database.dart';
@@ -52,6 +53,9 @@ import 'package:wger/features/routines/providers/gym_state.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/features/routines/providers/workout_logs_repository.dart';
 import 'package:wger/features/routines/providers/workout_session_repository.dart';
+import 'package:wger/features/routines/screens/gym_mode.dart';
+import 'package:wger/lamaral/gym_ui/dashboard/freya_stored_workout.dart';
+import 'package:wger/lamaral/gym_ui/freya_end_page.dart';
 import 'package:wger/lamaral/strings.dart';
 import 'package:wger/lamaral/watch/channel.dart';
 import 'package:wger/lamaral/watch/commands.dart';
@@ -262,6 +266,54 @@ Future<String?> freyaOpenWorkoutSession(
           .getSingleOrNull();
   return open?.id;
 }
+
+/// Leaves gym mode as its end page does: the gym screen is popped, with anything shown above it. Only while gym mode
+/// shows (the navigator can't be asked whether a route is there; without one this pops down to the first route).
+void freyaLeaveGymMode(NavigatorState? nav) {
+  if (nav == null) {
+    return;
+  }
+  var gymPopped = false;
+  nav.popUntil((route) {
+    if (gymPopped || route.isFirst) {
+      return true;
+    }
+    gymPopped = route.settings.name == GymModeScreen.routeName;
+    return false;
+  });
+}
+
+/// The watch ended the workout but a set was logged on the phone after that: asks whether to end it here too.
+void freyaAskEndHere(
+  ScaffoldMessengerState? messenger, {
+  required bool pt,
+  required VoidCallback onEnd,
+}) {
+  messenger?.showSnackBar(
+    SnackBar(
+      key: const ValueKey('freya-watch-ended'),
+      content: Text(watchEndedAskHere(pt)),
+      duration: const Duration(minutes: 1),
+      persist: false,
+      action: SnackBarAction(label: watchEndHere(pt), onPressed: onEnd),
+    ),
+  );
+}
+
+/// What the watch's end does outside gym state: leave gym mode, and ask on the phone ([freyaAskEndHere] with the
+/// language and what the tap does). The app's global navigator and messenger; tests replace them.
+typedef FreyaLinkUi = ({
+  void Function() leaveGymMode,
+  void Function(bool pt, VoidCallback onEnd) askToEnd,
+});
+
+final freyaLinkUiProvider = Provider<FreyaLinkUi>(
+  (ref) => (
+    leaveGymMode: () => freyaLeaveGymMode(navigatorKey.currentState),
+    askToEnd: (pt, onEnd) =>
+        freyaAskEndHere(scaffoldMessengerKey.currentState, pt: pt, onEnd: onEnd),
+  ),
+);
 
 /// The signed-in account (its owner tag, null when signed out), whether it turned on `Usar o Apple Watch`, and
 /// whether the app is known to be signed out (not just still loading the login).
@@ -825,6 +877,8 @@ class FreyaGymLink implements WatchLinkGym {
     }
     _resend?.cancel();
     _lastLive = null;
+    // The same session opening again (same state) sends its live again.
+    _lastLiveContent = null;
     _ref.read(freyaLinkQueueProvider.notifier).set(null);
     _channel.onLinkMessage(null);
     _setStatus(FreyaLinkState.off);
@@ -1032,6 +1086,87 @@ class FreyaGymLink implements WatchLinkGym {
   /// Gym mode has no pause of its own: the watch's pause stays on the watch.
   @override
   void setPaused(bool paused) {}
+
+  /// A set of this workout whose row is dated after [at]: the watch logs are dated by their own taps, before the
+  /// watch's end, so only a set logged on the phone afterwards counts.
+  @override
+  bool phoneLoggedAfter(DateTime at) =>
+      _state.progress.values.any((p) => p.done && (p.loggedEntry?.date.isAfter(at) ?? false));
+
+  /// As the end page's Salvar (freya_end_page.dart, `_save` and `_finish`): the workout session (created when it
+  /// isn't stored yet) gets the end page's edits and ends at [at]; the workout counts as ended, gym state and the
+  /// edits are cleared and gym mode closes. Clearing gym mode while it shows ends the link with `end` (save: true).
+  @override
+  Future<void> endWorkout(String sessionId, DateTime at) async {
+    final open = _session;
+    final s = _state;
+    if ((open != null && open.id != sessionId) || !s.isInitialized) {
+      return; // another workout, or none
+    }
+    final db = _ref.read(driftPowerSyncDatabase);
+    final row = await (db.select(
+      db.workoutSessionTable,
+    )..where((t) => t.id.equals(sessionId))).getSingleOrNull();
+    final base =
+        row ??
+        WorkoutSession(
+          id: sessionId,
+          routineId: s.routine.id,
+          dayId: s.dayId,
+          datetimeStart: s.workoutStart,
+        );
+    final done = s.progress.values.where((p) => p.done).length;
+    final edited = _ref
+        .read(freyaEndEditsProvider.notifier)
+        .of(s.workoutStart)
+        .validFor(base, done)
+        .applyTo(base, at);
+    final draft = edited.copyWith(
+      // Never before its start (the two devices' clocks may differ a little).
+      datetimeEnd: at.isBefore(edited.datetimeStart) ? edited.datetimeStart : at,
+    );
+    final sessions = _ref.read(workoutSessionRepositoryProvider);
+    await (row == null ? sessions.addLocalDrift(draft) : sessions.editLocalDrift(draft));
+    if (!_ref.mounted || !_state.isInitialized || _state.workoutStart != s.workoutStart) {
+      return; // gym mode moved on meanwhile
+    }
+    final loggedIn = s.progress.values
+        .where((p) => p.done)
+        .map((p) => p.loggedEntry?.sessionId)
+        .nonNulls;
+    unawaited(
+      _ref
+          .read(freyaEndedWorkoutsProvider.notifier)
+          .add({...loggedIn, sessionId})
+          .catchError((Object e) => _logger.warning('ended workout not noted (${e.runtimeType})')),
+    );
+    final shown = _ref.read(gymModeVisibleProvider);
+    _gym.clear();
+    _ref.read(freyaEndEditsProvider.notifier).clear();
+    if (shown) {
+      _ref.read(freyaLinkUiProvider).leaveGymMode();
+    }
+  }
+
+  @override
+  void askToEnd(String sessionId) => _ref
+      .read(freyaLinkUiProvider)
+      .askToEnd(
+        freyaIsPt(Locale(_language)),
+        () => unawaited(_endHere(sessionId)),
+      );
+
+  /// "Encerrar" on the phone: the workout ends now, if it is still the one the watch ended.
+  Future<void> _endHere(String sessionId) async {
+    if (_session?.id != sessionId) {
+      return;
+    }
+    try {
+      await endWorkout(sessionId, clock.now());
+    } catch (e) {
+      _logger.warning('workout not ended (${e.runtimeType})');
+    }
+  }
 
   /// As after the phone's own tap: the page is done with that row, the rest after it starts when the set was logged
   /// on the watch, and gym mode moves on when it shows that set.

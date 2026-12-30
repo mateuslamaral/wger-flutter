@@ -48,6 +48,11 @@ struct LinkTests {
       check(pause.paused == true, "pause names its target")
       guard case .cmd(let endCmd) = try LinkMessage.parse(fixture("link_cmd_end")) else { return }
       check(endCmd.saveToHealth == true, "end carries the Health choice")
+      guard case .cmd(let watchEnd) = try LinkMessage.parse(fixture("link_cmd_end_watch")) else {
+        return check(false, "the watch's end (Together)")
+      }
+      check(watchEnd.at == 1_797_510_000_000 && watchEnd.saveToHealth == nil && watchEnd.seq == 11,
+            "the watch's end carries the tap, no Health choice")
     }
 
     run("watch rejects the kinds it never receives: idle, and the Together-only select") {
@@ -76,6 +81,7 @@ struct LinkTests {
         ("link_cmd_add_rest", LinkCommand(op: .addRest, owner: owner, sessionId: sid, seq: 7, rest: 1_797_509_250_123)),
         ("link_cmd_select", LinkCommand(op: .select, owner: owner, sessionId: sid, seq: nil, setKey: "103:1")),
         ("link_cmd_pause", LinkCommand(op: .pause, owner: owner, sessionId: sid, seq: 9, paused: true)),
+        ("link_cmd_end_watch", LinkCommand(op: .end, owner: owner, sessionId: sid, seq: 11, at: 1_797_510_000_000)),
       ]
       for (name, c) in cmds { check(try encoded(.cmd(c)) == jsonObject(fixture(name)), name) }
       check(try LinkMessage.live(live).message.keys.sorted() == ["freya"], "one string under the freya key")
@@ -126,6 +132,7 @@ struct LinkTests {
       check(linkRejects("link_cmd_pause") { $0["paused"] = NSNull() }, "pause without its target")
       check(linkRejects("link_cmd_end") { $0["saveToHealth"] = NSNull() }, "end without the Health choice")
       check(linkRejects("link_cmd_end") { $0["paused"] = false }, "end with a pause target")
+      check(linkRejects("link_cmd_end_watch") { $0["saveToHealth"] = true }, "an end with both the tap and a Health choice")
       check(linkRejects("link_end") { $0["endedAt"] = "2026-12-17T12:48:00Z" }, "end date without ms")
       check(linkRejects("link_end") { $0.removeObject(forKey: "save") }, "end without save")
       check(linkRejects("link_status") { $0["sessionId"] = sid }, "status with a key")

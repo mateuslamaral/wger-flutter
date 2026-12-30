@@ -55,6 +55,12 @@ WatchLinkCommand _log(
 WatchLinkCommand _pause(int seq, {String session = _sid}) =>
     WatchLinkCommand.pause(owner: _owner, sessionId: session, seq: seq, paused: true);
 
+/// The watch's end tap (Together).
+const _endAt = 1797510000000;
+
+WatchLinkCommand _end(int seq, {String session = _sid, String owner = _owner}) =>
+    WatchLinkCommand.watchEnd(owner: owner, sessionId: session, seq: seq, at: _endAt);
+
 const _plan = {
   '102:1': WatchSetPlan(
     slotEntryId: 102,
@@ -113,6 +119,19 @@ class _Gym implements WatchLinkGym {
     calls.add('logged $setKey');
     loggedRows.add(row);
   }
+
+  /// The instant after which the phone logged a set (none when null).
+  DateTime? phoneSetAt;
+
+  @override
+  bool phoneLoggedAfter(DateTime at) => phoneSetAt?.isAfter(at) ?? false;
+
+  @override
+  Future<void> endWorkout(String sessionId, DateTime at) async =>
+      calls.add('end $sessionId ${at.toUtc().millisecondsSinceEpoch}');
+
+  @override
+  void askToEnd(String sessionId) => calls.add('ask $sessionId');
 }
 
 void main() {
@@ -435,6 +454,91 @@ void main() {
       expect(await h.handle(_log(2, '102:2')), [(2, WatchCommandOutcome.held)]);
       expect(await rows(), hasLength(1));
       expect((await ledger.heldCommands(_owner)).map((x) => x.seq), [2]);
+    });
+
+    group("the watch's end", () {
+      test('applies after every earlier command and ends the workout at its tap', () async {
+        final h = await open();
+        expect(await h.handle(_end(3)), [(3, WatchCommandOutcome.held)]);
+        expect(gym.calls, isEmpty, reason: 'logs before it are still on their way');
+        await h.handle(_log(1, '102:1'));
+        expect(await h.handle(_log(2, '102:2')), [
+          (2, WatchCommandOutcome.applied),
+          (3, WatchCommandOutcome.applied),
+        ]);
+        expect(gym.calls, ['logged 102:1', 'logged 102:2', 'end $_sid $_endAt']);
+      });
+
+      test('a set logged on the phone after it: the phone asks, the workout goes on', () async {
+        gym.phoneSetAt = DateTime.fromMillisecondsSinceEpoch(_endAt + 1000, isUtc: true);
+        final h = await open();
+        expect(await h.handle(_end(1)), [(1, WatchCommandOutcome.applied)]);
+        expect(gym.calls, ['ask $_sid']);
+      });
+
+      test('a set logged on the phone before it does not stop it', () async {
+        gym.phoneSetAt = DateTime.fromMillisecondsSinceEpoch(_endAt - 1000, isUtc: true);
+        final h = await open();
+        await h.handle(_end(1));
+        expect(gym.calls, ['end $_sid $_endAt']);
+      });
+
+      test("another account's or another session's end never ends this workout", () async {
+        final h = await open();
+        await h.handle(_end(1, owner: '8@3f2a9c1e'));
+        await h.handle(_end(1, session: '0193f1a2-7b00-7c3d-8e4f-0000000000ff'));
+        expect(gym.calls, isEmpty);
+        expect(h.lastSeq, 0);
+      });
+
+      test('a late end is kept off Revisar until its session opens again, then applies after '
+          'its held logs', () async {
+        final h = await open();
+        await h.close();
+        // The workout ended on the phone; then the watch's last set and its end arrive.
+        expect(await h.handle(_log(1, '102:1')), [(1, WatchCommandOutcome.held)]);
+        expect(await h.handle(_end(2)), [(2, WatchCommandOutcome.held)]);
+        expect((await ledger.heldCommands(_owner)).map((x) => x.seq), [
+          1,
+        ], reason: 'not in Revisar');
+        expect(File('${paths.commands.path}/end-$_sid.json').existsSync(), isTrue);
+        expect(gym.calls, isEmpty);
+        // Gym mode opens the same workout again.
+        final again = await open();
+        expect(gym.calls, ['logged 102:1', 'end $_sid $_endAt']);
+        expect(again.lastSeq, 2);
+        expect(paths.commands.listSync().map((e) => e.path.split('/').last), ['$_sid.plan.json']);
+      });
+
+      test('a late end of a seq already applied is not kept', () async {
+        final h = await open();
+        await h.handle(_pause(1));
+        await h.close();
+        expect(await h.handle(_end(1)), [(1, WatchCommandOutcome.replay)]);
+        expect(File('${paths.commands.path}/end-$_sid.json').existsSync(), isFalse);
+      });
+
+      test('the logout wipe deletes a kept late end; ages out after 2 days', () async {
+        const other = '0193f1a2-7b00-7c3d-8e4f-0000000000ff';
+        final h = await open();
+        await h.close();
+        await h.handle(_end(1));
+        await holdLateWatchCommand(
+          ledger: ledger,
+          paths: paths,
+          command: _end(1, session: other, owner: '8@3f2a9c1e'),
+          now: now,
+        );
+        await wipeWatchLinkFor(ledger, paths, _owner);
+        expect(File('${paths.commands.path}/end-$_sid.json').existsSync(), isFalse);
+        final kept = File('${paths.commands.path}/end-$other.json');
+        expect(kept.existsSync(), isTrue, reason: "another account's stays");
+        final keptAt = kept.lastModifiedSync();
+        await pruneWatchLateEnds(paths, keptAt.add(const Duration(days: 1)));
+        expect(kept.existsSync(), isTrue);
+        await pruneWatchLateEnds(paths, keptAt.add(const Duration(days: 2, minutes: 1)));
+        expect(kept.existsSync(), isFalse);
+      });
     });
 
     test('a command behind a failed one is kept on disk too', () async {

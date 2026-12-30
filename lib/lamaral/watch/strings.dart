@@ -43,6 +43,15 @@ String watchOff(bool pt) => _t(pt, 'Desligado', 'Off');
 String watchSessionOpen(bool pt) =>
     _t(pt, 'Treino em andamento no relógio', 'Workout in progress on the watch');
 
+/// The watch ended the workout, but a set was logged on the phone after that.
+String watchEndedAskHere(bool pt) => _t(
+  pt,
+  'O relógio encerrou o treino. Encerrar aqui também?',
+  'The watch ended the workout. End it here too?',
+);
+
+String watchEndHere(bool pt) => _t(pt, 'Encerrar', 'End');
+
 /// "Revisar (2)".
 String watchReview(bool pt, int n) => _t(pt, 'Revisar ($n)', 'Review ($n)');
 

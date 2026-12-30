@@ -147,8 +147,9 @@ final class WorkoutManager: NSObject, ObservableObject {
 
   /// Salvar no Saúde → finishWorkout (no metadata added); Não salvar → discardWorkout (W-D12: sets stay).
   /// The collection end is awaited first (also for a session recovered after Encerrar).
+  /// Watch alone: a failed save still clears the session, so the next workout gets a HealthKit session of its own.
   func finish(save: Bool, end date: Date) async {
-    _ = await finishReporting(save: save, end: date)
+    if await !finishReporting(save: save, end: date) { endDiscarding() }
   }
 
   /// As `finish`, returning whether it succeeded. A failed save keeps the session and the builder, so follow mode's

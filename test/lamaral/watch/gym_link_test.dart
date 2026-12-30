@@ -47,6 +47,10 @@ import 'package:wger/features/routines/providers/gym_log_notifier.dart';
 import 'package:wger/features/routines/providers/gym_state.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/features/routines/providers/workout_logs_repository.dart';
+import 'package:wger/features/routines/providers/workout_session_repository.dart';
+import 'package:wger/features/routines/screens/gym_mode.dart';
+import 'package:wger/lamaral/gym_ui/dashboard/freya_stored_workout.dart';
+import 'package:wger/lamaral/gym_ui/freya_end_page.dart';
 import 'package:wger/lamaral/watch/channel.dart';
 import 'package:wger/lamaral/watch/commands.dart' show WatchCommandHandler;
 import 'package:wger/lamaral/watch/export_sync.dart';
@@ -121,6 +125,12 @@ void main() {
   /// What the watch answers a `live` with; by default the same `live` (a watch that follows this session).
   late String? Function(String live) watchReply;
 
+  /// What the watch's end did outside gym state: `leave` (gym mode closed), `ask` (the phone asked).
+  late List<String> ui;
+
+  /// The phone's "Encerrar" of the last ask.
+  late VoidCallback? endHere;
+
   setUp(() async {
     SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty();
     db = await openTestDatabase();
@@ -135,6 +145,8 @@ void main() {
     account = (owner: _owner, optedIn: true, signedOut: false);
     backendGate = null;
     watchReachable = true;
+    ui = [];
+    endHere = null;
     messenger.setMockMethodCallHandler(channel, (call) async {
       final args = call.arguments;
       sent.add((call.method, args is Map ? Map<String, Object?>.from(args) : args));
@@ -160,6 +172,13 @@ void main() {
         freyaTogetherProvider.overrideWithValue(together),
         driftPowerSyncDatabase.overrideWithValue(db),
         freyaLinkAccountProvider.overrideWithValue(() => account),
+        freyaLinkUiProvider.overrideWithValue((
+          leaveGymMode: () => ui.add('leave'),
+          askToEnd: (pt, onEnd) {
+            ui.add('ask');
+            endHere = onEnd;
+          },
+        )),
         freyaLinkBackendProvider.overrideWithValue(() async {
           await backendGate?.future;
           return FreyaLinkBackend(
@@ -1166,6 +1185,176 @@ void main() {
       );
       expect(live?.phase, WatchLinkPhase.endPrompt);
     });
+  });
+
+  group("step 4: the watch's end, and the same session opening again", () {
+    Future<String> following(ProviderContainer c) async {
+      await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.following);
+      return lastLive().sessionId;
+    }
+
+    /// The watch's tap on its end: an hour into the workout.
+    final tap = workoutStart.add(const Duration(hours: 1));
+
+    String watchEnd(String id, {int seq = 1}) => encodeWatchLink(
+      WatchLinkCommand.watchEnd(
+        owner: _owner,
+        sessionId: id,
+        seq: seq,
+        at: tap.millisecondsSinceEpoch,
+      ),
+    );
+
+    void phoneSet(ProviderContainer c, String id, DateTime at) => c
+        .read(gymStateProvider.notifier)
+        .markSlotPageAsDone(
+          'log:1:1',
+          isDone: true,
+          log: Log(id: 'r1', exerciseId: 1, sessionId: id, date: at),
+        );
+
+    Future<WorkoutSession> sessionRow() async =>
+        (await db.select(db.workoutSessionTable).get()).single;
+
+    Map<String, Object?> endSent() =>
+        jsonDecode(sent.firstWhere((s) => s.$1 == 'transferEnd').$2! as String)
+            as Map<String, Object?>;
+
+    test('the same session opening again with nothing changed sends its live again', () async {
+      const id = '0193f1a2-7b00-7c3d-8e4f-0000000000aa';
+      final c = containerWith();
+      addTearDown(c.dispose);
+      startGym(c);
+      phoneSet(c, id, DateTime.now());
+      expect(await following(c), id);
+      // Desligar relógio closes the link; turned on again, gym mode shown again opens the same session.
+      account = (owner: _owner, optedIn: false, signedOut: false);
+      c.read(freyaWatchStatusProvider.notifier).set(const WatchStatus(loggedIn: true));
+      await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.off);
+      account = (owner: _owner, optedIn: true, signedOut: false);
+      sent.clear();
+      c.read(gymModeVisibleProvider.notifier).set(false);
+      c.read(gymModeVisibleProvider.notifier).set(true);
+      expect(await following(c), id);
+      expect(sentLinks().whereType<WatchLinkLive>(), isNotEmpty);
+    });
+
+    test('nothing logged on the phone after it: the workout ends at the tap as Salvar ends it, '
+        'and the watch gets end (save: true)', () async {
+      final c = containerWith();
+      addTearDown(c.dispose);
+      startGym(c);
+      final id = await following(c);
+      phoneSet(c, id, tap.subtract(const Duration(minutes: 5)));
+      await WorkoutSessionRepository(db).addLocalDrift(
+        WorkoutSession(id: id, routineId: 1, dayId: 1, datetimeStart: workoutStart),
+      );
+      c
+          .read(freyaEndEditsProvider.notifier)
+          .set(workoutStart, const FreyaEndEdits(notes: 'Pesado'));
+      sent.clear();
+      await fromNative('linkMessage', watchEnd(id));
+      await until(() => methods().contains('transferEnd'));
+      final row = await sessionRow();
+      expect(row.datetimeEnd?.isAtSameMomentAs(tap), isTrue);
+      expect(row.notes, 'Pesado', reason: "the end page's edits are saved with it");
+      expect(c.read(gymStateProvider).isInitialized, isFalse);
+      expect(c.read(freyaEndEditsProvider), isNull);
+      expect(await c.read(freyaEndedWorkoutsProvider.future), contains(id));
+      expect(ui, ['leave']);
+      expect((endSent()['sessionId'], endSent()['save']), (id, true));
+      expect(c.read(freyaLinkStateProvider), FreyaLinkState.off);
+    });
+
+    test(
+      'a set logged on the phone after it: the phone asks; Encerrar ends it at that tap',
+      () async {
+        final c = containerWith();
+        addTearDown(c.dispose);
+        startGym(c);
+        final id = await following(c);
+        phoneSet(c, id, tap.add(const Duration(minutes: 2)));
+        await fromNative('linkMessage', watchEnd(id));
+        await until(() => ui.isNotEmpty);
+        await idle();
+        expect(ui, ['ask']);
+        expect(c.read(gymStateProvider).isInitialized, isTrue, reason: 'the workout goes on');
+        expect(await db.select(db.workoutSessionTable).get(), isEmpty);
+        expect(methods(), isNot(contains('transferEnd')));
+        final pressed = tap.add(const Duration(minutes: 10));
+        withClock(Clock.fixed(pressed), endHere!);
+        await until(() => methods().contains('transferEnd'));
+        expect((await sessionRow()).datetimeEnd?.isAtSameMomentAs(pressed), isTrue);
+        expect((await sessionRow()).id, id);
+        expect(c.read(gymStateProvider).isInitialized, isFalse);
+        expect(ui, ['ask', 'leave']);
+      },
+    );
+
+    test(
+      'a late end (gym mode closed) is kept, and ends the workout when its session opens again',
+      () async {
+        final first = containerWith();
+        startGym(first);
+        final id = await following(first);
+        first.dispose(); // the app stopped mid-workout
+        final c = containerWith();
+        addTearDown(c.dispose);
+        File('${paths.cmdInbox.path}/100-a.json').writeAsStringSync(watchEnd(id));
+        await c.read(freyaGymLinkProvider).drain();
+        expect(File('${paths.commands.path}/end-$id.json').existsSync(), isTrue);
+        expect(await ledger.heldCommands(_owner), isEmpty, reason: 'not in Revisar');
+        startGym(c);
+        await until(() => !c.read(gymStateProvider).isInitialized);
+        expect((await sessionRow()).datetimeEnd?.isAtSameMomentAs(tap), isTrue);
+        expect(ui, ['leave']);
+        expect(File('${paths.commands.path}/end-$id.json').existsSync(), isFalse);
+        await idle();
+        expect(c.read(freyaLinkQueueProvider), isNull, reason: 'the link closed');
+      },
+    );
+  });
+
+  testWidgets('leaving gym mode pops the gym screen and what is above it, nothing below', (
+    tester,
+  ) async {
+    final nav = GlobalKey<NavigatorState>();
+    await pumpApp(
+      tester,
+      const Text('home'),
+      navigatorKey: nav,
+      routes: {
+        GymModeScreen.routeName: (_) => const Text('gym'),
+        '/other': (_) => const Text('other'),
+      },
+    );
+    unawaited(nav.currentState!.pushNamed('/other'));
+    unawaited(nav.currentState!.pushNamed(GymModeScreen.routeName));
+    await tester.pumpAndSettle();
+    unawaited(showDialog<void>(context: nav.currentContext!, builder: (_) => const Text('dialog')));
+    await tester.pumpAndSettle();
+    freyaLeaveGymMode(nav.currentState);
+    await tester.pumpAndSettle();
+    expect(find.text('other'), findsOneWidget);
+    expect(find.text('gym'), findsNothing);
+    expect(find.text('dialog'), findsNothing);
+  });
+
+  testWidgets('the phone asks in Portuguese whether to end the workout too', (tester) async {
+    final messenger = GlobalKey<ScaffoldMessengerState>();
+    var ended = 0;
+    await pumpApp(
+      tester,
+      const Scaffold(body: SizedBox()),
+      scaffoldMessengerKey: messenger,
+      locale: const Locale('pt'),
+    );
+    freyaAskEndHere(messenger.currentState, pt: true, onEnd: () => ended++);
+    await tester.pumpAndSettle();
+    expect(find.text('O relógio encerrou o treino. Encerrar aqui também?'), findsOneWidget);
+    await tester.tap(find.text('Encerrar'));
+    await tester.pumpAndSettle();
+    expect(ended, 1);
   });
 
   test('without a link, a gym mode write is the plain write', () async {

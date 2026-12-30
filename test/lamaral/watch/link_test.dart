@@ -109,6 +109,24 @@ void main() {
     expect(parseWatchLink(_fixture('link_cmd_end')).error, WatchParseError.value);
   });
 
+  test("the watch's end (Together): parsed, and encoded equal to its fixture", () {
+    final end = _ok<WatchLinkCommand>('link_cmd_end_watch');
+    expect((end.op, end.owner, end.sessionId, end.seq), (WatchLinkOp.end, '7@3f2a9c1e', _sid, 11));
+    expect(end.loggedAt, DateTime.fromMillisecondsSinceEpoch(1797510000000, isUtc: true));
+    expect(
+      (end.setKey, end.values, end.rest, end.paused, end.saveToHealth),
+      (null, null, null, null, null),
+    );
+    const built = WatchLinkCommand.watchEnd(
+      owner: '7@3f2a9c1e',
+      sessionId: _sid,
+      seq: 11,
+      at: 1797510000000,
+    );
+    expect(jsonDecode(encodeWatchLink(built)), _json('link_cmd_end_watch'));
+    expect(jsonDecode(encodeWatchLink(end)), _json('link_cmd_end_watch'), reason: 'round trip');
+  });
+
   test('the phone encodes what it sends equal to the shared fixtures', () {
     const live = WatchLinkLive(
       owner: '7@3f2a9c1e',
@@ -235,6 +253,10 @@ void main() {
       'live without unsent': ('link_live_active', (m) => m.remove('unsent')),
       'live with a negative unsent': ('link_live_active', (m) => m['unsent'] = -1),
       'idle without unsent': ('link_idle', (m) => m.remove('unsent')),
+      'watch end without its time': ('link_cmd_end_watch', (m) => m['at'] = null),
+      'watch end without a seq': ('link_cmd_end_watch', (m) => m['seq'] = null),
+      'watch end with the Health choice': ('link_cmd_end_watch', (m) => m['saveToHealth'] = true),
+      'watch end with a setKey': ('link_cmd_end_watch', (m) => m['setKey'] = '102:2'),
     };
     for (final MapEntry(key: name, value: (fixture, mutate)) in rejected.entries) {
       test(name, () => expect(_mutated(fixture, mutate).error, isNotNull));

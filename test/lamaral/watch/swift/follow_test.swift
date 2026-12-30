@@ -1,5 +1,5 @@
 // sources: test/lamaral/watch/swift/harness.swift tool/lamaral/watch/FreyaWatchCore/Protocol.swift tool/lamaral/watch/FreyaWatchCore/Link.swift tool/lamaral/watch/FreyaWatchCore/Localizer.swift tool/lamaral/watch/FreyaWatchCore/SetFormat.swift tool/lamaral/watch/FreyaWatchCore/Session.swift tool/lamaral/watch/FreyaWatchCore/Queue.swift tool/lamaral/watch/FreyaWatchCore/Home.swift tool/lamaral/watch/FreyaWatchCore/Complication.swift tool/lamaral/watch/FreyaWatchCore/Follow.swift
-// Freya watch: follow mode (step 4, tool/lamaral/watch/FOLLOW-PLAN.md revision 3) on the copy_basic day 11.
+// Freya watch: follow mode (step 4, tool/lamaral/watch/FOLLOW-PLAN.md revision 4) on the copy_basic day 11.
 // Pages: 101:1 (60 s) · 102:1–3 (90 s) · 103/104 superset · 105:1 · 106:1 · 107:1 · 108:1.
 import Foundation
 
@@ -90,11 +90,11 @@ struct FollowTests {
       let accepted = f.current!
       check(f.receive(live(sentAt: at(0), setKey: "102:1"), copy: copy, now: at(20)) == .stale, "not newer")
       check(f.current!.view.index == accepted.view.index, "a stale live moves nothing")
-      check(f.current!.lastContact == at(20), "but restarts the timers")
+      check(f.current!.lastContact == at(0), "an old live is old contact, not contact now")
       guard case .behind(let resend) = f.receive(live(sentAt: at(15), setKey: "101:1", lastSeq: 0), copy: copy, now: at(21))
       else { return check(false, "behind") }
       check(resend.map(\.seq) == [1], "the uncovered command is sent again")
-      check(f.current!.lastContact == at(21), "timers moved")
+      check(f.current!.lastContact == at(15), "timers moved, to when the phone built it")
       check(f.outbox.count == 1, "still waiting")
       let e = f.receive(live(sentAt: at(16), setKey: "102:1", done: ["101:1"], lastSeq: 1), copy: copy, now: at(22))
       guard case .accepted = e else { return check(false, "accepted", "\(e)") }
@@ -150,10 +150,10 @@ struct FollowTests {
       check(f.outbox.count == 1, "the end keeps it")
       var g = following()
       _ = try g.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(5), outstanding: [])
-      _ = g.encerrar(now: at(6))
-      check(g.outbox.count == 1, "Encerrar keeps it")
+      _ = try g.encerrar(now: at(6), outstanding: [])
+      check(g.outbox.count == 2, "Encerrar keeps it, with its end after it")
       _ = g.wipe(WipePlan(.routine), now: at(7))
-      check(g.outbox.count == 1, "an expired login's wipe keeps it")
+      check(g.outbox.count == 2, "an expired login's wipe keeps them")
       var h = following()
       _ = try h.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(5), outstanding: [])
       _ = h.receive(live(sidB, sentAt: at(6)), copy: copy, now: at(6))
@@ -193,11 +193,11 @@ struct FollowTests {
       check(f.outbox.isEmpty, "delivered before the close: cleared at the close")
       var g = following()
       let (j2, _) = try g.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(5), outstanding: [])!
-      _ = g.encerrar(now: at(6))
+      _ = try g.encerrar(now: at(6), outstanding: [])
       g.transferFinished(json: j2, ok: false)
-      check(g.outbox.count == 1, "a failed transfer keeps it")
+      check(g.outbox.count == 2, "a failed transfer keeps it")
       g.transferFinished(json: j2, ok: true)
-      check(g.outbox.isEmpty && g.unsentCount == 0, "finished: cleared, the unsent count drops")
+      check(g.outbox.count == 1 && g.outbox[0].isEnd && g.unsentCount == 1, "finished: cleared, the unsent count drops")
     }
 
     run("waiting commands are queued again after 24 h unless WatchConnectivity still holds them") {
@@ -254,28 +254,111 @@ struct FollowTests {
       check(g.timeout(now: at(90 * 60), reachable: false) == .autoSave(endedAt: at(30 * 60)),
             "60 min after the last use: saved, ending at it")
       var h = following()
-      _ = h.receive(live(sentAt: at(5 * 60)), copy: copy, now: at(40 * 60))
+      _ = h.receive(live(sentAt: at(40 * 60)), copy: copy, now: at(40 * 60))
       check(h.timeout(now: at(59 * 60), reachable: false) == FollowTimeout.none, "any live restarts them")
       check(h.endHere(save: true, endedAt: h.current!.endTime) == .finish(save: true, endedAt: at(40 * 60)), "end time")
     }
 
-    run("Encerrar stops only the Watch: one plan, the summary, the session left until Acompanhar") {
+    run("Encerrar ends both: asked only with sets left; its end after every waiting set; no rejoin while it waits") {
       var f = following(live(done: ["101:1"]))
-      let plan = f.encerrar(now: at(100))!
-      check(plan.stopWatch && plan.leaveSession && !plan.tellPhone && plan.keepCommands, "stops only the watch")
-      check(f.current!.phase == .stopped(endedAt: plan.endedAt), "the summary")
-      check(f.receive(live(sentAt: at(101)), copy: copy, now: at(101)) == .ignored, "its lives are ignored")
-      check(f.endStopped(save: true) == .finish(save: true, endedAt: plan.endedAt), "Salvar")
+      check(f.encerrarAsks, "sets left: Encerrar agora?")
+      _ = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(50), outstanding: [])
+      let plan = try f.encerrar(now: at(100), outstanding: [4])!
+      check(plan.stopWatch && plan.tellPhone && plan.keepCommands && plan.endedAt == at(100), "ends both, at the tap")
+      let c = decodedCommand(plan.json!)
+      check(c["op"] as? String == "end" && c["seq"] as? Int == 5 && (c["at"] as? NSNumber)?.int64Value == ms(at(100))
+            && c["saveToHealth"] is NSNull && c["owner"] as? String == owner, "a sequenced end after every waiting set")
+      check(f.outbox.map(\.seq) == [1, 5] && f.outbox.last!.isEnd, "the set, then the end, both waiting")
+      check(f.current!.phase == .stopped(endedAt: at(100)), "the summary")
+      check(f.receive(live(sentAt: at(101)), copy: copy, now: at(101)) == .ignored, "its lives change nothing")
+      check(f.endStopped(save: true) == .finish(save: true, endedAt: at(100)), "Salvar: Health once, at the tap")
+      check(f.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(102)), now: at(102)) == .ignored,
+            "the phone's end coming back saves nothing again")
       _ = f.finished(ok: true)
-      var g = f
-      _ = g.ledStart(now: at(150))
-      check(g.receive(live(sentAt: at(150)), copy: copy, now: at(150)) == .ignored && g.current == nil,
-            "a led start doesn't bring back a session left with Encerrar")
-      check(f.acompanharOffer(live(sentAt: at(200)), copyOwner: owner, now: at(200), sessionRunning: false),
-            "Acompanhar offers it again")
-      let e = f.acompanhar(live(sentAt: at(200)), copy: copy, now: at(200))
-      check(e == .began(healthStart: plan.endedAt), "following again starts where the saved part ended", "\(e)")
-      check(f.current!.healthStart == plan.endedAt && f.book.left[sidA] == nil, "the left mark is cleared")
+      check(f.outbox.map(\.seq) == [1], "the phone ended it: the end has nothing left to do, the set still waits")
+      var g = following()
+      _ = try g.encerrar(now: at(10), outstanding: [])
+      _ = g.endStopped(save: false)
+      _ = g.finished(ok: true)
+      _ = g.ledStart(now: at(20))
+      check(g.receive(live(sentAt: at(20)), copy: copy, now: at(20)) == .ignored && g.current == nil,
+            "no rejoin while the end waits, even with a live built after it")
+      g.transferFinished(json: g.outbox.last!.json, ok: true)
+      check(g.outbox.isEmpty, "the end reached the phone")
+      check(g.receive(live(sentAt: at(9)), copy: copy, now: at(21)) == .ignored, "a live from before the tap")
+      var h = following(live(setKey: "108:1", done: copy.day(11)!.pages.map(\.key).filter { $0 != "108:1" }))
+      check(h.encerrarAsks, "one set left")
+      _ = try h.log(SetValues(reps: 5, weight: nil, rir: nil), now: at(5), outstanding: [])
+      check(!h.encerrarAsks, "none left: Encerrar ends at once")
+    }
+
+    run("\"Encerrar agora?\" stays through the phone's lives until it is answered") {
+      var f = following(live(done: ["101:1"]))
+      f.current!.view.phase = .endPrompt
+      _ = f.receive(live(sentAt: at(5), setKey: "102:2", done: ["101:1", "102:1"]), copy: copy, now: at(5))
+      check(f.current!.view.phase == .endPrompt, "still asking")
+      check(Set(f.current!.view.logs.keys) == ["101:1", "102:1"], "with the set count current")
+    }
+
+    run("a workout reopened under the same id is followed again by a live built after its end") {
+      var f = following(live(done: ["101:1"]))
+      _ = f.end(LinkEnd(sessionId: sidA, save: false, endedAt: at(60)), now: at(61))
+      _ = f.finished(ok: true)
+      _ = f.ledStart(now: at(65))
+      check(f.receive(live(sentAt: at(59)), copy: copy, now: at(65)) == .ignored, "a live from before the end")
+      check(f.receive(live(sentAt: at(64)), copy: copy, now: at(65)) == .began(healthStart: at(-600)),
+            "built after the end: the phone reopened it")
+    }
+
+    run("following the same session again never reuses a seq the phone may hold") {
+      var f = following()
+      _ = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(5), outstanding: [])
+      _ = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(6), outstanding: [])
+      _ = f.wipe(WipePlan(.routine), now: at(7))
+      _ = f.finished(ok: true)
+      _ = f.ledStart(now: at(100))
+      _ = f.receive(live(sentAt: at(100), lastSeq: 0), copy: copy, now: at(100))
+      f.outbox.removeAll()  // delivered and swept: only the book remembers
+      check(f.nextSeq(outstanding: []) == 3, "after the two sent before")
+    }
+
+    run("a failing Health save is tried again, then discarded; Não salvar replaces it; a relaunch never saves twice") {
+      var f = following(live(done: ["101:1"]))
+      _ = f.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(60)), now: at(60))
+      f.saving()
+      check(f.current!.saveStarted, "the save's start is recorded")
+      check(f.saveFailed() == .ignored && f.pendingEnd?.save == true && !f.current!.saveStarted, "tried again")
+      check(f.saveFailed() == .finish(save: false, endedAt: at(60)), "then discarded")
+      check(f.finished(ok: true) == false && f.current == nil, "ending clears")
+      var g = following(live(done: ["101:1"]))
+      _ = try g.encerrar(now: at(10), outstanding: [])
+      _ = g.endStopped(save: true)
+      _ = g.saveFailed()
+      check(g.endStopped(save: false) == .finish(save: false, endedAt: at(10)), "Não salvar while a save fails")
+      var h = following(live(done: ["101:1"]))
+      _ = h.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(60)), now: at(60))
+      h.saving()
+      check(FollowRecovery.decide(h, hkRecovered: false, system: false, afterGrace: true) == .clearEnded,
+            "saved before the crash: cleared, not saved again")
+    }
+
+    run("a wipe while waiting ends the led start's session; a led start during the summary waits its turn") {
+      var f = FollowData()
+      _ = f.ledStart(now: t0)
+      check(f.wipe(WipePlan(.routine), now: at(5)) == .stopWaiting && !f.isFollowing, "the waiting session ends")
+      var g = following()
+      _ = try g.encerrar(now: at(10), outstanding: [])
+      check(g.ledStart(now: at(11)) == .waitTurn, "the summary shows: the start waits")
+      _ = g.endStopped(save: true)
+      check(g.finished(ok: true), "then runs")
+    }
+
+    run("an answer from the phone closes the 20 min question") {
+      var f = following()
+      f.askedStatus(now: at(20 * 60))
+      f.statusUnanswered()
+      _ = f.receive(live(sentAt: at(20 * 60 + 30)), copy: copy, now: at(20 * 60 + 30))
+      check(!f.current!.prompt && f.current!.statusAskedAt == nil, "the prompt goes")
     }
 
     run("an expired login (a wipe that isn't full) saves where the part ended; a new login follows on from there") {
@@ -363,7 +446,7 @@ struct FollowTests {
     run("follow state round-trips through follow.json") {
       var f = following(live(done: ["101:1"]))
       _ = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(5), outstanding: [])
-      _ = f.encerrar(now: at(6))
+      _ = try f.encerrar(now: at(6), outstanding: [])
       let back = try JSONDecoder().decode(FollowData.self, from: try JSONEncoder().encode(f))
       check(back == f, "same state after a relaunch")
     }

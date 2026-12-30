@@ -289,6 +289,7 @@ class WatchImporter {
       await sweepWatchLinkAhead(ledger, paths, now);
     }
     await pruneWatchLinkPlans(paths, now);
+    await pruneWatchLateEnds(paths, now);
     if (report.changed || report.failed > 0) {
       _logger.info(
         'watch import: ${report.imported} imported, ${report.review} to review, ${report.skipped} skipped, '

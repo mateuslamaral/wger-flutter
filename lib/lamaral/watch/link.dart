@@ -34,8 +34,8 @@ const int watchLinkMaxBytes = 16 * 1024;
 
 enum WatchLinkPhase { active, endPrompt, ended }
 
-/// Together: `log`, `skipRest`, `addRest`, `select`, `pause` (watch → phone).
-/// Watch-led: `log`, `skipRest`, `addRest`, `pause`, `end` (phone → watch).
+/// Together: `log`, `skipRest`, `addRest`, `select`, `pause`, `end` (watch → phone; its `end` carries `at`).
+/// Watch-led: `log`, `skipRest`, `addRest`, `pause`, `end` (phone → watch; its `end` carries `saveToHealth`).
 enum WatchLinkOp { log, skipRest, addRest, select, pause, end }
 
 /// A set's values: the draft in `live`, the logged values in a `log` command.
@@ -243,6 +243,14 @@ final class WatchLinkCommand extends WatchLinkMessage {
          saveToHealth: saveToHealth,
        );
 
+  /// Together: the watch ended the workout it follows. [at]: the tap, in whole ms.
+  const WatchLinkCommand.watchEnd({
+    required String owner,
+    required String sessionId,
+    required int seq,
+    required int at,
+  }) : this._(op: WatchLinkOp.end, owner: owner, sessionId: sessionId, seq: seq, at: at);
+
   final WatchLinkOp op;
 
   /// The account of the copy the watch followed: a command is applied only to a session of that owner, and a late
@@ -258,7 +266,8 @@ final class WatchLinkCommand extends WatchLinkMessage {
   final bool? paused;
   final bool? saveToHealth;
 
-  /// `log` only: when the set was logged, in whole ms (the row's date, not when the phone applied it).
+  /// `log`: when the set was logged, in whole ms (the row's date, not when the phone applied it). Together `end`:
+  /// when the watch's end was tapped.
   final int? at;
 
   /// [at] as a UTC instant.
@@ -334,8 +343,9 @@ class WatchLinkParseResult {
   final WatchParseError? error;
 }
 
-/// What the phone receives (PROTOCOL §8): `live`, `idle`, `status`, and `cmd` with a Together op. Anything else
-/// fails, `end` and the Watch-led `cmd end` included (only the watch receives those). Never throws.
+/// What the phone receives (PROTOCOL §8): `live`, `idle`, `status`, and `cmd` with a Together op (the watch's `end`
+/// with `at` included). Anything else fails, `end` and the Watch-led `cmd end` (with `saveToHealth`) included (only
+/// the watch receives those). Never throws.
 WatchLinkParseResult parseWatchLink(String text) {
   if (utf8.encode(text).length > watchLinkMaxBytes) {
     return const WatchLinkParseResult.fail(WatchParseError.value);
@@ -615,8 +625,8 @@ WatchLinkCommand _command(Map<String, Object?> raw) {
     WatchLinkOp.skipRest || WatchLinkOp.addRest => has == (false, false, true, false, false, false),
     WatchLinkOp.select => has == (true, false, false, false, false, false),
     WatchLinkOp.pause => has == (false, false, false, true, false, false),
-    // `end` is the Watch-led op: only the watch receives it.
-    WatchLinkOp.end => false,
+    // Together's end carries the tap's time; the Watch-led one (`saveToHealth`) only the watch receives.
+    WatchLinkOp.end => has == (false, false, false, false, false, true),
   };
   if (!ok) {
     throw const _Fail(WatchParseError.value);

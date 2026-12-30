@@ -150,6 +150,17 @@ abstract interface class WatchLinkGym {
   void select(String setKey);
 
   void setPaused(bool paused);
+
+  /// Whether a set was logged on the phone in this workout after [at] (the watch's end tap).
+  bool phoneLoggedAfter(DateTime at);
+
+  /// The watch ended the workout [sessionId] at [at] and the phone logged nothing after it: gym mode closes as its
+  /// end page's Salvar does, the workout session ending at [at].
+  Future<void> endWorkout(String sessionId, DateTime at);
+
+  /// The watch ended the workout [sessionId], but the phone logged a set after: the phone asks whether to end it too
+  /// (then at the time of that tap).
+  void askToEnd(String sessionId);
 }
 
 /// What [WatchCommandSequencer.admit] did with a command.
@@ -366,6 +377,20 @@ class WatchCommandHandler {
     for (final c in await _readAhead(paths, session.sessionId)) {
       if (sequencer.admit(c) == WatchSeqAdmit.replay) {
         await _aheadFile(paths, c).delete();
+      }
+    }
+    // The watch's end of this session, kept while no handler ran (late): it joins the sequence after the kept and
+    // held commands of its session (its seq is above theirs), on disk as a kept-ahead one before its file goes.
+    final lateEnd = _lateEndFile(paths, session.sessionId);
+    if (await _readLateEnd(paths, lateEnd) case final end?) {
+      final admitted = end.owner == session.owner && end.sessionId == session.sessionId
+          ? sequencer.admit(end)
+          : WatchSeqAdmit.replay;
+      if (admitted == WatchSeqAdmit.stored) {
+        await _writeAhead(paths, end);
+      }
+      if (admitted != WatchSeqAdmit.full) {
+        await lateEnd.delete();
       }
     }
     // Commands of this session that went to Revisar while no handler ran (an app restart mid-workout, the scan's
@@ -603,16 +628,25 @@ class WatchCommandHandler {
         _gym.setPaused(c.paused!);
         return WatchCommandOutcome.applied;
       case WatchLinkOp.end:
-        // The phone's parser never yields a Watch-led end.
-        return WatchCommandOutcome.unknownSet;
+        // The watch's end (Together): every earlier command of the session applied first (seq order). The phone's
+        // workout ends at the watch's tap, unless a set was logged here after it: then the phone asks. Only this
+        // session and its account reach here, so it never ends another workout.
+        final at = c.loggedAt!;
+        if (_gym.phoneLoggedAfter(at)) {
+          _gym.askToEnd(session.sessionId);
+        } else {
+          await _gym.endWorkout(session.sessionId, at);
+        }
+        return WatchCommandOutcome.applied;
     }
   }
 }
 
 /// A command for a session no handler runs (the phone finished it, or never knew it), or of another account. A
 /// `log` above that session's last applied seq waits in Revisar under the command's own `owner` (its values in a file
-/// under `commands/`, the ledger keeps ids only); anything else means nothing any more and is dropped. Returns
-/// whether it was held.
+/// under `commands/`, the ledger keeps ids only); the watch's `end` above it is kept (`commands/end-<sid>.json`, not
+/// in Revisar) until that session's handler opens again, at most [watchLateEndRetention]; anything else means nothing
+/// any more and is dropped. Returns whether it was held or kept.
 Future<bool> holdLateWatchCommand({
   required WatchLedger ledger,
   required WatchPaths paths,
@@ -620,14 +654,80 @@ Future<bool> holdLateWatchCommand({
   required DateTime now,
 }) async {
   final seq = command.seq;
-  if (command.op != WatchLinkOp.log || seq == null) {
+  if ((command.op != WatchLinkOp.log && command.op != WatchLinkOp.end) || seq == null) {
     return false;
   }
   final last = await ledger.linkSeq(command.sessionId) ?? 0;
   if (seq <= last || (await ledger.linkDone(command.sessionId)).contains(seq)) {
     return false;
   }
+  if (command.op == WatchLinkOp.end) {
+    return _keepLateEnd(paths, command);
+  }
   return _holdForReview(ledger, paths, command, now);
+}
+
+/// A late watch `end` is kept this long; one whose session never opens again on the phone (it was closed here) ages
+/// out.
+const Duration watchLateEndRetention = Duration(days: 2);
+
+File _lateEndFile(WatchPaths paths, String sessionId) =>
+    File(p.join(paths.commands.path, 'end-$sessionId.json'));
+
+/// One per session, the highest seq. Not under another account's plan of that session (as a late `log`).
+Future<bool> _keepLateEnd(WatchPaths paths, WatchLinkCommand end) async {
+  final plan = await readWatchLinkPlan(paths, end.sessionId);
+  if (plan != null && plan.owner != end.owner) {
+    _logger.warning('watch link: late end of another account not kept');
+    return false;
+  }
+  final f = _lateEndFile(paths, end.sessionId);
+  final kept = await _readLateEnd(paths, f);
+  if (kept != null && kept.owner == end.owner && kept.seq! >= end.seq!) {
+    return true;
+  }
+  await paths.commands.create(recursive: true);
+  await _writeAtomic(f, encodeWatchLink(end));
+  _logger.info('watch link: late end ${end.seq} kept for its session');
+  return true;
+}
+
+/// The kept late end in [f]; null when there is none. One that can't be parsed goes to `quarantine/`.
+Future<WatchLinkCommand?> _readLateEnd(WatchPaths paths, File f) async {
+  if (!f.existsSync()) {
+    return null;
+  }
+  final String text;
+  try {
+    text = await f.readAsString();
+  } on FileSystemException {
+    return null; // can't be read now: stays for the next time
+  }
+  final c = parseWatchLink(text).message;
+  if (c is WatchLinkCommand && c.op == WatchLinkOp.end) {
+    return c;
+  }
+  await _quarantine(paths, f);
+  return null;
+}
+
+Future<List<File>> _lateEndFiles(WatchPaths paths) async {
+  if (!paths.commands.existsSync()) {
+    return const [];
+  }
+  return [
+    await for (final e in paths.commands.list(followLinks: false))
+      if (e is File && RegExp(r'^end-.+\.json$').hasMatch(p.basename(e.path))) e,
+  ];
+}
+
+/// Late ends kept longer than [watchLateEndRetention] go: their session was closed on the phone for good.
+Future<void> pruneWatchLateEnds(WatchPaths paths, DateTime now) async {
+  for (final f in await _lateEndFiles(paths)) {
+    if (now.difference(f.lastModifiedSync()) > watchLateEndRetention) {
+      await f.delete();
+    }
+  }
 }
 
 /// A `log` waits in Revisar: the ledger row first (it says whether this seq is new), then its values in a file. A
@@ -843,7 +943,7 @@ Future<int> drainQueuedWatchCommands(
   return n;
 }
 
-/// The confirmed logout of [owner] (W-D11): its held commands, its link plans, and its queued and kept-ahead
+/// The confirmed logout of [owner] (W-D11): its held commands, its link plans, and its queued, kept-ahead and late-end
 /// commands not yet handled go (each command carries its `owner`; one that can't be read says nobody's, so it goes
 /// too). Another account's commands stay. Returns how many held sets.
 Future<int> wipeWatchLinkFor(WatchLedger ledger, WatchPaths paths, String owner) async {
@@ -863,7 +963,11 @@ Future<int> wipeWatchLinkFor(WatchLedger ledger, WatchPaths paths, String owner)
       }
     }
   }
-  for (final f in [...await watchEventFiles(paths.cmdInbox), ...await _aheadFiles(paths)]) {
+  for (final f in [
+    ...await watchEventFiles(paths.cmdInbox),
+    ...await _aheadFiles(paths),
+    ...await _lateEndFiles(paths),
+  ]) {
     if (await _commandOwner(f) case final o when o == null || o == owner) {
       await f.delete();
     }

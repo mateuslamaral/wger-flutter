@@ -1,5 +1,5 @@
 // Follow mode (Together, step 4): the watch shows the phone's gym mode and sends its taps as commands; the phone is
-// the only writer. tool/lamaral/watch/FOLLOW-PLAN.md (revision 3) and PROTOCOL.md §8. Pure value types and
+// the only writer. tool/lamaral/watch/FOLLOW-PLAN.md (revision 4) and PROTOCOL.md §8. Pure value types and
 // decisions, host-tested (test/lamaral/watch/swift/follow_test.swift); AppModel persists `FollowData` as
 // `follow.json` before every send and drives HealthKit and WatchConnectivity from the effects returned here.
 // Follow mode never builds a `WatchEvent` and never touches `EventQueue`: a followed set exists only as a command.
@@ -10,7 +10,8 @@ public enum FollowPhase: Codable, Equatable {
   case following
   /// No reply or not reachable: the watch counts rest by itself and keeps its commands for later.
   case dropped
-  /// Encerrar on the watch: the summary is shown (Salvar / Não salvar), nothing saved yet.
+  /// Encerrar on the watch: the workout ended on both (the `end` command waits for the phone); the summary is shown
+  /// (Salvar / Não salvar), nothing saved yet.
   case stopped(endedAt: Date)
   /// Saving or discarding the Health workout; cleared only once that succeeded (never a second save).
   case ending(save: Bool, endedAt: Date)
@@ -27,8 +28,11 @@ public struct FollowPending: Codable, Equatable {
   public var queuedAt: Date
   /// Its transfer finished without an error: the phone holds it on disk.
   public var delivered = false
-  public init(owner: String, sessionId: String, seq: Int, json: String, queuedAt: Date) {
+  /// The watch's `end` (Encerrar): while it waits, the watch never follows that session again.
+  public var isEnd = false
+  public init(owner: String, sessionId: String, seq: Int, json: String, queuedAt: Date, isEnd: Bool = false) {
     self.owner = owner; self.sessionId = sessionId; self.seq = seq; self.json = json; self.queuedAt = queuedAt
+    self.isEnd = isEnd
   }
 }
 
@@ -66,6 +70,11 @@ public struct FollowState: Codable, Equatable {
   public var statusAskedAt: Date?
   /// "Treino no iPhone terminou?" is showing.
   public var prompt = false
+  /// The Health save of `ending` was started (`finishWorkout` called). A relaunch that finds no HealthKit session
+  /// then knows it finished: it never saves a second workout.
+  public var saveStarted = false
+  /// Failed Health saves of `ending`; after `maxSaveTries` the workout is discarded, so the watch never stays stuck.
+  public var failedSaves = 0
 
   /// The end the watch picks itself (timeouts, a split, a wipe, Encerrar): the later of the last contact and the
   /// last use.
@@ -73,19 +82,32 @@ public struct FollowState: Codable, Equatable {
   public var isActive: Bool { phase == .following || phase == .dropped }
 }
 
-/// Per session id, what outlives one follow: the ids left with Encerrar, the ones ended by the phone, and where an
-/// already saved part ended. Kept for 2 days.
+/// Per session id, what outlives one follow: when it ended (on either device), where an already saved part ended,
+/// and the highest seq this watch sent in it. Kept for 2 days.
 public struct FollowBook: Codable, Equatable {
-  public var left: [String: Date] = [:]
+  /// The end's time. A `live` built after it (by `sentAt`) is the phone reopening that workout: it is followed again.
   public var ended: [String: Date] = [:]
   public var savedUntil: [String: Date] = [:]
+  /// Never reset when the session is followed again: a seq the phone may still hold is never sent twice.
+  public var highestSeq: [String: SeqMark] = [:]
   public init() {}
+
+  public struct SeqMark: Codable, Equatable {
+    public var seq: Int
+    public var at: Date
+  }
+
+  public func seq(_ sessionId: String) -> Int { highestSeq[sessionId]?.seq ?? 0 }
+
+  mutating func noteSeq(_ sessionId: String, _ seq: Int, at: Date) {
+    highestSeq[sessionId] = SeqMark(seq: max(self.seq(sessionId), seq), at: at)
+  }
 
   mutating func prune(now: Date) {
     let keep = { (d: Date) in now.timeIntervalSince(d) < 2 * 86_400 }
-    left = left.filter { keep($0.value) }
     ended = ended.filter { keep($0.value) }
     savedUntil = savedUntil.filter { keep($0.value) }
+    highestSeq = highestSeq.filter { keep($0.value.at) }
   }
 }
 
@@ -125,6 +147,8 @@ public enum FollowEndEffect: Equatable {
   case ignored
   /// Save or discard the Health workout, ending at `endedAt`, then call `finished`.
   case finish(save: Bool, endedAt: Date)
+  /// A wipe during "Aguardando o iPhone": end the led start's HealthKit session unsaved.
+  case stopWaiting
 }
 
 public enum FollowTimeout: Equatable {
@@ -137,18 +161,18 @@ public enum FollowTimeout: Equatable {
   case autoSave(endedAt: Date)
 }
 
-/// Encerrar on the watch while following. One plan, so a different decision edits this and its test, not the screens
-/// (FOLLOW-PLAN: "stops only the Watch", open for Mateus).
+/// Encerrar on the watch while following: one plan, so a different decision edits this and its test, not the
+/// screens. Mateus (revision 4): it ends the whole workout, on both.
 public struct FollowStop: Equatable {
-  /// The watch's Health workout stops at `endedAt` and goes to the summary.
+  /// The watch's Health workout stops at `endedAt` (the tap) and goes to the summary.
   public var stopWatch: Bool
-  /// The session's later `live`s are ignored (Acompanhar brings it back).
-  public var leaveSession: Bool
-  /// The phone's workout is told nothing (it carries on alone).
+  /// The phone gets `end` (a sequenced command after every waiting set).
   public var tellPhone: Bool
   /// The waiting commands stay and keep going to the phone.
   public var keepCommands: Bool
   public var endedAt: Date
+  /// The `end` command (nil when `tellPhone` is false).
+  public var json: String?
 }
 
 public struct FollowData: Codable, Equatable {
@@ -173,6 +197,8 @@ public struct FollowData: Codable, Equatable {
   public static let resendAfter: TimeInterval = 24 * 3600
   /// A rest is known (alert, tap) only when it ends more than this ahead.
   public static let restLead: TimeInterval = 2
+  /// Failed Health saves before the workout is discarded (Health permission off, a broken builder).
+  public static let maxSaveTries = 2
 
   /// Waiting commands count in the unsent report (`QueueReport`, `live`/`idle` `unsent`).
   public var unsentCount: Int { outbox.count }
@@ -183,7 +209,10 @@ public struct FollowData: Codable, Equatable {
 
   /// `handle(_ workoutConfiguration:)` with the led marker.
   public mutating func ledStart(now: Date) -> LedStartAction {
-    if case .ending? = current?.phase { ledStartPending = true; return .waitTurn }
+    switch current?.phase {
+    case .ending?, .stopped?: ledStartPending = true; return .waitTurn
+    default: break
+    }
     if current != nil || waitingSince != nil { return .bringForward }
     waitingSince = now
     return .startHealthKit
@@ -199,27 +228,30 @@ public struct FollowData: Codable, Equatable {
   /// "Treinar só no relógio" (tapped) or the 3 min limit: the wait is over.
   public mutating func stopWaiting() { waitingSince = nil }
 
-  /// A `live` this watch may follow: this copy's owner, not over, not ended by the phone, at most `maxAge` old by its
-  /// `sentAt` (never by its arrival). `allowLeft`: Acompanhar may bring back a session left with Encerrar.
-  public func usable(_ l: LinkLive, copyOwner: String?, now: Date, maxAge: TimeInterval, allowLeft: Bool) -> Bool {
-    guard let owner = copyOwner, owner == l.owner, l.phase != .ended, book.ended[l.sessionId] == nil else { return false }
-    guard allowLeft || book.left[l.sessionId] == nil else { return false }
-    let age = now.timeIntervalSince(Date(timeIntervalSince1970: TimeInterval(l.sentAt) / 1000))
+  static func sent(_ l: LinkLive) -> Date { Date(timeIntervalSince1970: TimeInterval(l.sentAt) / 1000) }
+
+  /// A `live` this watch may follow: this copy's owner, not over, at most `maxAge` old by its `sentAt` (never by its
+  /// arrival). A session that ended is followed again only by a `live` built after its end (the phone reopened it),
+  /// and never while the watch's own `end` for it waits.
+  public func usable(_ l: LinkLive, copyOwner: String?, now: Date, maxAge: TimeInterval) -> Bool {
+    guard let owner = copyOwner, owner == l.owner, l.phase != .ended else { return false }
+    if let e = book.ended[l.sessionId], FollowData.sent(l) <= e { return false }
+    if outbox.contains(where: { $0.isEnd && $0.sessionId == l.sessionId }) { return false }
+    let age = now.timeIntervalSince(FollowData.sent(l))
     return age <= maxAge && age >= -maxAge
   }
 
   /// Hoje's "Treino no iPhone · Acompanhar": the context's `live`, when usable and nothing runs here.
   public func acompanharOffer(_ l: LinkLive?, copyOwner: String?, now: Date, sessionRunning: Bool) -> Bool {
     guard let l, !sessionRunning, !isFollowing else { return false }
-    return usable(l, copyOwner: copyOwner, now: now, maxAge: FollowData.acompanharAge, allowLeft: true)
+    return usable(l, copyOwner: copyOwner, now: now, maxAge: FollowData.acompanharAge)
   }
 
   /// Acompanhar tapped with this `live` (the phone's fresh answer to `status` when it came, else the context's).
   public mutating func acompanhar(_ l: LinkLive, copy: WatchCopy?, now: Date) -> LiveEffect {
     guard current == nil, let copy,
-          usable(l, copyOwner: copy.owner, now: now, maxAge: FollowData.acompanharAge, allowLeft: true)
+          usable(l, copyOwner: copy.owner, now: now, maxAge: FollowData.acompanharAge)
     else { return .ignored }
-    book.left[l.sessionId] = nil
     waitingSince = nil
     let s = FollowData.begin(l, copy: copy, now: now, book: book)
     current = s
@@ -231,7 +263,8 @@ public struct FollowData: Codable, Equatable {
     let health = max(start, book.savedUntil[l.sessionId] ?? start)
     var s = FollowState(owner: l.owner, sessionId: l.sessionId, routineId: l.routineId, dayId: l.dayId,
                         iteration: l.iteration, workoutStart: start, healthStart: health, lastSentAt: 0,
-                        phoneSeq: l.lastSeq, highestSent: 0, lastContact: now, lastUse: now,
+                        phoneSeq: l.lastSeq, highestSent: 0,
+                        lastContact: min(now, sent(l)), lastUse: now,
                         view: FollowView.empty(l, copy: copy, start: health))
     _ = FollowData.apply(l, to: &s, copy: copy, now: now)
     return s
@@ -248,11 +281,14 @@ public struct FollowData: Codable, Equatable {
       if s.sessionId == l.sessionId {
         if case .ending = s.phase { return .ignored }
         if case .stopped = s.phase { return .ignored }
-        // Any live of the session restarts the timers, accepted or not (review point 10).
-        s.lastContact = now
-        s.statusAskedAt = nil
+        // Any live of the session restarts the timers, accepted or not (review point 10), counted from when the phone
+        // built it: a context `live` read again at launch is old contact, not contact now.
+        s.lastContact = max(s.lastContact, min(now, FollowData.sent(l)))
         defer { current = s }
         guard l.sentAt > s.lastSentAt else { return .stale }
+        // A fresh answer: the phone is there, so no 20 min question is open.
+        s.statusAskedAt = nil
+        s.prompt = false
         guard l.lastSeq >= s.highestSent else {
           return .behind(resend: outbox.filter { $0.sessionId == s.sessionId && $0.seq > l.lastSeq })
         }
@@ -261,7 +297,7 @@ public struct FollowData: Codable, Equatable {
         return effect
       }
       // Another session id while following: the phone picked a new one (a restart lost the saved id).
-      guard s.isActive, usable(l, copyOwner: owner, now: now, maxAge: FollowData.acompanharAge, allowLeft: false) else {
+      guard s.isActive, usable(l, copyOwner: owner, now: now, maxAge: FollowData.acompanharAge) else {
         return .ignored
       }
       let saveOld = s.anySet, oldEnd = s.endTime
@@ -272,7 +308,7 @@ public struct FollowData: Codable, Equatable {
       return .switched(saveOld: saveOld, oldEnd: oldEnd, healthStart: n.healthStart)
     }
     guard waitingSince != nil,
-          usable(l, copyOwner: owner, now: now, maxAge: FollowData.ledStartAge, allowLeft: false) else { return .ignored }
+          usable(l, copyOwner: owner, now: now, maxAge: FollowData.ledStartAge) else { return .ignored }
     waitingSince = nil
     let s = FollowData.begin(l, copy: copy, now: now, book: book)
     current = s
@@ -305,12 +341,14 @@ public struct FollowData: Codable, Equatable {
   // MARK: the phone's end and the timers
 
   public mutating func end(_ e: LinkEnd, now: Date) -> FollowEndEffect {
-    book.ended[e.sessionId] = now
+    book.ended[e.sessionId] = max(book.ended[e.sessionId] ?? e.endedAt, e.endedAt)
+    // The workout is over on the phone: the watch's own `end` for it has nothing left to do (its sets stay).
+    outbox.removeAll { $0.isEnd && $0.sessionId == e.sessionId }
     guard var s = current, s.sessionId == e.sessionId else { return .ignored }
     switch s.phase {
     case .ending: return .ignored  // one save at a time
     case .stopped:
-      // The summary is showing; the watch's own choice decides. Nothing to do now.
+      // The watch ended it (Encerrar): its summary decides Health, the phone's echo saves nothing.
       return .ignored
     case .following, .dropped:
       s.phase = .ending(save: e.save, endedAt: e.endedAt)
@@ -328,11 +366,33 @@ public struct FollowData: Codable, Equatable {
     case .ending: break
     default: return false
     }
+    book.noteSeq(s.sessionId, s.highestSent, at: s.endTime)
     current = nil
     sweepClosed()
     let pending = ledStartPending
     ledStartPending = false
     return pending
+  }
+
+  /// The Health save is about to start: recorded before `finishWorkout`, so a relaunch never saves twice.
+  public mutating func saving() {
+    guard case .ending? = current?.phase else { return }
+    current?.saveStarted = true
+  }
+
+  /// The Health save failed. It is tried again (the next check); after `maxSaveTries` failures the workout is
+  /// discarded instead, so `ending` always clears and a new workout can start.
+  public mutating func saveFailed() -> FollowEndEffect {
+    guard var s = current, case .ending(let save, let at) = s.phase else { return .ignored }
+    s.saveStarted = false
+    s.failedSaves += 1
+    if save && s.failedSaves >= FollowData.maxSaveTries {
+      s.phase = .ending(save: false, endedAt: at)
+      current = s
+      return .finish(save: false, endedAt: at)
+    }
+    current = s
+    return .ignored
   }
 
   /// The end still to carry out (relaunch, recovery, a retry after a failed save).
@@ -378,24 +438,50 @@ public struct FollowData: Codable, Equatable {
 
   // MARK: Encerrar on the watch
 
-  public static func encerrar(_ s: FollowState) -> FollowStop {
-    FollowStop(stopWatch: true, leaveSession: true, tellPhone: false, keepCommands: true, endedAt: s.endTime)
+  public static func encerrar(now: Date) -> FollowStop {
+    FollowStop(stopWatch: true, tellPhone: true, keepCommands: true, endedAt: now, json: nil)
   }
 
-  /// Encerrar confirmed: the summary shows; the session is left.
-  public mutating func encerrar(now: Date) -> FollowStop? {
+  /// "Encerrar agora?" is asked only while the followed day has sets left.
+  public var encerrarAsks: Bool {
+    guard let v = current?.view else { return false }
+    return v.pages.contains { v.logs[$0.key] == nil }
+  }
+
+  /// Encerrar: the workout ends on both. The watch stops at the tap and shows its summary; the phone gets `end`
+  /// with the next seq, so it comes after every waiting set; the watch doesn't follow this session again while it
+  /// waits.
+  public mutating func encerrar(now: Date, outstanding: [Int]) throws -> FollowStop? {
     guard var s = current, s.isActive else { return nil }
-    let plan = FollowData.encerrar(s)
-    if plan.leaveSession { book.left[s.sessionId] = now }
+    var plan = FollowData.encerrar(now: now)
+    if plan.tellPhone, let seq = nextSeq(outstanding: outstanding) {
+      let c = LinkCommand(op: .end, owner: s.owner, sessionId: s.sessionId, seq: seq, at: RestClock.millis(now))
+      let json = try LinkMessage.cmd(c).json()
+      plan.json = json
+      s.highestSent = seq
+      book.noteSeq(s.sessionId, seq, at: now)
+      outbox.append(FollowPending(owner: s.owner, sessionId: s.sessionId, seq: seq, json: json, queuedAt: now,
+                                  isEnd: true))
+    }
+    book.ended[s.sessionId] = plan.endedAt
     if plan.stopWatch { s.phase = .stopped(endedAt: plan.endedAt) }
+    s.view.phase = .active
     current = s
-    if !plan.keepCommands { outbox.removeAll { $0.sessionId == s.sessionId } }
+    if !plan.keepCommands { outbox.removeAll { $0.sessionId == s.sessionId && !$0.isEnd } }
     return plan
   }
 
-  /// The summary's choice after Encerrar.
+  /// The summary's choice after Encerrar. "Não salvar" also replaces a save that is failing (never in flight:
+  /// AppModel runs one save at a time).
   public mutating func endStopped(save: Bool) -> FollowEndEffect {
-    guard var s = current, case .stopped(let at) = s.phase else { return .ignored }
+    guard var s = current else { return .ignored }
+    if case .ending(true, let at) = s.phase, !save {
+      s.phase = .ending(save: false, endedAt: at)
+      s.saveStarted = false
+      current = s
+      return .finish(save: false, endedAt: at)
+    }
+    guard case .stopped(let at) = s.phase else { return .ignored }
     s.phase = .ending(save: save, endedAt: at)
     if save { book.savedUntil[s.sessionId] = at }
     current = s
@@ -413,7 +499,8 @@ public struct FollowData: Codable, Equatable {
   public func nextSeq(outstanding: [Int]) -> Int? {
     guard let s = current else { return nil }
     let mine = outbox.filter { $0.sessionId == s.sessionId }.map(\.seq).max() ?? 0
-    return max(s.highestSent, s.phoneSeq, mine, outstanding.max() ?? 0) + 1
+    let before = book.seq(s.sessionId)
+    return max(s.highestSent, s.phoneSeq, mine, before, outstanding.max() ?? 0) + 1
   }
 
   /// Whether the log button shows.
@@ -439,6 +526,7 @@ public struct FollowData: Codable, Equatable {
     }
     s.view.phase = .active
     s.highestSent = seq
+    book.noteSeq(s.sessionId, seq, at: now)
     s.anySet = true
     s.lastUse = now
     s.prompt = false
@@ -465,6 +553,7 @@ public struct FollowData: Codable, Equatable {
       }
     }
     s.highestSent = seq
+    book.noteSeq(s.sessionId, seq, at: now)
     s.lastUse = now
     current = s
     outbox.append(FollowPending(owner: s.owner, sessionId: s.sessionId, seq: seq, json: json, queuedAt: now))
@@ -528,10 +617,11 @@ public struct FollowData: Codable, Equatable {
   /// discards the workout. One that isn't full (an expired login), or a `Desligar relógio` wipe that showed fewer sets
   /// than wait here, keeps the commands and stops following, saving the workout if a set was logged in it.
   public mutating func wipe(_ plan: WipePlan, now: Date) -> FollowEndEffect {
+    let wasWaiting = current == nil && waitingSince != nil
     waitingSince = nil
     ledStartPending = false
     if plan.deleteQueue { outbox.removeAll() }
-    guard var s = current else { return .ignored }
+    guard var s = current else { return wasWaiting ? .stopWaiting : .ignored }
     if case .ending = s.phase { return .ignored }
     let save = !plan.endSessionDiscarding && s.anySet
     let at: Date
@@ -615,7 +705,8 @@ enum FollowView {
     } else {
       v.rest = nil
     }
-    v.phase = .active
+    // "Encerrar agora?" stays until it is answered; its set count follows the new `done`.
+    v.phase = old.phase == .endPrompt ? .endPrompt : .active
     v.hold = nil
     v.recovered = false
     return v
@@ -639,6 +730,9 @@ public enum FollowRecoveryAction: Equatable {
   case restart(at: Date)
   /// A pending end with no session to recover: save it from the recorded start (no heart rate) or just clear.
   case endWithoutSession(save: Bool, endedAt: Date)
+  /// A pending end whose save had started and whose session is gone: it finished before the crash. Clear it, never
+  /// save again.
+  case clearEnded
   case waitGrace
   case nothing
 }
@@ -652,7 +746,9 @@ public enum FollowRecovery {
     if hkRecovered { return .resume }
     if system { return .nothing }
     guard afterGrace else { return .waitGrace }
-    if case .ending(let save, let at) = s.phase { return .endWithoutSession(save: save, endedAt: at) }
+    if case .ending(let save, let at) = s.phase {
+      return s.saveStarted ? .clearEnded : .endWithoutSession(save: save, endedAt: at)
+    }
     if case .stopped = s.phase { return .nothing }
     return .restart(at: s.healthStart)
   }

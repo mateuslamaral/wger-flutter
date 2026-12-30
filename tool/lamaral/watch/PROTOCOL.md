@@ -157,7 +157,7 @@ and the events stay `"v": 1`.
 | Kind | Together (phone leads) | Watch-led (watch leads) | Parsed by |
 |---|---|---|---|
 | `live` | phone → watch; watch's reply to `cmd`/`status` | watch's reply to `status`/`cmd` | both |
-| `cmd` | watch → phone: `log`, `skipRest`, `addRest`, `select`, `pause` | phone → watch: `log`, `skipRest`, `addRest`, `pause`, `end` | phone: Together ops only; watch: Watch-led ops only |
+| `cmd` | watch → phone: `log`, `skipRest`, `addRest`, `select`, `pause`, `end` | phone → watch: `log`, `skipRest`, `addRest`, `pause`, `end` | phone: Together ops only; watch: Watch-led ops only |
 | `status` | watch → phone | phone → watch | both |
 | `idle` | watch's reply | watch's reply | phone only |
 | `end` | phone → watch | (Watch-led ends with `cmd end`) | watch only |
@@ -197,7 +197,8 @@ Values { "reps": num | null, "weight": num | null, "rir": num | null }      // e
 - **Each `cmd` op carries exactly its fields, the others `null`:** `log` → `setKey` + `values` + `at` (when the set was logged on the sending device, whole ms, same range as rest
   ends; the phone dates the row by it, live and when kept from Revisar); `skipRest`/`addRest` →
   `rest` (the `endsAt` of the rest the sender saw); `select` → `setKey`; `pause` → `paused` (the target state);
-  `end` → `saveToHealth`.
+  `end` → `saveToHealth` (Watch-led, phone → watch) or `at` (Together, watch → phone: Encerrar's tap; Health stays
+  the watch's own).
 - **Rest ends** travel as whole milliseconds since 1970 on the sender's clock (2020-09-13 … 2100-01-01). The watch
   turns its `Date` into them with one function, `RestClock.millis` (rounded to the nearest), both when it builds `live`
   and when it checks a command's `rest` (`RestClock.matches`), so a `skipRest` applies only to the rest it names.
@@ -278,6 +279,14 @@ context keys and the chip), so with it off gym mode never reaches the watch; at 
   start) are answered with this session's `live`; another session's `cmd` goes to Revisar. A watch `log` marks the
   page done with that row, dated by its `at`, and gym mode moves on when it shows that set; `skipRest` /
   `addRest` act as gym mode's own Pular / +30 s; `select` opens that set; `pause` stays on the watch.
+- **The watch's `end`** (Encerrar, step 4 revision 4): sequenced like `log`, so it applies after every earlier
+  command, and only for the open link session and its owner. With no phone set dated after its `at`, the phone
+  closes the workout as its end page's Salvar does (`datetimeEnd` = `at`, never before the start; the end page's
+  feeling and comment kept) and leaves gym mode; the usual `end` goes back. With a later phone set it asks instead
+  ("O relógio encerrou o treino. Encerrar aqui também?"; Encerrar ends it at that tap). A late `end` (no open handler)
+  is kept as `commands/end-<sid>.json`, never in Revisar, applied when that session's handler opens; the logout wipe
+  deletes it and the import scan drops it after 2 days. Closing the link clears what it last sent, so the same
+  session reopened sends its `live` again.
 - **The phone's own sets** are written on the same queue as the watch's commands (`phoneWrite`, 80_watch
   `link-write`): a set logged on both devices is one row, the later values win. "Adicionar série" on a set already
   done is a new row (the watch's later `log` of that set updates the newest). A new row's id is recorded before the
@@ -305,28 +314,33 @@ reason, is `tool/lamaral/watch/FOLLOW-PLAN.md` (revision 3).
   session unsaved at 3 min. A led start while a workout is ending waits for the save. A start tile, the Action
   button or Hoje's Iniciar treino while following bring the followed workout forward instead of starting another.
   Hoje's Acompanhar shows for the context's `live` (this owner, at most 20 min old) when nothing runs here; it sends
-  `status` first and follows the fresher of the reply and the context. It may bring back a session left with
-  Encerrar; nothing else does.
-- **Each `live`:** any `live` of the session counts as contact (the timers restart). One not newer by `sentAt` is
+  `status` first and follows the fresher of the reply and the context. A session that ended is followed again only
+  by a `live` built after its end, and never while the watch's own `end` for it waits.
+- **Each `live`:** any `live` of the session counts as contact (the timers restart), dated by its `sentAt`, never by
+  its arrival; a fresh one closes the 20 min question. One not newer by `sentAt` is
   ignored. One whose `lastSeq` is below the highest seq sent gets the uncovered commands resent. Otherwise the watch
   shows the phone's set, rest and done sets, and its rest alert fires only for a rest more than 2 s ahead. A `live`
   of a new session id while following splits the Health workout: the old part is saved (ending at the later of last
   contact and last use) only if a set was logged in it.
-- **Commands:** `log`, `skipRest` and `addRest` are sent by message and queued (`freya_cmd`) with the next seq
-  (above the highest sent, the phone's `lastSeq`, the outbox and the ones WatchConnectivity holds). They wait until a
+- **Commands:** `log`, `skipRest`, `addRest` and `end` are sent by message and queued (`freya_cmd`) with the next seq
+  (above the highest sent, the phone's `lastSeq`, the outbox, the ones WatchConnectivity holds and the highest this
+  watch ever sent in that session, kept 2 days). They wait until a
   `live` covers them; a closed session's are cleared as each queued transfer finishes. They count in `unsent` and in
   the Desligar check. Waiting more than 24 h without a transfer, they are queued again. `select` is sent only while
   reachable, without a seq. Registrar hides while the phone shows no set.
 - **End:** the phone's `end` (the followed id only), the 60 min timeout or the prompt's Salvar/Descartar put the
-  session in `ending` until HealthKit saved or discarded it; nothing else saves meanwhile. A session recovered without
-  HealthKit is saved from its start without heart rate. After a saved part, following the same session again starts
+  session in `ending` until HealthKit saved or discarded it; nothing else saves meanwhile, and a led start waits its
+  turn. A failing save is tried again, then discarded; "Não salvar" replaces it. With no HealthKit session it is
+  saved from its start without heart rate, unless a save had already started (recorded first in `follow.json`):
+  then it finished before a crash and nothing is saved again. After a saved part, following the same session again starts
   the Health workout where that part ended.
 - **Timers:** 20 min without contact or use: `status` to the phone; no answer (or not reachable) shows "Treino no
   iPhone terminou?" (Salvar, Descartar, Continuar). 60 min: saved, ending at the later of last contact and last use.
-- **Encerrar on the watch** stops only the Watch: the HealthKit session ends, the summary shows, the session is left
-  (its `live`s are ignored until Acompanhar) and its waiting commands stay. One plan (`FollowData.encerrar`) decides
-  this, so it is one place to change.
-- **Wipe:** a full wipe discards the followed workout and deletes the waiting commands; any other (an expired login)
+- **Encerrar on the watch** ends the workout on both (Mateus): asked ("Encerrar agora?") only while sets are left,
+  and it stays until answered. The HealthKit session stops at the tap and the summary is the one Health choice. The
+  phone gets `cmd end` with the next seq, after every waiting set. One plan (`FollowData.encerrar`) decides this.
+- **Wipe:** during "Aguardando o iPhone" it ends the led start's HealthKit session. A full wipe discards the followed
+  workout and deletes the waiting commands; any other (an expired login)
   stops following, keeps them and saves the workout if a set was logged in it. A `Desligar relógio` wipe whose count
   is below the events plus waiting commands keeps them all.
 - **The watch's own workout** answers the phone's `live` and `status` with its own `live`, so the phone shows

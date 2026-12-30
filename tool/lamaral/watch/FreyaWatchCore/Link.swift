@@ -97,7 +97,8 @@ public struct LinkCommand: Equatable {
     case .skipRest, .addRest: return has == [false, false, true, false, false, false]
     case .select: return has == [true, false, false, false, false, false]
     case .pause: return has == [false, false, false, true, false, false]
-    case .end: return has == [false, false, false, false, true, false]
+    // Watch-led (phone → watch): the Health choice. Together (watch → phone, step 4 revision 4): the tap's time.
+    case .end: return has == [false, false, false, false, true, false] || has == [false, false, false, false, false, true]
     }
   }
 }
