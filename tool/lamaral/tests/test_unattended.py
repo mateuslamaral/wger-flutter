@@ -34,6 +34,7 @@ BUNDLES = ["org.lamaral.wger", "org.lamaral.wger.rest", "org.lamaral.wger.watchk
            "org.lamaral.wger.watchkitapp.widgets"]
 UID = os.getuid()
 DARWIN = platform.system() == "Darwin"
+SCRIPT_OPENSSL = "/usr/bin/openssl" if DARWIN else "openssl"   # as signing-cert.sh
 
 
 def fill(folder: Path, fields=None) -> None:
@@ -521,7 +522,7 @@ class Cert(Tmp):
         self.assertEqual(r.returncode, 0, r.stderr)
         for f in ("distribution.p12", "p12-password"):
             self.assertEqual(stat.S_IMODE((w / f).stat().st_mode), 0o600)
-        subprocess.run(["openssl", "pkcs12", "-in", str(w / "distribution.p12"), "-passin",
+        subprocess.run([SCRIPT_OPENSSL, "pkcs12", "-in", str(w / "distribution.p12"), "-passin",
                         f"file:{w / 'p12-password'}", "-noout"], check=True, capture_output=True)
         self.assertEqual(self.run_cert("clean", str(w)).returncode, 0)
         self.assertFalse(w.exists())
@@ -534,7 +535,7 @@ class Cert(Tmp):
         r = self.run_cert("p12", str(w), str(self.issue(w, w / "key.pem")))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((w / "p12-password").read_text(), "from-the-item")
-        subprocess.run(["openssl", "pkcs12", "-in", str(w / "distribution.p12"), "-passin", "pass:from-the-item",
+        subprocess.run([SCRIPT_OPENSSL, "pkcs12", "-in", str(w / "distribution.p12"), "-passin", "pass:from-the-item",
                         "-noout"], check=True, capture_output=True)
 
     def test_wrong_cert_refused(self):
