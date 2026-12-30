@@ -165,19 +165,23 @@ and the events stay `"v": 1`.
 live   { "v": 2, "kind": "live", "owner": "7@3f2a9c1e", "sessionId": "<uuid>", "routineId": 3, "dayId": 11,
          "iteration": 2, "setKey": "102:2" | null, "draft": Values | null, "canLog": true,
          "rest": { "endsAt": <int ms>, "total": <int s, 0–3600> } | null, "paused": false,
-         "phase": "active" | "endPrompt" | "ended", "done": ["101:1", …], "lastSeq": 4 }
+         "phase": "active" | "endPrompt" | "ended", "done": ["101:1", …], "lastSeq": 4,
+         "unsent": 0 }
 cmd    { "v": 2, "kind": "cmd", "op": "log"|"skipRest"|"addRest"|"select"|"pause"|"end", "sessionId": "<uuid>",
          "seq": 5, "setKey": "102:2" | null, "values": Values | null, "rest": <int ms> | null,
-         "paused": bool | null, "saveToHealth": bool | null }
+         "paused": bool | null, "saveToHealth": bool | null, "at": <int ms> | null }
 end    { "v": 2, "kind": "end", "sessionId": "<uuid>", "save": true, "endedAt": "<iso>" }
 status { "v": 2, "kind": "status" }
-idle   { "v": 2, "kind": "idle" }
+idle   { "v": 2, "kind": "idle", "unsent": 0 }
 Values { "reps": num | null, "weight": num | null, "rir": num | null }      // each 0–100000, finite
 ```
 - `sessionId`: any lowercase UUID (a phone-led session may not be v7). `setKey` = `<slotEntryId>:<n>`, the copy's page
   key; the phone's gym-mode page key `log:<slotEntryId>:<n>` drops `log:` (`watchLinkSetKey`).
 - `done`: at most 500 set keys, no duplicates. `seq` 1–1000000, `lastSeq` 0–1000000.
-- **Each `cmd` op carries exactly its fields, the others `null`:** `log` → `setKey` + `values`; `skipRest`/`addRest` →
+- `unsent` (0–100000, in `live` and `idle`): sets waiting on the watch for its own road to the server (health review
+  §4.9.4), shown by the phone before a wipe. The watch sends 0 until that road exists; added before any app used v2.
+- **Each `cmd` op carries exactly its fields, the others `null`:** `log` → `setKey` + `values` + `at` (when the set was logged on the sending device, whole ms, same range as rest
+  ends; the phone dates the row by it, live and when kept from Revisar); `skipRest`/`addRest` →
   `rest` (the `endsAt` of the rest the sender saw); `select` → `setKey`; `pause` → `paused` (the target state);
   `end` → `saveToHealth`.
 - **Rest ends** travel as whole milliseconds since 1970 on the sender's clock (2020-09-13 … 2100-01-01). The watch
@@ -209,6 +213,9 @@ gives what `restsAfter` gave before.
   it. Commands ahead of a gap are kept on disk (`commands/ahead-<sid>-<seq>.json`) across restarts; when the session
   closes, the `log`s among them go to Revisar. A row id is recorded in `link_rows` before the row is written, so a
   replay after a crash reuses it. A `log` for a set the plan lacks goes to Revisar (only Descartar).
+  Gym mode hands the handler the rows it logged before the link opened (`phoneRows`, set key → row), so a watch
+  `log` for one of those sets updates that row. After an exercise swap gym mode calls `updatePlan`, so later logs and
+  late sets kept from Revisar use the new exercise.
   After `close()` a command is a late one (held, never applied). Kept-ahead files of a handler that is gone (the app
   stopped mid-session) go to Revisar at the next import scan; the logout warning counts them and the wipe deletes
   them. A handler counts as open before it reads its kept and held commands, so the sweep never moves one meanwhile.

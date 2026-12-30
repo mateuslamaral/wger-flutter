@@ -31,6 +31,7 @@ import 'package:wger/features/routines/providers/gym_state.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/features/routines/widgets/gym_mode/elapsed_time.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
+import 'package:wger/lamaral/feature_roster.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 
@@ -115,7 +116,8 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
       progress = over || total <= 0 ? 1 : 1 - shownSeconds / total;
       if (over && _alertedFor != end) {
         _alertedFor = end;
-        if (gymState.alertOnCountdownEnd) {
+        // With the watch link, gym mode's stored rest vibrates once on any page (FreyaRestAlarm) instead.
+        if (gymState.alertOnCountdownEnd && !FreyaFeatures.watch) {
           HapticFeedback.vibrate();
           SystemSound.play(SystemSoundType.alert);
         }

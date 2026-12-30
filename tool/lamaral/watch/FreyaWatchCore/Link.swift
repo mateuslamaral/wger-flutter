@@ -40,13 +40,16 @@ public struct LinkLive: Equatable {
   public var done: [String]
   /// The last command applied (0 before the first).
   public var lastSeq: Int
+  /// Sets waiting on the watch for its own road to the server (health review §4.9.4); 0 until that road exists.
+  public var unsent: Int
 
   public init(owner: String, sessionId: String, routineId: Int, dayId: Int, iteration: Int, setKey: String?,
               draft: LinkValues?, canLog: Bool, rest: LinkRest?, paused: Bool, phase: LinkPhase, done: [String],
-              lastSeq: Int) {
+              lastSeq: Int, unsent: Int = 0) {
     self.owner = owner; self.sessionId = sessionId; self.routineId = routineId; self.dayId = dayId
     self.iteration = iteration; self.setKey = setKey; self.draft = draft; self.canLog = canLog; self.rest = rest
     self.paused = paused; self.phase = phase; self.done = done; self.lastSeq = lastSeq
+    self.unsent = unsent
   }
 }
 
@@ -66,22 +69,24 @@ public struct LinkCommand: Equatable {
   public var paused: Bool?
   /// `end`: Salvar no Saúde.
   public var saveToHealth: Bool?
+  /// `log` only: when the set was logged on the sending device (epoch ms, Int64 like `rest`).
+  public var at: Int64?
 
   public init(op: LinkOp, sessionId: String, seq: Int, setKey: String? = nil, values: LinkValues? = nil,
-              rest: Int64? = nil, paused: Bool? = nil, saveToHealth: Bool? = nil) {
+              rest: Int64? = nil, paused: Bool? = nil, saveToHealth: Bool? = nil, at: Int64? = nil) {
     self.op = op; self.sessionId = sessionId; self.seq = seq; self.setKey = setKey; self.values = values
-    self.rest = rest; self.paused = paused; self.saveToHealth = saveToHealth
+    self.rest = rest; self.paused = paused; self.saveToHealth = saveToHealth; self.at = at
   }
 
   /// Each op carries exactly its own fields; the others are null.
   var isWellFormed: Bool {
-    let has = [setKey != nil, values != nil, rest != nil, paused != nil, saveToHealth != nil]
+    let has = [setKey != nil, values != nil, rest != nil, paused != nil, saveToHealth != nil, at != nil]
     switch op {
-    case .log: return has == [true, true, false, false, false]
-    case .skipRest, .addRest: return has == [false, false, true, false, false]
-    case .select: return has == [true, false, false, false, false]
-    case .pause: return has == [false, false, false, true, false]
-    case .end: return has == [false, false, false, false, true]
+    case .log: return has == [true, true, false, false, false, true]
+    case .skipRest, .addRest: return has == [false, false, true, false, false, false]
+    case .select: return has == [true, false, false, false, false, false]
+    case .pause: return has == [false, false, false, true, false, false]
+    case .end: return has == [false, false, false, false, true, false]
     }
   }
 }
@@ -101,7 +106,7 @@ public enum LinkMessage: Equatable {
   case cmd(LinkCommand)
   case end(LinkEnd)
   case status
-  case idle
+  case idle(unsent: Int)
 
   public static let version = 2
   /// One link message is small; anything bigger is refused before it is decoded.
@@ -230,8 +235,8 @@ private struct Wire: Codable {
   init(_ m: LinkMessage) { message = m }
 
   static let liveKeys = ["v", "kind", "owner", "sessionId", "routineId", "dayId", "iteration", "setKey", "draft",
-                         "canLog", "rest", "paused", "phase", "done", "lastSeq"]
-  static let cmdKeys = ["v", "kind", "op", "sessionId", "seq", "setKey", "values", "rest", "paused", "saveToHealth"]
+                         "canLog", "rest", "paused", "phase", "done", "lastSeq", "unsent"]
+  static let cmdKeys = ["v", "kind", "op", "sessionId", "seq", "setKey", "values", "rest", "paused", "saveToHealth", "at"]
   static let ids = 1...Int(Int32.max)
 
   private struct Peek: Decodable { let kind: String }
@@ -255,7 +260,8 @@ private struct Wire: Codable {
         dayId: try o.ranged("dayId", Wire.ids), iteration: try o.ranged("iteration", 1...10_000),
         setKey: try o.matchingOpt("setKey", setKeyPattern), draft: try o.objOpt("draft", WireValues.self)?.v,
         canLog: try o.bool("canLog"), rest: try o.objOpt("rest", WireRest.self)?.r, paused: try o.bool("paused"),
-        phase: phase, done: done, lastSeq: try o.ranged("lastSeq", 0...1_000_000)))
+        phase: phase, done: done, lastSeq: try o.ranged("lastSeq", 0...1_000_000),
+        unsent: try o.ranged("unsent", 0...100_000)))
     case "cmd":
       let o = try StrictObject(d, required: Wire.cmdKeys)
       try Wire.version(o)
@@ -264,7 +270,8 @@ private struct Wire: Codable {
       let c = LinkCommand(op: op, sessionId: try o.matching("sessionId", anyUUID), seq: try o.ranged("seq", 1...1_000_000),
                           setKey: try o.matchingOpt("setKey", setKeyPattern),
                           values: try o.objOpt("values", WireValues.self)?.v, rest: restMs,
-                          paused: try o.boolOpt("paused"), saveToHealth: try o.boolOpt("saveToHealth"))
+                          paused: try o.boolOpt("paused"), saveToHealth: try o.boolOpt("saveToHealth"),
+                          at: try o.c.decodeNil(forKey: AnyKey("at")) ? nil : try o.ranged("at", endsAtRange))
       guard c.isWellFormed else { throw FreyaParseError.badValue("op") }
       message = .cmd(c)
     case "end":
@@ -272,10 +279,14 @@ private struct Wire: Codable {
       try Wire.version(o)
       message = .end(LinkEnd(sessionId: try o.matching("sessionId", anyUUID), save: try o.bool("save"),
                              endedAt: try o.date("endedAt")))
-    case "status", "idle":
+    case "status":
       let o = try StrictObject(d, required: ["v", "kind"])
       try Wire.version(o)
-      message = kind == "status" ? .status : .idle
+      message = .status
+    case "idle":
+      let o = try StrictObject(d, required: ["v", "kind", "unsent"])
+      try Wire.version(o)
+      message = .idle(unsent: try o.ranged("unsent", 0...100_000))
     default:
       throw FreyaParseError.badValue("kind")
     }
@@ -294,16 +305,17 @@ private struct Wire: Codable {
       try w.put("routineId", l.routineId); try w.put("dayId", l.dayId); try w.put("iteration", l.iteration)
       try w.opt("setKey", l.setKey); try w.opt("draft", l.draft.map(WireValues.init)); try w.put("canLog", l.canLog)
       try w.opt("rest", l.rest.map(WireRest.init)); try w.put("paused", l.paused); try w.put("phase", l.phase.rawValue)
-      try w.put("done", l.done); try w.put("lastSeq", l.lastSeq)
+      try w.put("done", l.done); try w.put("lastSeq", l.lastSeq); try w.put("unsent", l.unsent)
     case .cmd(let c):
       try w.put("kind", "cmd"); try w.put("op", c.op.rawValue); try w.put("sessionId", c.sessionId)
       try w.put("seq", c.seq); try w.opt("setKey", c.setKey); try w.opt("values", c.values.map(WireValues.init))
       try w.opt("rest", c.rest); try w.opt("paused", c.paused); try w.opt("saveToHealth", c.saveToHealth)
+      try w.opt("at", c.at)
     case .end(let x):
       try w.put("kind", "end"); try w.put("sessionId", x.sessionId); try w.put("save", x.save)
       try w.date("endedAt", x.endedAt)
     case .status: try w.put("kind", "status")
-    case .idle: try w.put("kind", "idle")
+    case .idle(let unsent): try w.put("kind", "idle"); try w.put("unsent", unsent)
     }
   }
 }

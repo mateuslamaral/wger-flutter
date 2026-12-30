@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Freya test harness (health repo runbooks/freya-groundwork-PLAN.md §G3, contract v3 convention 8).
 # usage: tool/lamaral/test.sh [all|py|apply|analyze|leak|drift|core|swift [<feature>]|checks|suite|verify-known|reminders|live_activity|widget|passkeys|app_lock|watch|gym_ui]
-#        (default: all = py → verify-known → apply → analyze → leak → swift → checks → suite → drift)
+#        (default: all = leak → py → verify-known → apply → analyze → swift → checks → suite → drift)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -25,7 +25,7 @@ DART=${DART:-$(dirname "$FLUTTER")/dart}
 # "passed N  failed F  skipped S" line, check that every difference is explained (tests added/removed upstream or
 # by us; never a file that stopped loading), then set MIN_PASSED=N / MAX_SKIPPED=S here in the same commit as the
 # test change, with the reason in the commit message (rebase runbook §6.1).
-MIN_PASSED=3474
+MIN_PASSED=3499
 MAX_SKIPPED=7
 FEATURES=(reminders live_activity widget passkeys app_lock watch gym_ui)
 
@@ -64,8 +64,9 @@ mode_analyze() {
 UPSTREAM_REF=${FREYA_UPSTREAM_REF:-upstream/master}
 
 mode_leak() {
-  # No patched output in the COMMITTED tree (contract: leak guard): no markers, no identity, no icon.
-  if git grep -n -E 'lamaral(-end)?:(identity|l10n|hooks|reminders|live_activity|widget|passkeys|app_lock|watch|gym_ui):' HEAD -- lib ios ':!lib/lamaral'; then
+  # No patched output in the COMMITTED tree (contract: leak guard): no markers, no identity, no icon. lib/lamaral too:
+  # a marker spelled out in a comment there also breaks apply's one-marker-each count. Runs first in `all`.
+  if git grep -n -E 'lamaral(-end)?:(identity|l10n|hooks|reminders|live_activity|widget|passkeys|app_lock|watch|gym_ui):' HEAD -- lib ios; then
     die "patched output committed in HEAD (above)"
   fi
   if git grep -n -E 'org\.lamaral\.wger|HG522KG7YY|<string>Freya</string>' HEAD -- ios; then
@@ -183,7 +184,7 @@ mode_feature() {
 
 cmd=${1:-all}
 case "$cmd" in
-  all) mode_py; mode_verify_known; mode_apply; mode_analyze; mode_leak; mode_swift; mode_checks; mode_suite; mode_drift
+  all) mode_leak; mode_py; mode_verify_known; mode_apply; mode_analyze; mode_swift; mode_checks; mode_suite; mode_drift
        echo "== all OK" ;;
   py) mode_py ;;
   apply) mode_apply ;;
