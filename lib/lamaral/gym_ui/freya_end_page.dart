@@ -31,7 +31,6 @@ import 'package:logging/logging.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:wger/core/consts.dart';
 import 'package:wger/core/network/network_provider.dart';
-import 'package:wger/core/snackbar.dart';
 import 'package:wger/core/widgets/async_value_widget.dart';
 import 'package:wger/core/widgets/datetime_input.dart';
 import 'package:wger/core/widgets/error.dart';
@@ -56,6 +55,7 @@ import 'package:wger/lamaral/gym_ui/theme/freya_facts.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
+import 'package:wger/lamaral/gym_ui/toast.dart';
 
 import 'dashboard/freya_stored_workout.dart';
 import 'freya_gym.dart';
@@ -339,18 +339,19 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
       // Own words: upstream's Portuguese says it the wrong way round, and the second one has none.
       final before = draft.datetimeEnd!.isBefore(draft.datetimeStart);
       setState(() => _detailsOpen = true);
-      showSnackbar(
+      showFreyaToast(
         context,
         before
             ? FreyaTexts.of(context).endBeforeStart
             : FreyaTexts.of(context).tooLong(sessionMaxDuration.inHours),
+        worked: false,
       );
       return;
     }
 
     if ((draft.notes?.length ?? 0) > WorkoutSession.maxNotesChars) {
       setState(() => _detailsOpen = true);
-      showSnackbar(context, FreyaTexts.of(context).commentTooLong);
+      showFreyaToast(context, FreyaTexts.of(context).commentTooLong, worked: false);
       return;
     }
 
@@ -366,18 +367,20 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
       _logger.warning('Could not save the session', e, s);
       if (mounted) {
         setState(() => _saving = false);
-        showSnackbar(
+        showFreyaToast(
           context,
           FreyaTexts.of(context).notSaved,
+          worked: false,
         );
       }
       return;
     }
     HapticFeedback.mediumImpact();
     if (mounted) {
-      showSnackbar(
+      showFreyaToast(
         context,
         FreyaTexts.of(context).workoutSaved,
+        worked: true,
         center: true,
         duration: const Duration(seconds: 2),
       );

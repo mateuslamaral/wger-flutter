@@ -18,17 +18,22 @@
 
 // Freya (lamaral fork) — see tool/lamaral and health runbooks/freya-direction-A-PLAN.md
 
+import 'dart:io';
+
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:wger/core/snackbar.dart';
+import 'package:wger/features/routines/providers/gym_log_notifier.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/features/routines/widgets/gym_mode/exercise_overview.dart';
 import 'package:wger/features/routines/widgets/gym_mode/gym_mode.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/lamaral/gym_ui/progression/target_card.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 import 'package:wger/lamaral/gym_ui/toast.dart';
 import 'package:wger/lamaral/watch/gym_link.dart';
@@ -63,6 +68,13 @@ void main() {
     find.descendant(of: find.byType(SnackBar), matching: find.byType(Material)).first,
   );
 
+  List<IconData?> toastIcons(WidgetTester t) => [
+    for (final i in t.widgetList<Icon>(
+      find.descendant(of: find.byType(SnackBar), matching: find.byType(FreyaIcon)),
+    ))
+      i.icon,
+  ];
+
   final pageButtons = find.byWidgetPredicate(
     (w) =>
         w is FreyaPrimaryButton ||
@@ -82,17 +94,24 @@ void main() {
     expect(box.top, greaterThanOrEqualTo(_headerBottom), reason: where);
   }
 
-  /// Shows a plain toast, then the watch's question with its button, on the page that is open.
+  /// Shows a toast with an icon, then the watch's question with its button, on the page that is open.
   Future<void> check(GymHarness g, String where) async {
     final messenger = ScaffoldMessenger.of(page(g.t));
     final l = AppLocalizations.of(page(g.t));
-    for (final show in [
-      () => showSnackbar(page(g.t), l.errorCouldNotConnectToServer),
-      () => freyaAskEndHere(messenger, pt: l.localeName.startsWith('pt'), onEnd: () {}),
+    for (final (show, icons) in [
+      (
+        () => showFreyaToast(page(g.t), l.errorCouldNotConnectToServer, worked: false),
+        [Icons.warning_rounded],
+      ),
+      (
+        () => freyaAskEndHere(messenger, pt: l.localeName.startsWith('pt'), onEnd: () {}),
+        <IconData>[],
+      ),
     ]) {
       show();
       await g.settle();
       expectClear(g.t, where);
+      expect(toastIcons(g.t), icons, reason: where);
       messenger.removeCurrentSnackBar();
       await g.settle();
     }
@@ -161,10 +180,111 @@ void main() {
     await t.tap(find.byKey(const ValueKey('save-log-button')));
     await g.settle();
     expect(find.text('Salvo'), findsOneWidget);
+    expect(toastIcons(t), [Icons.check_circle_rounded]);
     expectClear(t, 'corrected');
     await t.pump(const Duration(seconds: 3));
     await g.settle();
     await g.close();
+  });
+
+  testGym('Copied values say so with a check', (t) async {
+    final g = await GymHarness.open(t, straight());
+    await g.log(8, 60);
+    g.h.container.read(gymStateProvider.notifier).setCurrentPage(1);
+    await g.settle();
+    final history = find.byIcon(Icons.history_rounded);
+    await t.ensureVisible(history);
+    await t.tap(history);
+    await g.settle();
+    final past = find.byWidgetPredicate((w) => '${w.key}'.contains('freya-past-log-')).first;
+    await t.ensureVisible(past);
+    await t.tap(past);
+    await g.settle();
+    expect(find.text(AppLocalizations.of(page(t)).dataCopied), findsOneWidget);
+    expect(toastIcons(t), [Icons.check_circle_rounded]);
+    await t.pump(const Duration(seconds: 5));
+    await g.settle();
+    await g.close();
+  });
+
+  testGym('A set with nothing in it says so with a warning sign', (t) async {
+    final g = await GymHarness.open(t, straight());
+    final log = g.h.container.read(gymLogProvider.notifier);
+    log.setLog(
+      g.h.container.read(gymLogProvider)!.copyWith()
+        ..repetitions = null
+        ..weight = null,
+    );
+    await g.settle();
+    await t.tap(find.byKey(const ValueKey('save-log-button')));
+    await g.settle();
+    expect(toastIcons(t), [Icons.warning_rounded]);
+    await t.pump(const Duration(seconds: 5));
+    await g.settle();
+    await g.close();
+  });
+
+  double contrast(Color a, Color b) {
+    final (x, y) = (a.computeLuminance() + 0.05, b.computeLuminance() + 0.05);
+    return x > y ? x / y : y / x;
+  }
+
+  for (final brightness in Brightness.values) {
+    testWidgets('Icon and button of a toast stand out: ${brightness.name} mode', (t) async {
+      final semantics = t.ensureSemantics();
+      await pumpApp(
+        t,
+        Theme(
+          data: freyaTheme(brightness),
+          child: ScaffoldMessenger(
+            child: Scaffold(body: Builder(builder: (_) => const Text('page'))),
+          ),
+        ),
+      );
+      final context = t.element(find.text('page'));
+      final messenger = ScaffoldMessenger.of(context);
+      Color ground() => t
+          .widget<Material>(
+            find.descendant(of: find.byType(SnackBar), matching: find.byType(Material)).first,
+          )
+          .color!;
+      Color ink(Finder of) => t
+          .widget<RichText>(find.descendant(of: of, matching: find.byType(RichText)))
+          .text
+          .style!
+          .color!;
+
+      for (final (worked, words, icon) in [
+        (true, 'Salvo', Icons.check_circle_rounded),
+        (false, 'Não salvou', Icons.warning_rounded),
+      ]) {
+        showFreyaToast(context, words, worked: worked);
+        await t.pumpAndSettle();
+        expect(toastIcons(t), [icon]);
+        expect(contrast(ink(find.byType(FreyaIcon)), ground()), greaterThan(4.5), reason: words);
+        // Beside the words, and only they are spoken
+        final sign = t.getRect(find.byType(FreyaIcon));
+        expect(sign.right, lessThan(t.getRect(find.text(words)).left));
+        expect(find.bySemanticsLabel(words), findsOneWidget);
+        messenger.removeCurrentSnackBar();
+        await t.pumpAndSettle();
+      }
+
+      freyaAskEndHere(messenger, pt: true, onEnd: () {});
+      await t.pumpAndSettle();
+      expect(contrast(ink(find.text('Encerrar')), ground()), greaterThan(4.5));
+      expect(toastIcons(t), isEmpty);
+      semantics.dispose();
+    });
+  }
+
+  test('Every toast of the new screens says whether it worked', () {
+    final own = RegExp(r'\b(showSnackbar|SnackBar)\(');
+    for (final f in Directory('lib/lamaral/gym_ui').listSync(recursive: true).whereType<File>()) {
+      if (f.path.endsWith('.dart') && !f.path.endsWith('gym_ui/toast.dart')) {
+        expect(own.hasMatch(f.readAsStringSync()), isFalse, reason: f.path);
+      }
+    }
   });
 
   testGym('A toast on the rest page leaves the update buttons free', (t) async {

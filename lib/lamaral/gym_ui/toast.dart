@@ -22,6 +22,38 @@ import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
+
+/// Shows [message] in a toast, with a bold icon for how it went: a check when it [worked], a warning sign when not.
+/// The words say it too, so VoiceOver reads only them. A question or a neutral message gets no icon: not this one.
+void showFreyaToast(
+  BuildContext context,
+  String message, {
+  required bool worked,
+  bool center = false,
+  Duration duration = const Duration(seconds: 4),
+}) {
+  // A toast is dark in light mode too
+  final c = freyaColors(Brightness.dark);
+  ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(
+      content: Row(
+        mainAxisAlignment: center ? MainAxisAlignment.center : MainAxisAlignment.start,
+        spacing: 10,
+        children: [
+          FreyaIcon(
+            worked ? Icons.check_circle_rounded : Icons.warning_rounded,
+            size: 24,
+            color: worked ? c.success : c.accentBright,
+          ),
+          Flexible(child: Text(message, textAlign: center ? TextAlign.center : null)),
+        ],
+      ),
+      duration: duration,
+    ),
+  );
+}
 
 /// Gym mode's one place for toasts (snackbars): right above the buttons of the page on screen, never over them. The
 /// pages mark where their buttons begin with [FreyaToastFloor]; without a mark a toast stays at the bottom.

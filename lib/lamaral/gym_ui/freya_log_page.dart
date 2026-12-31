@@ -26,7 +26,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:wger/core/snackbar.dart';
 import 'package:wger/features/routines/models/log.dart';
 import 'package:wger/features/routines/models/set_config_data.dart';
 import 'package:wger/features/routines/models/slot_entry.dart';
@@ -290,7 +289,7 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
       i18n: i18n,
     );
     if (error != null) {
-      showSnackbar(context, error);
+      showFreyaToast(context, error, worked: false);
       return;
     }
     final focus = FocusManager.instance.primaryFocus;
@@ -310,9 +309,10 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
     focus?.unfocus();
     // A new set moves the diamonds on; a changed one leaves no trace on the screen
     if (edited) {
-      showSnackbar(
+      showFreyaToast(
         context,
         i18n.successfullySaved,
+        worked: true,
         center: true,
         duration: const Duration(seconds: 2),
       );
@@ -559,7 +559,7 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
                 onTap: () {
                   ref.read(gymLogProvider.notifier).copyValuesFrom(l);
                   ScaffoldMessenger.of(context).hideCurrentSnackBar();
-                  showSnackbar(context, AppLocalizations.of(context).dataCopied);
+                  showFreyaToast(context, AppLocalizations.of(context).dataCopied, worked: true);
                 },
               ),
             ],

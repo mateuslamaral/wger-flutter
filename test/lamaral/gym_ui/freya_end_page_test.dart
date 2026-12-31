@@ -265,6 +265,13 @@ void main() {
       expect(find.byType(GymModeScreen), findsNothing);
       expect(gym().state.isInitialized, isFalse);
       expect(find.text('Treino salvo'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(SnackBar),
+          matching: freyaIcon(Icons.check_circle_rounded),
+        ),
+        findsOneWidget,
+      );
     });
 
     at('the feeling, the comment and both times reach the saved session', (tester) async {
@@ -726,6 +733,7 @@ void main() {
       await save(tester);
       verifyNever(sessionRepo.editLocalDrift(any));
       expect(find.text('Comentário longo demais'), findsOneWidget);
+      expect(freyaIcon(Icons.warning_rounded), findsOneWidget);
       await tester.pump(const Duration(seconds: 5));
     });
 
@@ -758,6 +766,7 @@ void main() {
       await save(tester);
       verifyNever(sessionRepo.editLocalDrift(any));
       expect(find.text('Fim antes do início'), findsOneWidget);
+      expect(freyaIcon(Icons.warning_rounded), findsOneWidget);
       expect(gym().state.isInitialized, isTrue);
 
       tester
@@ -780,6 +789,10 @@ void main() {
       expect(find.byType(GymModeScreen), findsOneWidget);
       expect(gym().state.isInitialized, isTrue);
       expect(find.text('Não salvou. Tente de novo.'), findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(SnackBar), matching: freyaIcon(Icons.warning_rounded)),
+        findsOneWidget,
+      );
 
       clearInteractions(sessionRepo);
       when(sessionRepo.editLocalDrift(any)).thenAnswer((_) async {});
