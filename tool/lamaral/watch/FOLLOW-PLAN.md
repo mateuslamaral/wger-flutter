@@ -265,13 +265,13 @@ the copy.
 | The phone restarts | Same id after the restore; with a new id, the Health workout splits (old one saved only if it had a set), and old-id logs go to Revisar |
 | `end` while HealthKit isn't recovered yet | `ending` waits for recovery; cleared only after the save |
 | A command after the phone ended the session, or after Encerrar | Kept, sent, Revisar on the phone (step 3a) |
-| The `end` is lost | 20 min: `status`, and the prompt when it gets no answer; 60 min: saved, ending at the later of last contact and last use |
+| The `end` is lost | 20 min: `status` when reachable, nothing asked on the Watch; 60 min: saved, ending at the later of last contact and last use |
 | A second `end`, timeout or wipe while the save runs | Nothing: one save at a time |
 | A led start while a workout is ending | Waits, then runs after the save |
 | The phone never sends a `live` after a led start | "Aguardando o iPhone": "Treinar só no relógio" from 30 s; at 3 min the session ends unsaved |
 | A saved part (non-full wipe), then Acompanhar after a new login | The new Health workout starts where the saved part ended; no overlap |
 | Encerrar on the Watch with the phone away | The Watch ends and saves Health now; the phone applies the waiting sets, then the end, on return |
-| A late Watch end after the phone went on (a later phone set) | The phone asks before ending |
+| A late Watch end after the phone went on (a later phone set) | The phone ends it too, without a question, at that later set |
 | A late Watch end after the phone started a new workout | Dropped: another session id never ends |
 | A Watch end while gym mode isn't open | Kept on disk until that workout reopens |
 | Both edit reps or weight at once (part 2) | The phone decides by `draftRev`; a Watch edit on an old base is dropped and corrected |
@@ -310,7 +310,7 @@ Every new test is seen failing with its fix removed (mutation run), as in steps 
   - the display: from the copy, without that day, `exercise`, no `setKey` → no log button;
   - local rest while dropped; known rests and the 2 s rule;
   - `ending`: waits for recovery, retried after a failed save, cleared only on success, never a second save;
-  - the 20/60 min timers and what restarts them; `status` with no answer → the prompt; recovery with `follow.json`;
+  - the 20/60 min timers and what restarts them; `status` with no answer → nothing asked; recovery with `follow.json`;
     the three-key context;
   - "no `EventQueue` entry in follow mode", checked after every action.
 - **Dart:**
@@ -347,8 +347,8 @@ session.
 11. The login expiring on the phone with Watch sets waiting → the Watch stops following and keeps them, and
     `Desligar relógio` counts them. After sign-in they reach Revisar, once.
 12. Finish on the phone with Salvar → one Health workout with heart rate; Não salvar → none.
-13. The phone force-quit for good → the prompt at 20 min; untouched, saved at 60 min, ending at the later of the last
-    contact and the last use.
+13. The phone force-quit for good → nothing asked on the Watch at 20 min; saved at 60 min, ending at the later of the
+    last contact and the last use.
 14. A workout started on the Watch first, then Começar treino → the Watch keeps its own, and the phone stops sending.
 15. A led start with no link (the phone's Wi-Fi and Bluetooth off right after the start, or gym mode closed at once) →
     "Aguardando o iPhone", then "Treinar só no relógio" from 30 s; untouched, back to Hoje at 3 min with nothing in
@@ -434,7 +434,7 @@ session.
 | 4 Following again starts where the saved part ended | Actions → Following again after a saved part |
 | 5 No second save while ending; a led start waits | Entering; End |
 | 6 A time limit for "Aguardando o iPhone" | Entering → led start, step 5 |
-| 7 `status` with no answer at 20 min → the prompt | Timeouts |
+| 7 `status` with no answer at 20 min → no prompt since Dec 31 (the Watch keeps going until the `end` or 60 min) | Timeouts |
 | 8 Lead once past the start page or with a set done | When the phone leads |
 | 9 `owner` on each command; `Desligar relógio` keeps unshown sets | `cmd` carries; Waiting commands are kept… |
 | Swipes without a seq: parsers and phone | `cmd` carries; Phone changes 2 |

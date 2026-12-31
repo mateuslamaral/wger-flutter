@@ -635,6 +635,13 @@ public struct FollowData: Codable, Equatable {
 
   /// The summary's choice after Encerrar. "Não salvar" also replaces a save that is failing (never in flight:
   /// AppModel runs one save at a time).
+  /// The summary's Health choice (Salvar no Saúde / Não salvar) shows: only for a workout ended on the watch itself
+  /// (Encerrar) and not yet answered. One the phone ended, or the 60 min save, decides by itself and asks nothing.
+  public var asksHealth: Bool {
+    if case .stopped? = current?.phase { return true }
+    return false
+  }
+
   public mutating func endStopped(save: Bool) -> FollowEndEffect {
     guard var s = current else { return .ignored }
     if case .ending(true, let at) = s.phase, !save {
@@ -781,7 +788,9 @@ public struct FollowData: Codable, Equatable {
     var d = s.draft ?? FollowDraft()
     guard d.key == key, d.open, let epoch = d.epoch else {
       if d.waitingBase?[key] == nil {
-        let base = FollowWaitBase(version: d.seen?[key] ?? d.epoch.map { FollowVersion(epoch: $0, rev: 0) },
+        // A version seen before the phone's link restarted (another epoch) says nothing now: rev 0 of the current one.
+        let known = d.seen?[key].flatMap { $0.epoch == d.epoch ? $0 : nil }
+        let base = FollowWaitBase(version: known ?? d.epoch.map { FollowVersion(epoch: $0, rev: 0) },
                                   before: LinkValues(reps: p.reps, weight: p.weight, rir: p.rir, weightUnit: p.weightUnitId))
         d.waitingBase = (d.waitingBase ?? [:]).merging([key: base]) { $1 }
       }

@@ -276,6 +276,22 @@ struct FollowTests {
       check(g.outbox.isEmpty, "until its transfer finished")
     }
 
+    run("the summary's Health choice shows only for a workout ended on the watch itself") {
+      var f = following()
+      check(!f.asksHealth, "following: no summary")
+      _ = f.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(30)), now: at(31))
+      check(!f.asksHealth, "ended on the phone: saved as it chose, nothing asked")
+      check(f.endStopped(save: true) == .ignored, "a tap can't start another choice")
+      var g = following()
+      _ = try g.encerrar(now: at(10), outstanding: [])
+      check(g.asksHealth, "Encerrar on the watch: Salvar no Saúde / Não salvar")
+      _ = g.endStopped(save: true)
+      check(!g.asksHealth, "answered: saving, nothing more to ask")
+      var h = following()
+      _ = h.endHere(save: true, endedAt: at(60 * 60))
+      check(!h.asksHealth, "the 60 min save asks nothing")
+    }
+
     run("timers: 20 min asks the phone, no answer asks nothing on the watch, 60 min saves at the later of contact and use") {
       var f = following()
       check(f.timeout(now: at(19 * 60), reachable: true) == FollowTimeout.none, "19 min")
@@ -674,6 +690,15 @@ struct FollowTests {
       _ = try m.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(4))
       _ = m.receive(live(sentAt: at(9), setKey: "101:1", draft: vals(10, 72), epoch: ep1, rev: 4), copy: copy, now: at(9))
       check(try m.sendWaiting(now: at(9)) == nil && draftOf(m).weight == 72, "changed since (rev 4): the phone's 72")
+      // The phone's app restarted (new epoch) after the watch last saw 101:1 at rev 3: the first edit after it
+      // counts on rev 0 of the new epoch, so the unchanged set takes it.
+      var r = following(live(setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 3))
+      _ = r.receive(live(sentAt: at(2), setKey: "102:1", draft: vals(8, 50), epoch: ep2, rev: 0), copy: copy, now: at(2))
+      _ = try r.select(index: i1, now: at(3), reachable: false)
+      _ = try r.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(4))
+      _ = r.receive(live(sentAt: at(9), setKey: "101:1", draft: vals(10, 60), epoch: ep2, rev: 0), copy: copy, now: at(9))
+      let rc = cmd(try r.sendWaiting(now: at(9)))
+      check((rc["values"] as? NSDictionary)?["weight"] as? Double == 65, "unchanged since the restart: sent", "\(rc)")
     }
 
     run("part 2: an edit without a reply is asked again with status and sent once more only on the same version") {

@@ -272,7 +272,7 @@ const _linkSchema = [
 ];
 
 /// v3: when gym mode last saved a set of a link session through the link (the watch's own sets never count). The
-/// watch's end asks on the phone when a set was saved here after its tap; a set's own date is when its form opened.
+/// watch's end ends the workout here at a set saved after its tap, if any; a set's own date is when its form opened.
 const _phoneSavedSchema = [
   '''
   CREATE TABLE IF NOT EXISTS link_phone_saved (

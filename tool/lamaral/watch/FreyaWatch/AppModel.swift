@@ -305,8 +305,8 @@ final class AppModel: ObservableObject {
   /// Summary: `Salvar no Saúde` / `Não salvar` (sets are kept either way, W-D12).
   func finish(saveToHealth: Bool) async {
     if isFollowShown {
-      // "Não salvar" also replaces a save that keeps failing, but never one in flight.
-      guard !followSaving else { return }
+      // Only the watch's own Encerrar asks: never a workout the phone ended, which saves as the phone chose.
+      guard !followSaving, follow.asksHealth else { return }
       runFollowEnd(follow.endStopped(save: saveToHealth))
       persistFollow()
       return
@@ -469,6 +469,9 @@ final class AppModel: ObservableObject {
     }
     return v
   }
+
+  /// The summary's Salvar no Saúde / Não salvar show: the watch's own workout, or one ended here by Encerrar.
+  var summaryAsks: Bool { session != nil || follow.asksHealth }
 
   /// Registrar shows: always for the watch's own workout; in follow mode only while the phone shows a set.
   var canLog: Bool { session != nil || follow.canLog }

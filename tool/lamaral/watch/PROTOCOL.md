@@ -388,7 +388,8 @@ reason, is `tool/lamaral/watch/FOLLOW-PLAN.md` (revision 3).
   watch already shows it, so the phone goes to the set; an edit made meanwhile waits on the watch, shown, also after
   going back or moving on to another set, and goes as `cmd draft` once a `live` carries the set's `draft` (the phone's
   numbers don't replace it); it is dropped when the set is logged on either device. It keeps the phone's version of
-  the set it was made on (the epoch and rev of the newest `live` naming that set, else rev 0 of the current epoch):
+  the set it was made on (the epoch and rev of the newest `live` naming that set in the current epoch, else rev 0 of
+  the current epoch: a version from before the phone's link restarted counts as unknown):
   a `live` with another version (the phone changed the set since, or restarted) drops it, and the phone's numbers
   show (without a draft, those the set showed before the edit). A sent edit keeps showing until a
   `live` includes it, and is dropped when a `live` moves the rev or the epoch, or comes without a `draft` before

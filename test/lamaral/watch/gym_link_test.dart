@@ -1558,6 +1558,47 @@ void main() {
         },
       );
 
+      test(
+        'a new workout started before the late end of the stored one arrives: only the old one ends',
+        () async {
+          final id = await stopped();
+          await PreferenceHelper.asyncPref.remove(PREFS_WORKOUT_PROGRESS);
+          await PreferenceHelper.asyncPref.remove(freyaLinkSessionKey);
+          final c = containerWith();
+          addTearDown(c.dispose);
+          startGym(c);
+          final newId = await following(c);
+          expect(newId, isNot(id), reason: 'Começar treino gets a new session');
+          sent.clear();
+          await fromNative('linkMessage', watchEnd(id));
+          for (var i = 0; i < 1000; i++) {
+            final row = (await db.select(db.workoutSessionTable).get()).firstWhere(
+              (r) => r.id == id,
+            );
+            if (row.datetimeEnd != null) {
+              break;
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+          await idle();
+          final rows = {for (final r in await db.select(db.workoutSessionTable).get()) r.id: r};
+          expect(
+            rows[id]!.datetimeEnd?.isAtSameMomentAs(tap),
+            isTrue,
+            reason: 'the old one ends at the tap',
+          );
+          expect(rows[newId]?.datetimeEnd, isNull, reason: 'the new one goes on');
+          expect(c.read(gymStateProvider).isInitialized, isTrue);
+          expect(ui, isEmpty, reason: 'gym mode stays, nothing asked');
+          expect(
+            methods(),
+            isNot(contains('transferEnd')),
+            reason: 'no end goes to the watch for the new one',
+          );
+          expect(c.read(freyaLinkStateProvider), FreyaLinkState.following);
+        },
+      );
+
       test('a workout the phone already ended stays as it is', () async {
         final id = await stopped();
         final ended = workoutStart.add(const Duration(minutes: 30));

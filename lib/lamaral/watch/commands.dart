@@ -481,7 +481,8 @@ class WatchCommandHandler {
   /// row. A new row's id is minted and recorded as the set's row before the row is written (as for the watch's logs),
   /// so after a crash in between the next log of that set writes it under the same id. [log] gets the session's id.
   /// The link's own storage failing never stops the phone's write: the set is then saved as without the link. The
-  /// time of the call is noted as the session's latest phone save (the watch's end asks when one came after its tap),
+  /// time of the call is noted as the session's latest phone save (the watch's end then ends the workout at it, when
+  /// it came after its tap),
   /// and as that set's (an older watch log of it never replaces it, [WatchCommandOutcome.phoneNewer]).
   Future<void> phoneWrite(
     String setKey,
