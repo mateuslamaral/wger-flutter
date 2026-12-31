@@ -15,6 +15,7 @@ DASH=lib/core/dashboard.dart
 CAL=lib/core/widgets/dashboard/calendar.dart
 BAR=lib/core/widgets/app_bar.dart
 TABS=lib/core/home_tabs_screen.dart
+ERRORS=lib/core/error_dialogs.dart
 
 state=$(grep -E '^gym_ui=' tool/lamaral/features.conf | cut -d= -f2 || true)
 case "$state" in
@@ -35,6 +36,7 @@ case "$state" in
     [ "$(grep -c 'tooltip: .*lamaral:gym_ui' "$BAR")" = 2 ] || fail "U9 expected 2 named buttons in $BAR"
     grep -q 'freyaSyncName(context, status.label)' "$BAR" || fail "U9 the cloud button has no Freya name in $BAR"
     [ "$(grep -c 'freyaDashboardTitle\|alwaysShow' "$TABS")" = 2 ] || fail "U9 tab names missing in $TABS"
+    [ "$(grep -c 'freyaToastContent(message, worked: false)' "$ERRORS")" = 2 ] || fail "the app's two failure toasts have no icon in $ERRORS"
     ;;
   off)
     ! grep -rq 'lamaral:gym_ui' lib/features lib/core || fail "gym_ui=off but upstream files carry gym_ui edits"

@@ -38,6 +38,7 @@ import 'package:wger/lamaral/gym_ui/strings.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
+import 'package:wger/lamaral/gym_ui/toast.dart';
 
 import 'freya_gym.dart';
 import 'freya_log_page.dart';
@@ -325,6 +326,7 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
               },
             ),
           ),
+          const FreyaToastFloor(),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
             child: bigText || !canExtend || over

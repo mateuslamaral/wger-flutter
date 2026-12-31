@@ -31,6 +31,7 @@ final freyaAppleIcons = <IconData, (IconData, double)>{
   Icons.arrow_forward_rounded: (CupertinoIcons.arrow_right, 0.88),
   Icons.arrow_upward_rounded: (CupertinoIcons.arrow_up, 0.88),
   Icons.bedtime_outlined: (CupertinoIcons.moon, 0.95),
+  Icons.check_circle_rounded: (CupertinoIcons.checkmark_circle_fill, 1),
   Icons.check_rounded: (CupertinoIcons.checkmark_alt, 1.08),
   Icons.chevron_left: (CupertinoIcons.chevron_left, 0.75),
   Icons.chevron_left_rounded: (CupertinoIcons.chevron_left, 0.72),
@@ -63,6 +64,7 @@ final freyaAppleIcons = <IconData, (IconData, double)>{
   Icons.tune_rounded: (CupertinoIcons.slider_horizontal_3, 1),
   Icons.undo_rounded: (CupertinoIcons.arrow_uturn_left, 0.92),
   Icons.warning_amber_rounded: (CupertinoIcons.exclamationmark_triangle, 0.95),
+  Icons.warning_rounded: (CupertinoIcons.exclamationmark_triangle_fill, 1),
 };
 
 /// Material's, because Apple's set has no good match.

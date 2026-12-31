@@ -25,7 +25,6 @@ import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:wger/core/snackbar.dart';
 import 'package:wger/features/routines/providers/gym_state.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/lamaral/gym_ui/freya_gym.dart';
@@ -37,6 +36,7 @@ import 'package:wger/lamaral/gym_ui/strings.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
+import 'package:wger/lamaral/gym_ui/toast.dart';
 
 /// The card for the gym page [pageKey], or nothing. [padding] goes around it only while it shows.
 class FreyaTargetCard extends ConsumerStatefulWidget {
@@ -78,7 +78,7 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
       }
     }
     if (mounted && message != null) {
-      showSnackbar(context, message);
+      showFreyaToast(context, message, worked: false);
     }
   }
 
