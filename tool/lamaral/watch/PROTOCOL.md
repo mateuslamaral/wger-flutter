@@ -198,7 +198,12 @@ Values { "reps": num | null, "weight": num | null, "rir": num | null,     // eac
   (the `epoch`/`rev` it was based on, and `edit`, the watch's counter for that set, 1–1000000). The phone applies it
   only to the set on screen, not done, when epoch and rev still match and `edit` is above the last it applied; it
   then answers with a `live` whose `watchEdit` includes it. Watch edits don't raise `draftRev`. `base` is `null` for
-  every other op. The watch's parser rejects `draft`, like `select`.
+  every other op. The watch's parser rejects `draft`, like `select`. A `live` without a `draft` (an overview, a rest)
+  means the phone takes no edit of `setKey` now.
+- **The newer values stay:** the phone keeps when gym mode last saved each set of a link session (`link_set_saved`,
+  ledger v4: a new row or an edit of the set's row). A watch `log` whose `at` is before that time doesn't change the
+  row: it waits in Revisar (Manter replaces the phone's values). A late `end` keeps the session's late sets first only
+  when the phone didn't save that set after the watch logged it; those stay in Revisar.
 - **Units:** `values` in `log` and `draft`, `draft` in `live` and `doneValues` carry `weightUnit`; the phone saves a
   set in that unit, never converts.
 - `done`: at most 500 set keys, no duplicates. `seq` 1–1000000, `lastSeq` 0–1000000.
@@ -370,8 +375,10 @@ reason, is `tool/lamaral/watch/FOLLOW-PLAN.md` (revision 3).
   later); a set that leaves `done` is undone here. Sets the copy lacks (an exercise added on the phone, `x<id>`
   keys) show from the `live` alone and can be logged; `log` carries the page's unit. An Ajustar change goes as
   `cmd draft` (throttled to about three a second, the last always) with the phone's epoch/rev and the next edit
-  number for that set (continued from `live.watchEdit`); it keeps showing until a `live` includes it, and is dropped
-  when a `live` moves the rev or the epoch. An edit without an answer, a swipe out of reach or a failed one: `status`
+  number for that set (continued from `live.watchEdit`), only while the newest `live` carries a `draft` (otherwise
+  Ajustar's change stays on that screen, for its log); it keeps showing until a `live` includes it, and is dropped
+  when a `live` moves the rev or the epoch, or comes without a `draft` before including it: the set then shows the
+  phone's numbers from before the edit. An edit without an answer, a swipe out of reach or a failed one: `status`
   when the phone is reachable again, then the newest such edit once more if its version still holds. While an old
   part is held or being saved, a `live` of yet another session is answered with `idle` (the phone keeps sending).
   "O Saúde não salvou o treino" taps the wrist when it appears.

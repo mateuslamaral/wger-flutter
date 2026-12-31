@@ -30,6 +30,7 @@ import 'package:wger/lamaral/watch/commands.dart';
 import 'package:wger/lamaral/watch/ledger.dart';
 import 'package:wger/lamaral/watch/link.dart';
 import 'package:wger/lamaral/watch/paths.dart';
+import 'package:wger/lamaral/watch/review.dart';
 
 import '../../helpers/in_memory_drift.dart';
 
@@ -44,9 +45,10 @@ WatchLinkCommand _log(
   String session = _sid,
   String owner = _owner,
   int? unit,
+  int at = 1797509190000,
 }) => WatchLinkCommand.log(
   owner: owner,
-  at: 1797509190000,
+  at: at,
   sessionId: session,
   seq: seq,
   setKey: key,
@@ -844,6 +846,69 @@ void main() {
         expect(r, hasLength(1));
         expect((r.single['id'], r.single['reps']), (watchRow, 7));
       });
+
+      test(
+        "part 2: a watch log older than the phone's save of that set leaves the phone's numbers; it waits in "
+        'Revisar, where Manter still takes it',
+        () async {
+          final h = await open();
+          final log = draft('102:1', 8);
+          await write(h, '102:1', log); // saved at 12:05
+          final older = now.subtract(const Duration(minutes: 1)).millisecondsSinceEpoch;
+          expect(await h.handle(_log(1, '102:1', reps: 11, at: older)), [
+            (1, WatchCommandOutcome.phoneNewer),
+          ]);
+          expect((await rows()).single['reps'], 8);
+          expect(gym.loggedRows, isEmpty, reason: "gym mode keeps the phone's set");
+          final items = await watchLateCommandItems(ledger, paths, _owner);
+          expect(
+            (items.single.setKey, items.single.values?.reps, items.single.canKeep),
+            ('102:1', 11, true),
+          );
+          await watchKeepLateCommand(db, ledger, paths, items.single);
+          expect((await rows()).single['reps'], 11, reason: 'Manter is a tap: it replaces');
+        },
+      );
+
+      test(
+        "part 2: the phone's edit of a logged set counts as its save: an older watch log of it waits in Revisar",
+        () async {
+          var at =
+              now; // the phone logs it at 12:05, the watch at 12:06, the phone edits it at 12:07
+          final h = await WatchCommandHandler.open(
+            session: const WatchLinkSession(sessionId: _sid, owner: _owner, sets: _plan),
+            gym: gym,
+            repo: WorkoutLogRepository(db),
+            ledger: ledger,
+            paths: paths,
+            now: () => at,
+          );
+          final log = draft('102:1', 8);
+          await write(h, '102:1', log);
+          at = now.add(const Duration(minutes: 2));
+          log.repetitions = 6;
+          await write(h, '102:1', log, extra: true); // the set is done: wasDone
+          final watchAt = now.add(const Duration(minutes: 1)).millisecondsSinceEpoch;
+          expect(await h.handle(_log(1, '102:1', reps: 11, at: watchAt)), [
+            (1, WatchCommandOutcome.phoneNewer),
+          ]);
+          expect((await rows()).single['reps'], 6);
+        },
+      );
+
+      test(
+        "part 2: a watch log newer than the phone's save of that set replaces its numbers",
+        () async {
+          final h = await open();
+          await write(h, '102:1', draft('102:1', 8)); // saved at 12:05
+          final newer = now.add(const Duration(minutes: 1)).millisecondsSinceEpoch;
+          expect(await h.handle(_log(1, '102:1', reps: 11, at: newer)), [
+            (1, WatchCommandOutcome.applied),
+          ]);
+          expect((await rows()).single['reps'], 11);
+          expect(await watchLateCommandItems(ledger, paths, _owner), isEmpty);
+        },
+      );
 
       test('a set the plan lacks is written as gym mode would, outside the link', () async {
         final h = await open();

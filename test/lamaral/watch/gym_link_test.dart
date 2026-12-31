@@ -1461,6 +1461,43 @@ void main() {
         },
       );
 
+      test(
+        'part 2: a late set of one the phone saved after the watch logged it stays in Revisar, no row changed',
+        () async {
+          final id = await stopped();
+          final loggedAt = tap.subtract(const Duration(minutes: 5));
+          Future<void> late(int seq, String key) => holdLateWatchCommand(
+            ledger: ledger,
+            paths: paths,
+            command: WatchLinkCommand.log(
+              owner: _owner,
+              sessionId: id,
+              seq: seq,
+              setKey: key,
+              values: const WatchLinkValues(reps: 7, weight: 40, rir: null),
+              at: loggedAt.millisecondsSinceEpoch,
+            ),
+            now: tap,
+          );
+          await late(1, '1:1');
+          await late(2, '1:2');
+          // Gym mode saved set 1 a minute after the watch logged it; set 2 never.
+          await ledger.notePhoneSetSaved(id, '1:1', loggedAt.add(const Duration(minutes: 1)));
+          final c = containerWith();
+          addTearDown(c.dispose);
+          File('${paths.cmdInbox.path}/100-a.json').writeAsStringSync(watchEnd(id, seq: 3));
+          await c.read(freyaGymLinkProvider).drain();
+          final rows = await db.select(db.workoutLogTable).get();
+          expect(rows, hasLength(1), reason: 'set 2 only');
+          expect(
+            [for (final h in await held()) h.seq],
+            [1],
+            reason: "set 1's older values wait for a tap",
+          );
+          expect((await sessionRow()).datetimeEnd?.isAtSameMomentAs(tap), isTrue);
+        },
+      );
+
       test('kept before the app stopped, it applies at the start', () async {
         final id = await stopped();
         File('${paths.commands.path}/end-$id.json').writeAsStringSync(watchEnd(id));
@@ -1697,6 +1734,38 @@ void main() {
         await fromNative('linkMessage', draft(id, '1:1', v, epoch: epoch, rev: 1, edit: 1));
         expect(c.read(gymLogProvider)!.repetitions, 3);
         expect(await held(), isEmpty, reason: 'an edit never goes to Revisar');
+      },
+    );
+
+    test(
+      "on the exercise's overview the form's set has no draft, so the watch can't edit it; a stray edit is "
+      'dropped and the reply still has none',
+      () async {
+        final c = containerWith();
+        addTearDown(c.dispose);
+        startGym(c);
+        final n = c.read(gymStateProvider.notifier)..setShowExercisePages(true);
+        final id = await following(c);
+        await show(c, 'log:1:1');
+        await until(() => lastLive().draft?.reps == 8);
+        final epoch = lastLive().draftEpoch!;
+        // Back to the overview before set 1, which names set 1 as the one that comes next.
+        n.setCurrentPage(n.state.pageIndexOf('log:1:1')! - 1);
+        expect(n.state.getSlotEntryPageByIndex()!.type, SlotPageType.exerciseOverview);
+        await until(() => lastLive().draft == null);
+        expect(lastLive().setKey, '1:1', reason: 'the overview names the set that comes next');
+        final live = await reply(
+          draft(
+            id,
+            '1:1',
+            const WatchLinkValues(reps: 8, weight: 65, rir: null, weightUnit: 1),
+            epoch: epoch,
+            rev: 0,
+            edit: 1,
+          ),
+        );
+        expect(c.read(gymLogProvider)!.weight, isNot(65));
+        expect((live.draft, live.watchEdit), (null, 0), reason: 'the watch drops its edit on this');
       },
     );
 

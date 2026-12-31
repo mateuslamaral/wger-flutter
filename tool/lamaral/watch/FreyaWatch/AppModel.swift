@@ -700,7 +700,7 @@ final class AppModel: ObservableObject {
   /// The phone's version of the shown set (Ajustar reloads its values when it changes: a phone change wins).
   var followPhoneVersion: String? {
     guard let d = follow.current?.draft else { return nil }
-    return "\(d.epoch ?? "")/\(d.key ?? "")/\(d.rev)"
+    return "\(d.epoch ?? "")/\(d.key ?? "")/\(d.rev)/\(d.open)"
   }
 
   /// An Ajustar edit while following: shown at once, sent to the phone throttled.

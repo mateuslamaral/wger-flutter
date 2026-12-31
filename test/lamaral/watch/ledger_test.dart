@@ -250,6 +250,35 @@ void main() {
     await l.close();
   });
 
+  test("a v3 ledger upgrades: each set's phone save is recorded, the latest kept", () async {
+    final l = await WatchLedger.open(
+      NativeDatabase.memory(
+        setup: (raw) {
+          raw.execute(
+            'CREATE TABLE link_phone_saved (session_id TEXT NOT NULL PRIMARY KEY, saved_at INTEGER NOT NULL)',
+          );
+          raw.execute("INSERT INTO link_phone_saved VALUES ('${uuid(1)}', 5)");
+          raw.execute('PRAGMA user_version = 3');
+        },
+      ),
+    );
+    expect((await l.phoneSavedAt(uuid(1)))!.millisecondsSinceEpoch, 5);
+    final at = DateTime.utc(2026, 12, 31, 9);
+    await l.notePhoneSetSaved(uuid(1), '1:1', at);
+    await l.notePhoneSetSaved(uuid(1), '1:1', at.subtract(const Duration(minutes: 1)));
+    await l.notePhoneSetSaved(uuid(1), '1:2', at.subtract(const Duration(minutes: 2)));
+    expect((await l.phoneSetSavedAt(uuid(1), '1:1'))!.isAtSameMomentAs(at), isTrue);
+    expect(
+      (await l.phoneSetSavedAt(
+        uuid(1),
+        '1:2',
+      ))!.isAtSameMomentAs(at.subtract(const Duration(minutes: 2))),
+      isTrue,
+    );
+    expect(await l.phoneSetSavedAt(uuid(2), '1:1'), isNull);
+    await l.close();
+  });
+
   test('event files: only native names, oldest receivedAt first', () async {
     final env = await WatchTestEnv.create(seed: false);
     File('${env.paths.inbox.path}/200-b.json').writeAsStringSync('{}');

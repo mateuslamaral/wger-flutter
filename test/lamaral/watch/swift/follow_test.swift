@@ -518,6 +518,38 @@ struct FollowTests {
       check(try h.edit(SetValues(reps: 11, weight: 60, rir: nil), now: at(2)) == nil, "a done set: not sent")
     }
 
+    run("part 2: with the phone on the overview (no draft) the set can't be edited; an edit it dropped shows no more") {
+      // The phone on the exercise's overview: it names set 101:1 as the next one, without a draft.
+      var f = following(live(setKey: "101:1", epoch: ep1, rev: 1))
+      let shown = draftOf(f)
+      check(try f.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(1)) == nil, "not sent")
+      check(draftOf(f) == shown && f.current?.draft?.pending.isEmpty == true, "nor shown", "\(draftOf(f))")
+      // Edited while the phone showed the set, which went to the overview before the edit came: dropped there.
+      var g = following(live(setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 1))
+      _ = try g.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(1))
+      check(draftOf(g).weight == 65, "shown while the phone takes edits")
+      _ = g.receive(live(sentAt: at(5), setKey: "101:1", epoch: ep1, rev: 1, watchEdit: 0), copy: copy, now: at(5))
+      check(draftOf(g) == SetValues(reps: 10, weight: 60, rir: nil), "the phone's 60 again, not 65", "\(draftOf(g))")
+      check(g.current?.draft?.pending.isEmpty == true, "the edit is gone")
+      g.editUnanswered(key: "101:1")
+      _ = g.reachableAgain()
+      check(try g.resendEdit() == nil, "and never sent again")
+      // Two edits, then dropped: the numbers from before the first.
+      var h = following(live(setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 1))
+      _ = try h.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(1))
+      _ = try h.edit(SetValues(reps: 10, weight: 70, rir: nil), now: at(2))
+      _ = h.receive(live(sentAt: at(5), setKey: "101:1", epoch: ep1, rev: 1, watchEdit: 0), copy: copy, now: at(5))
+      check(draftOf(h).weight == 60, "before the first edit", "\(draftOf(h))")
+      // The phone took the first in (its live says 65), then went to the overview before the second: 65.
+      var i = following(live(setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 1))
+      _ = try i.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(1))
+      _ = i.receive(live(sentAt: at(3), setKey: "101:1", draft: vals(10, 65), epoch: ep1, rev: 1, watchEdit: 1),
+                    copy: copy, now: at(3))
+      _ = try i.edit(SetValues(reps: 10, weight: 70, rir: nil), now: at(4))
+      _ = i.receive(live(sentAt: at(5), setKey: "101:1", epoch: ep1, rev: 1, watchEdit: 1), copy: copy, now: at(5))
+      check(draftOf(i).weight == 65, "the phone's last one", "\(draftOf(i))")
+    }
+
     run("part 2: an edit without a reply is asked again with status and sent once more only on the same version") {
       var f = following(live(setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 1))
       let j = try f.edit(SetValues(reps: 11, weight: 60, rir: nil), now: at(1))!

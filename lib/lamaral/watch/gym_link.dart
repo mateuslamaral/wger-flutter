@@ -1414,11 +1414,20 @@ class FreyaGymLink implements WatchLinkGym {
   }
 
   /// The watch's late sets of [end]'s session still waiting in Revisar (sent before its end) go into that workout
-  /// first, as Manter does, so none is left out of it.
+  /// first, as Manter does, so none is left out of it; one of a set gym mode saved after the watch logged it stays in
+  /// Revisar (the newer values stay, only a tap on Manter replaces them).
   Future<void> _keepLateSets(FreyaLinkBackend backend, WatchLinkCommand end) async {
     final db = _ref.read(driftPowerSyncDatabase);
     for (final item in await watchLateCommandItems(backend.ledger, backend.paths, end.owner)) {
-      if (item.held.sessionId == end.sessionId && item.canKeep && item.held.seq < end.seq!) {
+      if (item.held.sessionId == end.sessionId &&
+          item.canKeep &&
+          item.held.seq < end.seq! &&
+          !await watchPhoneSavedSetAfter(
+            backend.ledger,
+            end.sessionId,
+            item.setKey!,
+            item.loggedAt ?? item.held.firstSeen,
+          )) {
         try {
           await watchKeepLateCommand(db, backend.ledger, backend.paths, item);
         } catch (e) {

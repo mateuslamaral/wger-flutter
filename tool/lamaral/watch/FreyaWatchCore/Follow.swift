@@ -47,6 +47,9 @@ public struct FollowEdit: Codable, Equatable {
   public var unanswered = false
   /// Sent again once after such a `status`.
   public var resent = false
+  /// What the set showed before the first of these edits (the phone's numbers: an edit needs its draft), shown again
+  /// when the phone drops the edit.
+  public var before: LinkValues?
 }
 
 /// The phone's version of the shown set and the watch's edits (part 2, `FollowState.draft`).
@@ -56,6 +59,8 @@ public struct FollowDraft: Codable, Equatable {
   public var rev = 0
   public var key: String?
   public var watchEdit = 0
+  /// The newest `live` carried a draft for its set: the phone takes an edit of it (only then can the watch edit it).
+  public var open = false
   /// The watch's edit counter per set (continues from `live.watchEdit`, so a new edit is never taken for an old one).
   public var counters: [String: Int] = [:]
   /// Edits not yet included, by set (only the shown set keeps one).
@@ -744,12 +749,15 @@ public struct FollowData: Codable, Equatable {
   public mutating func edit(_ values: SetValues, now: Date) throws -> String? {
     guard var s = current, s.isActive, let key = s.setKey, s.view.logs[key] == nil,
           let i = s.view.pages.firstIndex(where: { $0.key == key }),
-          var d = s.draft, d.key == key, let epoch = d.epoch else { return nil }
+          var d = s.draft, d.key == key, d.open, let epoch = d.epoch else { return nil }
     let n = min(1_000_000, (d.counters[key] ?? 0) + 1)  // `applyDraft` keeps it at or above `live.watchEdit`
-    let v = LinkValues(reps: values.reps, weight: values.weight, rir: values.rir,
-                       weightUnit: s.view.pages[i].weightUnitId)
+    let p = s.view.pages[i]
+    let v = LinkValues(reps: values.reps, weight: values.weight, rir: values.rir, weightUnit: p.weightUnitId)
     d.counters[key] = n
-    d.pending[key] = FollowEdit(values: v, edit: n, epoch: epoch, rev: d.rev)
+    var e = FollowEdit(values: v, edit: n, epoch: epoch, rev: d.rev)
+    e.before = d.pending[key]?.before
+      ?? LinkValues(reps: p.reps, weight: p.weight, rir: p.rir, weightUnit: p.weightUnitId)
+    d.pending[key] = e
     s.draft = d
     FollowView.show(v, key: key, in: &s.view)
     s.lastUse = now
@@ -790,9 +798,16 @@ public struct FollowData: Codable, Equatable {
     d.rev = l.draftRev
     d.key = l.setKey
     d.watchEdit = l.watchEdit
+    d.open = l.setKey != nil && l.draft != nil
     if let key = l.setKey { d.counters[key] = max(d.counters[key] ?? 0, l.watchEdit) }
+    // No draft for the set: the phone doesn't take an edit of it now (an overview, a rest), so one it hasn't taken
+    // in is dropped and the set shows what it did before, never a value the phone doesn't have.
+    if !d.open, let key = l.setKey, let e = d.pending[key], e.edit > l.watchEdit, s.view.logs[key] == nil,
+       let b = e.before {
+      FollowView.show(b, key: key, in: &s.view)
+    }
     d.pending = d.pending.filter { k, e in
-      k == l.setKey && e.epoch == l.draftEpoch && e.rev == l.draftRev && e.edit > l.watchEdit
+      d.open && k == l.setKey && e.epoch == l.draftEpoch && e.rev == l.draftRev && e.edit > l.watchEdit
     }
     if let key = l.setKey, let e = d.pending[key], s.view.logs[key] == nil { FollowView.show(e.values, key: key, in: &s.view) }
     s.draft = d
