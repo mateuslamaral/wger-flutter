@@ -39,6 +39,7 @@ import 'package:wger/features/routines/providers/workout_logs_repository.dart';
 import 'package:wger/features/routines/screens/gym_mode.dart';
 import 'package:wger/features/trophies/providers/trophy_repository.dart';
 import 'package:wger/lamaral/gym_ui/freya_begin.dart';
+import 'package:wger/lamaral/gym_ui/strings.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 
 import '../../../../test_data/exercises.dart';
@@ -47,6 +48,7 @@ import '../../../features/routines/helpers/routine_form_test_overrides.dart'
 import '../../../features/routines/screens/gym_mode_test.mocks.dart'
     hide MockExerciseRepository, MockUserProfileRepository, MockWorkoutSessionRepository;
 import '../../../helpers/pump_app.dart';
+import '../finders.dart';
 import 'harness.dart';
 
 const _pt = Language(id: 7, shortName: 'pt', fullName: 'Português');
@@ -86,7 +88,7 @@ class GymHarness {
 
   static const shotKey = Key('shot');
 
-  /// Opens gym mode at the first set of the day (PT-BR, iPhone 393 × 852, dark).
+  /// Opens gym mode at the first set of the day (PT-BR unless [locale], iPhone 393 × 852, dark).
   static Future<GymHarness> open(
     WidgetTester t,
     FakeWger server, {
@@ -95,13 +97,14 @@ class GymHarness {
     bool restPages = true,
     bool dark = true,
     bool online = true,
+    Locale locale = const Locale('pt', 'BR'),
   }) async {
     server.singleSets = true;
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = size;
     t.view.padding = const FakeViewPadding(top: 59, bottom: 34);
     addTearDown(t.view.reset);
-    final gym = GymHarness._(t, server);
+    final gym = GymHarness._(t, server).._locale = locale;
     await SharedPreferencesAsync().setBool(PREFS_SHOW_EXERCISES, false);
     await SharedPreferencesAsync().setBool(PREFS_SHOW_TIMER, restPages);
     await gym._start(textScale, dark, online: online);
@@ -145,6 +148,11 @@ class GymHarness {
       logs.add(log.copyWith());
       _changed.add(null);
     });
+    when(logRepo.updateLocalDrift(any)).thenAnswer((inv) async {
+      final log = inv.positionalArguments.first as Log;
+      logs[logs.indexWhere((l) => l.id == log.id)] = log.copyWith();
+      _changed.add(null);
+    });
     when(logRepo.getLogsByIds(any)).thenAnswer(
       (inv) async => [
         for (final l in logs)
@@ -180,7 +188,7 @@ class GymHarness {
         child: testApp(
           const SizedBox(),
           container: h.container,
-          locale: const Locale('pt', 'BR'),
+          locale: _locale,
           navigatorKey: _nav,
         ),
       ),
@@ -192,6 +200,7 @@ class GymHarness {
 
   late GlobalKey<NavigatorState> _nav;
   bool _dark = true;
+  Locale _locale = const Locale('pt', 'BR');
 
   Future<void> _openGym() async {
     unawaited(
@@ -247,16 +256,20 @@ class GymHarness {
       form.setWeight(weight);
     }
     await t.pump();
-    await t.tap(find.text('Registrar'));
+    await t.tap(spoken(FreyaTexts(_locale.languageCode == 'pt').saveSet));
     await settle();
     gymNow = gymNow.add(const Duration(seconds: 4));
     await t.pump(const Duration(seconds: 3)); // the snackbar leaves
     await settle();
   }
 
-  /// Taps the button with this label; `~` is a space that doesn't break.
-  Future<void> tap(String text) async {
-    final it = find.text(text.replaceAll('~', '\u00A0'));
+  /// Taps the button with this name; `~` is a space that doesn't break.
+  Future<void> tap(String text) => _tap(spoken(text));
+
+  /// Taps "Atualizar carga: 62,5 kg" by its number.
+  Future<void> update(String number) => _tap(find.text(number.replaceAll('~', '\u00A0')));
+
+  Future<void> _tap(Finder it) async {
     if (it.hitTestable().evaluate().isEmpty) {
       await t.ensureVisible(it);
       await t.pump();
@@ -267,7 +280,7 @@ class GymHarness {
 
   Future<void> skipRest() async {
     gymNow = gymNow.add(const Duration(seconds: 60));
-    await tap('Pular');
+    await tap('Pular descanso');
   }
 
   /// Taps the card's undo, an icon alone.
@@ -276,12 +289,18 @@ class GymHarness {
     await settle();
   }
 
-  /// Whether a text on screen contains [part], spaces made plain.
-  bool shows(String part) => texts.any((s) => s.contains(part));
+  /// Whether a text on screen, or what VoiceOver says for an icon, contains [part], spaces made plain.
+  bool shows(String part) => [...texts, ...spokenTexts(t)].any((s) => s.contains(part));
+
+  /// The update buttons on offer: "Atualizar carga: 62,5 kg".
+  List<String> get offers => [
+    for (final s in spokenTexts(t))
+      if (s.startsWith('Atualizar') && s.contains(': ')) s.split('. ').first,
+  ];
 
   /// Every text on the card and the page, spaces made plain.
   List<String> get texts => [
     for (final w in t.widgetList<RichText>(find.byType(RichText)))
-      w.text.toPlainText().replaceAll('\u00A0', ' '),
+      w.text.toPlainText(includeSemanticsLabels: false).replaceAll('\u00A0', ' '),
   ];
 }

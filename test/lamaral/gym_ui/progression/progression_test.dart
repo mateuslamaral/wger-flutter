@@ -870,14 +870,14 @@ void main() {
       await tester.tap(find.text('sair'));
       await tester.runAsync(h.settle);
       await tester.pumpAndSettle();
-      expect(find.textContaining('1 mudança de meta'), findsOneWidget);
-      await tester.tap(find.text('Cancelar'));
+      expect(find.text("1 weight or reps change wasn't sent and will be deleted."), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(result, isFalse);
       await tester.tap(find.text('sair'));
       await tester.runAsync(h.settle);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Sair mesmo assim'));
+      await tester.tap(find.text('Sign out anyway'));
       await tester.pumpAndSettle();
       expect(result, isTrue);
       expect(

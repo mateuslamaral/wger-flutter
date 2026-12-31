@@ -34,6 +34,7 @@ import 'package:wger/lamaral/reminders/settings.dart';
 import '../../../helpers/pump_app.dart';
 import '../../../screenshots/screenshots_01_dashboard.dart';
 import '../../reminders/helpers.dart' hide routine;
+import '../finders.dart';
 import '../freya_a11y.dart';
 import 'dash_fixture.dart';
 
@@ -43,16 +44,19 @@ void main() {
 
   testDash('the title, the date and the two buttons with names', (tester) async {
     await pumpDash(tester);
-    expect(find.text(freyaDashboardTitle), findsOneWidget);
-    expect(find.text('Terça, 29 de dezembro'), findsNWidgets(2)); // the page and the calendar's day
-    final settings = find.widgetWithIcon(IconButton, Icons.settings);
+    // The date is the title; the calendar's day has it too.
+    expect(find.text('Ter, 29 dez'), findsNWidgets(2));
+    final settings = find.ancestor(
+      of: freyaIcon(Icons.settings),
+      matching: find.byType(IconButton),
+    );
     expect(tester.widget<IconButton>(settings).tooltip, isNotEmpty);
     expect(tester.getSize(settings), const Size(44, 44));
     for (final b in tester.widgetList<IconButton>(find.byType(IconButton)).take(2)) {
       expect(b.tooltip, isNotEmpty);
     }
     // The card settings have their own row at the end.
-    expect(find.byIcon(Icons.widgets_outlined), findsNothing);
+    expect(freyaIcon(Icons.widgets_outlined), findsNothing);
   });
 
   testDash("the user's order and hidden cards are kept", (tester) async {
@@ -78,7 +82,7 @@ void main() {
 
   testDash('the last row opens the card settings', (tester) async {
     final dash = await pumpDash(tester, height: 3000);
-    await tester.tap(find.text('Organizar'));
+    await tester.tap(spoken('Organizar'));
     await tester.pumpAndSettle();
     expect(dash.pushed.single.name, ConfigureDashboardWidgetsScreen.routeName);
   });
@@ -128,11 +132,11 @@ void main() {
           await tester.pump(const Duration(minutes: 1));
           await tester.pumpAndSettle();
         }
-        expect(find.text('Quarta, 30 de dezembro'), findsNWidgets(2)); // the page, the calendar
-        expect(find.text('Dia de descanso'), findsOneWidget);
+        expect(find.text('Qua, 30 dez'), findsNWidgets(2)); // the page, the calendar
+        expect(find.text('Descanso'), findsOneWidget);
         expect(find.text('0 /\u00A02.400\u00A0kcal'), findsOneWidget);
         expect(find.text('hoje'), findsNothing);
-        expect(find.text('ontem'), findsWidgets);
+        expect(find.text('1\u00A0d'), findsWidgets);
       });
     });
 
@@ -141,7 +145,7 @@ void main() {
         tester,
         sessions: [dashSession(0, peito, sets: 7, open: true)],
         (moveTo) async {
-          expect(find.text('Treino aberto'), findsOneWidget);
+          expect(spoken(RegExp('^Treino aberto: ')), findsOneWidget);
           moveTo(dashNow.add(const Duration(hours: 6)));
           if (how == 'resumed') {
             await resume(tester);
@@ -149,8 +153,8 @@ void main() {
             await tester.pump(const Duration(minutes: 1));
             await tester.pumpAndSettle();
           }
-          expect(find.text('Treino aberto'), findsNothing);
-          expect(find.bySemanticsLabel(RegExp('^Treino de hoje feito')), findsOneWidget);
+          expect(spoken(RegExp('^Treino aberto: ')), findsNothing);
+          expect(spoken(RegExp('^Treino de hoje feito')), findsOneWidget);
         },
       );
     });
@@ -201,7 +205,7 @@ void main() {
     expect(find.byType(AppBar), findsNothing);
     final bar = tester.widget<NavigationBar>(find.byType(NavigationBar));
     expect(bar.labelBehavior, NavigationDestinationLabelBehavior.alwaysShow);
-    expect((bar.destinations.first as NavigationDestination).label, freyaDashboardTitle);
+    expect((bar.destinations.first as NavigationDestination).label, 'Hoje');
   });
 
   testDash('every button that is only an icon has a Portuguese name, said once, and 44 pt', (
@@ -214,14 +218,14 @@ void main() {
       tappableNames(tester),
       containsAll([
         'Conectando',
-        'Configurações',
+        'Ajustes',
         'Registrar Peso',
         'Registrar Cintura',
         'Mês anterior',
         'Próximo mês',
       ]),
     );
-    await tester.tap(find.text('Outro treino'));
+    await tester.tap(spoken('Outro treino'));
     await tester.pumpAndSettle();
     expect(
       tappableNames(tester),
@@ -293,20 +297,21 @@ void main() {
       ),
     );
     for (final (button, title) in [
-      ('Nova rotina', 'Nenhuma rotina ativa'),
-      ('Novo plano', 'Nenhum plano ativo.'),
-      ('Registrar peso', 'Nenhum registro ainda.'),
-      ('Nova medida', 'Nenhuma medida ainda.'),
+      ('Nova rotina', 'Sem rotina'),
+      ('Novo plano nutricional', 'Sem plano'),
+      ('Registrar peso', 'Peso'),
+      ('Nova medida', 'Nenhuma medida'),
     ]) {
-      expect(find.text(title), findsOneWidget);
+      expect(spoken(title), findsOneWidget);
       dash.pushed.clear();
-      await tester.tap(find.text(button));
+      await tester.tap(spoken(button));
       await tester.pumpAndSettle();
       expect(dash.pushed.single.name, FormScreen.routeName, reason: button);
       tester.state<NavigatorState>(find.byType(Navigator)).pop();
       await tester.pumpAndSettle();
     }
-    expect(find.text('Nenhum troféu ainda.'), findsOneWidget);
-    expect(find.text('0\u00A0treinos'), findsNWidgets(2)); // the week and the month
+    expect(spoken('Nenhum troféu'), findsOneWidget);
+    expect(spoken('0 treinos nesta semana'), findsOneWidget);
+    expect(spoken('0 treinos'), findsOneWidget); // the month
   });
 }

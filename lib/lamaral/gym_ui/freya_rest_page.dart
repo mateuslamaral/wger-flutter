@@ -34,6 +34,8 @@ import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/lamaral/feature_roster.dart';
 import 'package:wger/lamaral/gym_ui/progression/target_card.dart';
 import 'package:wger/lamaral/gym_ui/progression/target_rows.dart';
+import 'package:wger/lamaral/gym_ui/strings.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 
@@ -122,6 +124,7 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
 
   @override
   Widget build(BuildContext context) {
+    final t = FreyaTexts.of(context);
     final i18n = AppLocalizations.of(context);
     final c = FreyaColors.of(context);
     final gymState = ref.watch(gymStateProvider);
@@ -173,7 +176,11 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
       WidgetsBinding.instance.addPostFrameCallback((_) => _measureCards(targets.length));
     }
     Widget ringOf(double size) => Semantics(
-      label: over ? 'Descanso terminado' : 'Descanso, faltam $timeText',
+      label: over
+          ? t.restOver
+          : duration == null
+          ? t.restElapsed(timeText)
+          : t.restLeft(timeText),
       excludeSemantics: true,
       child: SizedBox.square(
         dimension: size,
@@ -193,15 +200,16 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (over)
-                    Icon(Icons.check_rounded, size: 120, color: c.success)
+                    FreyaIcon(Icons.check_rounded, size: 120, max: 1, color: c.success)
                   else
-                    FreyaDumbbellIcon(size: 30, color: c.secondaryLabel),
+                    FreyaIcon(
+                      Icons.timer_outlined,
+                      size: 34,
+                      max: 1,
+                      color: c.secondaryLabel,
+                    ),
                   if (!over) const SizedBox(height: 4),
                   if (!over) Text(timeText, style: freyaNumberStyle(92, color: c.label)),
-                  if (!over && duration == null) ...[
-                    const SizedBox(height: 6),
-                    _RuledCaption(i18n.pause),
-                  ],
                 ],
               ),
             ),
@@ -215,18 +223,21 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
     final extend = FreyaSecondaryButton(
       onPressed: () => notifier.extendRest(REST_EXTENSION),
       label: i18n.workoutNotificationExtendRest(REST_EXTENSION.inSeconds),
+      spoken: t.moreSeconds(REST_EXTENSION.inSeconds),
     );
     final skip = over
         ? FreyaPrimaryButton(
             onPressed: notifier.skipRest,
-            label: 'Começar',
+            label: t.startSet,
+            iconOnly: true,
             icon: Icons.play_arrow_rounded,
             color: c.success,
             foregroundColor: c.onSuccess,
           )
         : FreyaPrimaryButton(
             onPressed: notifier.skipRest,
-            label: 'Pular',
+            label: t.skipRest,
+            iconOnly: true,
             icon: Icons.fast_forward_rounded,
           );
 
@@ -234,7 +245,7 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
       color: c.groupedBackground,
       child: Column(
         children: [
-          FreyaGymTopBar(title: i18n.pause),
+          FreyaGymTopBar(title: t.rest),
           Expanded(
             child: LayoutBuilder(
               builder: (context, box) {
@@ -245,7 +256,7 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
                 final unseen = hasTargets && _measuredRows == 0;
                 final cards = hasTargets && !unseen ? _cardsHeight : 120 * textScale;
                 final gap = hasTargets ? 20.0 : 32.0;
-                // With the card "daqui pra frente" the ring shrinks until both cards show; where even that isn't
+                // With the update button the ring shrinks until both cards show; where even that isn't
                 // enough (a small iPhone, large text) that card goes first.
                 final left = box.maxHeight - 12 - gap - cards - 16;
                 final wanted = hasTargets ? left.clamp(_smallestRing, _ringWithCard) : fullSize;
@@ -339,32 +350,6 @@ class _FreyaRestPageState extends ConsumerState<FreyaRestPage> {
   }
 }
 
-/// "—— Descanso ——" under the time of a rest that has no planned length, between two short rules.
-class _RuledCaption extends StatelessWidget {
-  const _RuledCaption(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = FreyaColors.of(context);
-    final rule = Container(width: 28, height: 1.5, color: c.secondaryLabel.withValues(alpha: 0.5));
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        rule,
-        const SizedBox(width: 10),
-        Text(
-          text,
-          style: freyaNumberStyle(22, color: c.secondaryLabel, weight: FontWeight.w600),
-        ),
-        const SizedBox(width: 10),
-        rule,
-      ],
-    );
-  }
-}
-
 /// "A seguir": the set after this rest, as a chamfered card. Nothing after the day's last set.
 class _UpNextCard extends ConsumerWidget {
   const _UpNextCard(this.slotKey, {super.key});
@@ -373,7 +358,7 @@ class _UpNextCard extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final i18n = AppLocalizations.of(context);
+    final t = FreyaTexts.of(context);
     final c = FreyaColors.of(context);
     final text = Theme.of(context).textTheme;
     final gymState = ref.watch(gymStateProvider);
@@ -399,18 +384,44 @@ class _UpNextCard extends ConsumerWidget {
           repUnit: freyaRepUnit(data.repetitionsUnit),
         ) ??
         data.textRepr;
+    final changed = (ref.watch(freyaTargetRowsProvider(slotKey)).value ?? const [])
+        .whereType<FreyaTakenRow>()
+        .any((r) => r.set.slotEntryId == data.slotEntryId);
     return Semantics(
       container: true,
-      label:
-          'A seguir: $name, ${i18n.workoutNotificationSetOf(next.setIndex + 1, sets.length)}, $setText',
+      label: t.upNext(
+        [
+          name,
+          t.setOf(next.setIndex + 1, sets.length),
+          if (changed) t.planChanged,
+          setText,
+        ].join(', '),
+      ),
       excludeSemantics: true,
       child: FreyaChamferCard(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('A seguir', style: text.bodyMedium!.copyWith(color: c.secondaryLabel)),
-            Text(name, style: text.headlineSmall),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  height:
+                      MediaQuery.textScalerOf(context).scale(text.headlineSmall!.fontSize!) *
+                      (text.headlineSmall!.height ?? 1.2),
+                  child: FreyaIcon(
+                    Icons.arrow_forward_rounded,
+                    size: 24,
+                    // The exercise's name needs the room
+                    max: 1,
+                    color: c.secondaryLabel,
+                  ),
+                ),
+                SizedBox(width: freyaBigText(context) ? 6 : 10),
+                Expanded(child: Text(name, style: text.headlineSmall)),
+              ],
+            ),
             const SizedBox(height: 8),
             Wrap(
               alignment: WrapAlignment.spaceBetween,
@@ -438,6 +449,12 @@ class _UpNextCard extends ConsumerWidget {
                   mainAxisSize: MainAxisSize.min,
                   spacing: 6,
                   children: [
+                    if (changed)
+                      FreyaIcon(
+                        Icons.event_repeat_rounded,
+                        size: 22,
+                        color: c.success,
+                      ),
                     Flexible(
                       child: Text(setText, style: freyaNumberStyle(24, color: c.label)),
                     ),

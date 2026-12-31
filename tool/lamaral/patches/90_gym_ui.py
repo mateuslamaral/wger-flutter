@@ -27,7 +27,7 @@ insert_before(GYM, "        if (slotPage.type == SlotPageType.exerciseOverview) 
               'lamaral:gym_ui:pages')
 
 # U4 — the end of the workout is one page: Freya's end page is the last page, upstream's session form and summary are
-# not built, and the menu's "end workout" opens it. Upstream's menu jumps to the summary, and the gym state clears the
+# not built, and the menu is Freya's (lib/lamaral/gym_ui/freya_workout_menu.dart), which opens it. Upstream's menu jumps to the summary, and the gym state clears the
 # workout on the way there: nothing would be left to save.
 insert_before(GYM, "    // End\n    out.add(SessionPage(_controller));\n",
               "    // lamaral:gym_ui:end one end page (lib/lamaral/gym_ui/freya_end_page.dart)\n"
@@ -37,25 +37,66 @@ insert_before(GYM, "    // End\n    out.add(SessionPage(_controller));\n",
               "      return out;\n"
               "    }\n\n",
               'lamaral:gym_ui:end')
-insert_after(MENU, "import 'package:wger/l10n/generated/app_localizations.dart';\n",
-             "import 'package:wger/lamaral/gym_ui/freya_gym.dart'; // lamaral:gym_ui:menu-import\n",
-             'lamaral:gym_ui:menu-import')
 replace(MENU,
-        "              // The summary is the last page\n"
-        "              ref.read(gymStateProvider.notifier).goTo(gymState.totalPages - 1);\n",
-        "              // lamaral:gym_ui:menu-end — the end page, with the workout still there to save\n"
-        "              ref.read(gymStateProvider.notifier).goTo(freyaGymEndPageIndex(gymState));\n",
-        'lamaral:gym_ui:menu-end')
+        "import 'package:wger/l10n/generated/app_localizations.dart';\n",
+        "import 'package:wger/lamaral/gym_ui/freya_workout_menu.dart'; // lamaral:gym_ui:menu-import\n",
+        'lamaral:gym_ui:menu-import')
+# The dialog's content only: upstream's tabs stay in the file, unused, and its swap and add rows are Freya's too.
+MENU_BODY = """    final gymState = ref.watch(gymStateProvider);
 
-# U2 — names for the icon buttons, and the progress bar as a named button with a 44 pt hit area
-for anchor, label, mk in (
-    ("          icon: const Icon(Icons.close),\n", 'Fechar', 'close'),
-    ("          icon: const Icon(Icons.menu),\n", 'Menu do treino', 'menu'),
-    ("            icon: const Icon(Icons.chevron_left),\n", 'Anterior', 'prev'),
-    ("            icon: const Icon(Icons.chevron_right),\n", 'Próximo', 'next'),
+    final endWorkoutButton = showEndWorkoutButton
+        ? TextButton(
+            child: Text(AppLocalizations.of(context).endWorkout),
+            onPressed: () {
+              // The summary is the last page
+              ref.read(gymStateProvider.notifier).goTo(gymState.totalPages - 1);
+              Navigator.of(context).pop();
+            },
+          )
+        : null;
+
+    return AlertDialog(
+      title: Text(
+        AppLocalizations.of(context).jumpTo,
+        textAlign: TextAlign.center,
+      ),
+      contentPadding: EdgeInsets.zero,
+      content: SizedBox(
+        width: double.maxFinite,
+        child: WorkoutMenu(initialIndex: initialIndex),
+      ),
+      actions: [
+        ?endWorkoutButton,
+        TextButton(
+          child: Text(MaterialLocalizations.of(context).closeButtonLabel),
+          onPressed: () {
+            Navigator.of(context).pop();
+          },
+        ),
+      ],
+    );
+"""
+replace(MENU, MENU_BODY,
+        "    // lamaral:gym_ui:menu one list; its way out is Freya's end page, with the workout still there to save\n"
+        "    return FreyaWorkoutMenu(canEnd: showEndWorkoutButton);\n",
+        'lamaral:gym_ui:menu')
+
+# U2 — names for the icon buttons, Apple-style icons, and the progress bar as a named button with a 44 pt hit area
+NAV_IMPORTS = ("import 'package:wger/lamaral/gym_ui/strings.dart'; // lamaral:gym_ui:nav-import\n"
+               "import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';\n")
+insert_after(NAV, "import 'package:wger/features/routines/widgets/gym_mode/workout_menu.dart';\n", NAV_IMPORTS,
+             'lamaral:gym_ui:nav-import')
+for icon, label, mk in (
+    ("          icon: const Icon(Icons.close),\n", 'close', 'close'),
+    ("          icon: const Icon(Icons.menu),\n", 'menu', 'menu'),
+    ("            icon: const Icon(Icons.chevron_left),\n", 'previous', 'prev'),
+    ("            icon: const Icon(Icons.chevron_right),\n", 'next', 'next'),
 ):
-    indent = anchor[:len(anchor) - len(anchor.lstrip())]
-    insert_before(NAV, anchor, f"{indent}tooltip: '{label}', // lamaral:gym_ui:nav-{mk}\n", f'lamaral:gym_ui:nav-{mk}')
+    indent = icon[:len(icon) - len(icon.lstrip())]
+    replace(NAV, icon,
+            f"{indent}tooltip: FreyaTexts.of(context).{label}, // lamaral:gym_ui:nav-{mk}\n"
+            + icon.replace('Icon(Icons', 'FreyaIcon(max: 1.5, Icons'),
+            f'lamaral:gym_ui:nav-{mk}')
 
 replace(NAV,
         "          child: GestureDetector(\n"
@@ -74,7 +115,7 @@ replace(NAV,
         "          // lamaral:gym_ui:progress — a named button with a 44 pt hit area (audit A-006/A-007).\n"
         "          child: Semantics(\n"
         "            button: true,\n"
-        "            label: 'Progresso do treino. Abrir a lista de exercícios',\n"
+        "            label: FreyaTexts.of(context).progress,\n"
         "            value: '${(gymState.ratioCompleted * 100).round()} %',\n"
         "            excludeSemantics: true,\n"
         "            child: GestureDetector(\n"
@@ -127,6 +168,19 @@ replace(MUSCLES,
 # the percentages stay inside their slices, and the best set keeps its decimals ("82,5", not "83").
 LEGEND = 'lib/features/routines/widgets/logs/muscle_groups.dart'
 SETS = 'lib/features/routines/widgets/logs/exercises_expansion_card.dart'
+# The cards have no title: what is in them says it.
+replace(LEGEND,
+        "            Text(\n"
+        "              i18n.muscles,\n"
+        "              style: theme.textTheme.titleLarge,\n"
+        "            ),\n"
+        "            const SizedBox(height: 16),\n",
+        "            // lamaral:gym_ui:legend-title none: the muscles' names stand below\n",
+        'lamaral:gym_ui:legend-title')
+replace(LEGEND,
+        "    final theme = Theme.of(context);\n    final i18n = AppLocalizations.of(context);\n\n    return Card(\n",
+        "    final i18n = AppLocalizations.of(context); // lamaral:gym_ui:legend-theme\n\n    return Card(\n",
+        'lamaral:gym_ui:legend-theme')
 replace(LEGEND,
         "                    Text(muscle.name),\n",
         "                    Flexible(child: Text(muscle.name)), // lamaral:gym_ui:legend-wrap\n",
@@ -144,9 +198,45 @@ replace(LEGEND,
         "                  centerSpaceRadius: 40,\n"
         "                )), // lamaral:gym_ui:pie-labels-end\n",
         'lamaral:gym_ui:pie-labels-end')
-insert_after(SETS, "import 'package:wger/l10n/generated/app_localizations.dart';\n",
-             "import 'package:wger/lamaral/gym_ui/freya_gym.dart'; // lamaral:gym_ui:sets-import\n",
-             'lamaral:gym_ui:sets-import')
+replace(SETS, "import 'package:wger/l10n/generated/app_localizations.dart';\n",
+        "import 'package:wger/lamaral/gym_ui/freya_exercise_tile.dart'; // lamaral:gym_ui:sets-import\n"
+        "import 'package:wger/lamaral/gym_ui/freya_gym.dart';\n",
+        'lamaral:gym_ui:sets-import')
+replace(SETS,
+        "            Text(\n"
+        "              AppLocalizations.of(context).exercises,\n"
+        "              style: Theme.of(context).textTheme.titleLarge,\n"
+        "            ),\n"
+        "            const SizedBox(height: 16),\n",
+        "            // lamaral:gym_ui:sets-title none: the exercises' names say it\n",
+        'lamaral:gym_ui:sets-title')
+replace(SETS,
+        "    final theme = Theme.of(context);\n    final i18n = AppLocalizations.of(context);\n\n    final topSet = ",
+        "    // lamaral:gym_ui:sets-theme\n    final topSet = ",
+        'lamaral:gym_ui:sets-theme')
+replace(SETS,
+        "    return ExpansionTile(\n"
+        "      // leading: const Icon(Icons.fitness_center),\n"
+        "      title: Text(exercise.getTranslation(languageCode).name, style: theme.textTheme.titleMedium),\n"
+        "      subtitle: Text(i18n.topSet('$topSetWeight $topSetWeightUnit')),\n",
+        "    // lamaral:gym_ui:sets-tile\n"
+        "    return FreyaExerciseTile(\n"
+        "      name: exercise.getTranslation(languageCode).name,\n"
+        "      heaviest: '$topSetWeight $topSetWeightUnit',\n",
+        'lamaral:gym_ui:sets-tile')
+replace(SETS,
+        "          Text(\n"
+        "            log.repTextNoNl(context),\n"
+        "            style: theme.textTheme.bodyMedium,\n"
+        "          ),\n",
+        "          // lamaral:gym_ui:sets-wrap — it overflowed at 2x text\n"
+        "          Flexible(\n"
+        "            child: Text(\n"
+        "              log.repTextNoNl(context),\n"
+        "              style: theme.textTheme.bodyMedium,\n"
+        "            ),\n"
+        "          ),\n",
+        'lamaral:gym_ui:sets-wrap')
 replace(SETS,
         "    final topSetWeight = topSet?.weight?.toStringAsFixed(0) ?? 'N/A';\n",
         "    // lamaral:gym_ui:best-set\n"
@@ -163,7 +253,9 @@ insert_after('lib/core/widgets/datetime_input.dart', "            ? IconButton(\
 START = 'lib/features/routines/widgets/gym_mode/start_page.dart'
 insert_after(START, "import 'package:wger/l10n/generated/app_localizations.dart';\n",
              "import 'package:wger/lamaral/gym_ui/freya_gym.dart'; // lamaral:gym_ui:start-import\n"
-             "import 'package:wger/lamaral/gym_ui/freya_start_page.dart';\n",
+             "import 'package:wger/lamaral/gym_ui/freya_start_page.dart';\n"
+             "import 'package:wger/lamaral/gym_ui/strings.dart';\n"
+             "import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';\n",
              'lamaral:gym_ui:start-import')
 replace(START,
         "  const GymModeOptions({super.key, this.maxHeight = double.infinity});\n",
@@ -206,6 +298,38 @@ replace(START,
         "                            below: widget.open,\n"
         "                            key: const ValueKey('gym-mode-log-scope'),\n",
         'lamaral:gym_ui:log-scope')
+
+# The options' names say what they do: VoiceOver reads the help with the name, the screen has the name only.
+for name, mk in (('gymModeAlertOnRestEnd', 'help-alert'), ('gymModeStickySetValues', 'help-sticky'),
+                 ('gymModeLogScope', 'help-scope')):
+    pad = ' ' * 28
+    replace(START,
+            f"{pad}title: Text(i18n.{name}),\n{pad}subtitle: Text(i18n.{name}Help),\n",
+            f"{pad}// lamaral:gym_ui:{mk}\n"
+            f"{pad}title: Text(\n"
+            f"{pad}  i18n.{name},\n"
+            f"{pad}  semanticsLabel: '${{i18n.{name}}}. ${{i18n.{name}Help}}',\n"
+            f"{pad}),\n",
+            f'lamaral:gym_ui:{mk}')
+replace(START, "                            title: Text(i18n.gymModeTimerType),\n",
+        "                            // lamaral:gym_ui:help-timer\n"
+        "                            title: Text(\n"
+        "                              i18n.gymModeTimerType,\n"
+        "                              semanticsLabel: '${i18n.gymModeTimerType}. ${i18n.gymModeTimerTypeHelText}',\n"
+        "                            ),\n",
+        'lamaral:gym_ui:help-timer')
+replace(START, "                            subtitle: Text(i18n.gymModeTimerTypeHelText),\n",
+        "                            // lamaral:gym_ui:help-timer-text\n",
+        'lamaral:gym_ui:help-timer-text')
+replace(START, "                                labelText: i18n.gymModeDefaultCountdownTime,\n",
+        "                                // lamaral:gym_ui:default-rest\n"
+        "                                labelText: FreyaTexts.of(context).defaultRest,\n",
+        'lamaral:gym_ui:default-rest')
+replace(START, "                                  icon: const Icon(Icons.refresh),\n",
+        "                                  // lamaral:gym_ui:default-rest-reset\n"
+        "                                  tooltip: FreyaTexts.of(context).reset,\n"
+        "                                  icon: const FreyaIcon(Icons.refresh),\n",
+        'lamaral:gym_ui:default-rest-reset')
 
 # U8 — "Começar treino" on the Dashboard goes to the first set, not to the start page with the same button again.
 insert_before(GYM, "import 'package:wger/lamaral/gym_ui/freya_gym.dart'; // lamaral:gym_ui:import\n",
@@ -274,13 +398,18 @@ insert_before(CAL, "    return _shell(\n      context,\n      Column(\n",
               "    }\n\n",
               'lamaral:gym_ui:cal-card')
 insert_after(BAR, L10N,
-             "import 'package:wger/lamaral/gym_ui/dashboard/freya_dashboard.dart'; // lamaral:gym_ui:bar-import\n",
+             "import 'package:wger/lamaral/gym_ui/dashboard/freya_dashboard.dart'; // lamaral:gym_ui:bar-import\n"
+             "import 'package:wger/lamaral/gym_ui/strings.dart';\n"
+             "import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';\n",
              'lamaral:gym_ui:bar-import')
-insert_before(BAR, "          icon: Icon(status.icon),\n",
-              "          tooltip: freyaSyncName(context, status.label), // lamaral:gym_ui:sync-name\n", 'lamaral:gym_ui:sync-name')
-insert_before(BAR, "          icon: const Icon(Icons.settings),\n",
-              "          tooltip: AppLocalizations.of(context).settingsTitle, // lamaral:gym_ui:settings-name\n",
-              'lamaral:gym_ui:settings-name')
+replace(BAR, "          icon: Icon(status.icon),\n",
+        "          tooltip: freyaSyncName(context, status.label), // lamaral:gym_ui:sync-name\n"
+        "          icon: FreyaIcon(status.icon, max: 1.3),\n",
+        'lamaral:gym_ui:sync-name')
+replace(BAR, "          icon: const Icon(Icons.settings),\n",
+        "          tooltip: FreyaTexts.of(context).settings, // lamaral:gym_ui:settings-name\n"
+        "          icon: const FreyaIcon(Icons.settings, max: 1.3),\n",
+        'lamaral:gym_ui:settings-name')
 # The first tab is named like its page, and every tab shows its name.
 insert_after(TABS, L10N,
              "import 'package:wger/lamaral/gym_ui/dashboard/freya_dashboard.dart'; // lamaral:gym_ui:tabs-import\n",
@@ -291,7 +420,7 @@ replace(TABS,
         "        label: AppLocalizations.of(context).labelDashboard,\n"
         "      ),\n",
         "      // lamaral:gym_ui:tab-today\n"
-        "      const NavigationDestination(icon: Icon(Icons.home), label: freyaDashboardTitle),\n",
+        "      NavigationDestination(icon: const Icon(Icons.home), label: freyaDashboardTitle(context)),\n",
         'lamaral:gym_ui:tab-today')
 replace(TABS, "        labelBehavior: NavigationDestinationLabelBehavior.alwaysHide,\n",
         "        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow, // lamaral:gym_ui:tab-names\n",

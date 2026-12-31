@@ -61,6 +61,7 @@ import '../../../test_data/trophies.dart';
 import '../../features/routines/screens/gym_mode_test.mocks.dart';
 import '../../helpers/fake_connectivity.dart';
 import '../../helpers/pump_app.dart';
+import 'finders.dart';
 
 void main() {
   installFakeConnectivity();
@@ -163,8 +164,8 @@ void main() {
     await tester.tap(find.byType(TextButton));
     await tester.pumpAndSettle();
     for (var i = 0; args == null && i < 10 && find.byType(FreyaLogPage).evaluate().isEmpty; i++) {
-      final start = find.text('Começar');
-      await tester.tap(start.evaluate().isEmpty ? find.byIcon(Icons.chevron_right).last : start);
+      final start = spoken('Começar treino');
+      await tester.tap(start.evaluate().isEmpty ? freyaIcon(Icons.chevron_right).last : start);
       await tester.pumpAndSettle();
     }
     expect(find.byType(FreyaLogPage), findsOneWidget);
@@ -190,7 +191,7 @@ void main() {
         await openGym(tester);
         expect(find.bySemanticsLabel(RegExp(r'Série 1 de \d')), findsOneWidget);
         expect(find.textContaining('Defin'), findsNothing);
-        await tester.tap(find.text('Registrar'));
+        await tester.tap(spoken('Registrar série'));
         await tester.pumpAndSettle();
         final saved =
             verify(logRepo.addLocalDrift(captureAny, dayId: anyNamed('dayId'))).captured.single
@@ -220,7 +221,7 @@ void main() {
         await tester.pump();
         expect(gym.state.restEndsAt, before!.add(const Duration(seconds: 30)));
         now = now.add(const Duration(seconds: 20));
-        await tester.tap(find.text('Pular'));
+        await tester.tap(spoken('Pular descanso'));
         await tester.pumpAndSettle();
         expect(find.byType(FreyaLogPage), findsOneWidget);
         expect(find.bySemanticsLabel(RegExp(r'Série 2 de \d')), findsOneWidget);
@@ -285,7 +286,7 @@ void main() {
         ).thenAnswer((_) => pending.future);
         final button = tester.widget<FreyaPrimaryButton>(
           find.ancestor(
-            of: find.text('Registrar'),
+            of: spoken('Registrar série'),
             matching: find.byType(FreyaPrimaryButton),
           ),
         );
@@ -294,7 +295,7 @@ void main() {
         pending.complete();
         await tester.pumpAndSettle();
         verify(logRepo.addLocalDrift(any, dayId: anyNamed('dayId'))).called(1);
-        expect(find.text('Pular'), findsOneWidget);
+        expect(spoken('Pular descanso'), findsOneWidget);
         await tester.pump(const Duration(seconds: 3));
       });
     });
@@ -312,7 +313,7 @@ void main() {
 
         final logPage = container().read(gymStateProvider).currentPage;
         final reps = container().read(gymLogProvider)!.repetitions!;
-        await tester.tap(find.text('Registrar'));
+        await tester.tap(spoken('Registrar série'));
         await tester.pumpAndSettle();
         expect(find.byType(SnackBar), findsNothing, reason: 'the diamonds show it');
         await tester.pumpAndSettle();
@@ -321,11 +322,11 @@ void main() {
         await swipeBack();
         expect(container().read(gymStateProvider).currentPage, logPage);
         expect(find.byType(FreyaLogPage), findsOneWidget);
-        expect(find.text('Registrar'), findsNothing);
+        expect(spoken('Registrar série'), findsNothing);
         await tester.tap(find.bySemanticsLabel('Aumentar Repetições'));
         await tester.pump();
-        expect(find.bySemanticsLabel('Adicionar séries'), findsOneWidget);
-        await tester.tap(find.text('Salvar'));
+        expect(spoken('Adicionar série'), findsOneWidget);
+        await tester.tap(find.text('Corrigir'));
         await tester.pumpAndSettle();
         expect(find.byType(SnackBar), findsOneWidget, reason: 'an edit leaves no other trace');
 
@@ -345,7 +346,7 @@ void main() {
         await tester.pump();
         await tester.tap(find.text('2').last);
         await tester.pump();
-        await tester.tap(find.text('Registrar'));
+        await tester.tap(spoken('Registrar série'));
         await tester.pumpAndSettle();
         final saved =
             verify(logRepo.addLocalDrift(captureAny, dayId: anyNamed('dayId'))).captured.single
