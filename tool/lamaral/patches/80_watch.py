@@ -28,6 +28,8 @@ GN = 'lib/features/routines/providers/gym_state_notifier.dart'
 TIMER = 'lib/features/routines/widgets/gym_mode/timer.dart'
 GYMW = 'lib/features/routines/widgets/gym_mode/gym_mode.dart'
 REST_IMPORT = "import 'package:wger/lamaral/watch/stored_rest.dart'; // lamaral:watch:rest-import-{}\n"
+# Step 5: the follower (gym mode while the phone follows the watch's own workout).
+FOLLOW_IMPORT = "import 'package:wger/lamaral/watch/watch_follow_screen.dart';\n"
 
 insert_after(GS, "import 'package:wger/features/routines/models/set_config_data.dart';\n",
              REST_IMPORT.format('state'), 'lamaral:watch:rest-import-state')
@@ -170,18 +172,21 @@ replace(TIMER,
 # Before the relative imports: 90_gym_ui puts its own lamaral import right after l10n, so both stay sorted.
 LINK_IMPORT = "import 'package:wger/lamaral/watch/gym_link.dart'; // lamaral:watch:link-import-{}\n"
 insert_before(GYMW, "import 'exercise_overview.dart';\n",
-              REST_IMPORT.format('gym') + "\n", 'lamaral:watch:rest-import-gym')
+              REST_IMPORT.format('gym') + FOLLOW_IMPORT + "\n", 'lamaral:watch:rest-import-gym')
 # (No link import in gym_mode.dart since the switch PR: the watch's status shows in the Freya top bar, not over it.)
 replace(GYMW,
         "            child: PageView(\n"
         "              controller: _controller,\n"
         "              children: children,\n"
         "            ),\n",
-        "            // lamaral:watch:rest-alarm one rest-end vibration for gym mode, on any page\n"
-        "            child: freyaRestAlarm(\n"
-        "              PageView(\n"
-        "                controller: _controller,\n"
-        "                children: children,\n"
+        "            // lamaral:watch:rest-alarm one rest-end vibration for gym mode, on any page; while the phone\n"
+        "            // follows a workout started on the watch (step 5), the follower in place of the pages\n"
+        "            child: freyaWatchFollowOr(\n"
+        "              freyaRestAlarm(\n"
+        "                PageView(\n"
+        "                  controller: _controller,\n"
+        "                  children: children,\n"
+        "                ),\n"
         "              ),\n"
         "            ),\n",
         'lamaral:watch:rest-alarm')

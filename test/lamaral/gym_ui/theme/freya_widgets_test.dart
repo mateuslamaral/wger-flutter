@@ -97,4 +97,50 @@ void main() {
     expect(find.byType(Container), findsNothing, reason: 'no chip');
     semantics.dispose();
   });
+
+  testWidgets(
+    'FreyaSquareButton without onPressed: disabled for VoiceOver, and a tap does nothing',
+    (t) async {
+      final semantics = t.ensureSemantics();
+      var taps = 0;
+      Future<void> pump(VoidCallback? onPressed) => t.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: FreyaSquareButton(
+                icon: Icons.add_rounded,
+                tooltip: 'Mais',
+                onPressed: onPressed,
+              ),
+            ),
+          ),
+        ),
+      );
+      await pump(() => taps++);
+      expect(
+        t.getSemantics(find.byTooltip('Mais')),
+        matchesSemantics(
+          isButton: true,
+          hasEnabledState: true,
+          isEnabled: true,
+          hasTapAction: true,
+          tooltip: 'Mais',
+        ),
+      );
+      await t.tap(find.byTooltip('Mais'));
+      expect(taps, 1);
+      await pump(null);
+      expect(
+        t.getSemantics(find.byTooltip('Mais')),
+        matchesSemantics(
+          isButton: true,
+          hasEnabledState: true,
+          tooltip: 'Mais',
+        ),
+      );
+      await t.tap(find.byTooltip('Mais'));
+      expect(taps, 1);
+      semantics.dispose();
+    },
+  );
 }

@@ -395,12 +395,15 @@ class FreyaSquareButton extends StatelessWidget {
 
   final IconData icon;
   final String tooltip;
-  final VoidCallback onPressed;
+
+  /// Null: disabled (dimmed, and VoiceOver says so).
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
     final c = FreyaColors.of(context);
     final side = 44 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.3);
+    final enabled = onPressed != null;
     // On its own for VoiceOver, also beside a title that is one
     return Semantics(
       container: true,
@@ -408,6 +411,7 @@ class FreyaSquareButton extends StatelessWidget {
         message: tooltip,
         child: Semantics(
           button: true,
+          enabled: enabled,
           // Its name is the tooltip's: with a label too, VoiceOver says it twice
           excludeSemantics: true,
           // excludeSemantics takes the InkWell's own away.
@@ -423,7 +427,12 @@ class FreyaSquareButton extends StatelessWidget {
               onTap: onPressed,
               child: SizedBox.square(
                 dimension: side,
-                child: FreyaIcon(icon, color: c.label, size: 22, max: 1.3),
+                child: FreyaIcon(
+                  icon,
+                  color: enabled ? c.label : c.secondaryLabel,
+                  size: 22,
+                  max: 1.3,
+                ),
               ),
             ),
           ),
