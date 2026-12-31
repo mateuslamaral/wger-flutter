@@ -142,6 +142,7 @@ activated by hook H8 before the engine starts). Dart = `lib/lamaral/watch/channe
     strictly (`parseWatchQueueReport`).
   - `watchFollows` → true only when the watch's context holds `freya_follow` = `"1"`; false for an older watch app,
     none yet, or WC not activated within 1 s.
+  - `watchLed` → true only when the watch's context holds `freya_led` = `"1"` (step 5); false as `watchFollows`.
   - `startWatchApp` → `"started" | "unavailable" | "notInstalled"` (waits ≤ 2.5 s for WC activation, then ≤ 6 s for
     HealthKit → `unavailable`; HealthKit error 550 → `notInstalled`).
 - Native → Dart: `inboxChanged` (no args) after each written file, only if an engine/channel exists (else Dart finds
@@ -316,7 +317,9 @@ reaches the watch; at launch with it off, `freya_live` and
   logged or planned values; `rest` the stored rest (`total` capped to 3600); `paused` false (gym mode has no pause);
   `phase` `endPrompt` on the session page; `lastSeq` the handler's; `unsent` 0.
 - **Replies:** a `live` of this session → following ("Relógio acompanhando"); of another session → the watch runs its
-  own workout ("Treino em andamento no relógio") and the phone stops sending; `idle` or no reply → sent again. Gym
+  own workout ("Treino em andamento no relógio"); `idle` or no reply → sent again. Step 5: a busy watch is asked
+  again every 5 s while gym mode shows (no longer a dead end), so the sign follows when its workout ends: the watch
+  then follows this one, or answers `idle` and the phone goes on alone. Gym
   mode's top bar shows it on the set and rest pages: a watch icon after the workout's time inside its chip (crimson
   while following, grey with a stroke while the watch runs its own), its words read by VoiceOver after the time and
   shown on a long press (`FreyaGymTopBar`, the link's state in `link_state.dart`); nothing for Phone alone.
@@ -432,6 +435,26 @@ reason, is `tool/lamaral/watch/FOLLOW-PLAN.md` (revision 3).
   hold running, not `Encerrar agora?`), `lastSeq` = the last phone command applied (`phoneSeq`, kept in
   `session.json`), and `doneValues` of the latest 100 done sets. An older phone shows "Treino em andamento no
   relógio" and stops; step 5's phone follows it.
+- **Status first (step 5, the phone):** before the link publishes an id of its own, gym mode's open asks `status`
+  (≤ 3 s). A `live` of the signed-in account's own watch workout (not ended, not a session this phone led: the saved
+  one or one in the ledger's link records), while no set is done on the phone, makes the phone follow it
+  (`FreyaLinkState.watchLeads`): no `startWatchApp`, no `live`, no session, nothing written. Anything else: the phone
+  leads as before. The phone never switches to following mid-workout.
+- **The follower (`watch_follow.dart`, `watch_follow_screen.dart`, in place of gym mode's pages):** shows the
+  watch's `live`, asks `status` every 3 s while it shows and the app is in front, and sends the taps as `cmd` by
+  message only, one at a time, `seq` = above the watch's `lastSeq` and the last sent. A reply of the same session
+  with `lastSeq` ≥ seq: applied; lower: refused (a `log` says "A última série não foi registrada"); `idle`, another
+  session or `ended`: the workout ended (numbers typed and not logged say the same); no reply within 3 s: "Não enviado
+  ao relógio", buttons wait for Tentar de novo (the same seq and payload). Buttons only with `freya_led`, whatever
+  `canLog` says (an older watch app sends it true for its own workout): without it the follower only shows.
+  Encerrar treino asks on the phone first, then sends `end` with the tap's time. The phone writes nothing, and while
+  it follows its own gym state shows nowhere: no workout notification, no rest or Freya Live Activity
+  (`freyaGymQuietProvider`). An ended workout closes with Fechar; its sets reach the phone with the watch's export.
+- **Two workouts out of reach, one session (§2.4):** the server joins a phone workout and the watch's own workout of
+  one routine into one workout session (`freyaOpenWorkoutSession`), with both devices' sets and one Health workout
+  (the watch's). The later end wins in both import orders: the watch's `session_close` never moves a stored end
+  earlier (`_writeSession`), and the phone's end page ends at the page when this workout's sets there are later than
+  the watch's end already stored.
 - **Watch-led commands (step 5, `LedCommands.apply`, host-tested in `led_test.swift`):** applied only to the watch's
   own workout of the command's `owner` and `sessionId`, and only for a seq above `phoneSeq` (a lower or equal one is
   answered and changes nothing; a refused one leaves `phoneSeq` below it, so the reply says "not applied"). `log`:
