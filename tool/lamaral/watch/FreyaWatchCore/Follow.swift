@@ -434,7 +434,10 @@ public struct FollowData: Codable, Equatable {
       // The watch ended it (Encerrar): its summary decides Health, the phone's echo saves nothing.
       return .ignored
     case .following, .dropped:
+      // Ended on the phone: no question here. "Treino no iPhone terminou?", if it showed (out of reach or asleep
+      // when the phone ended it), goes; the phone's choice saves or discards.
       s.phase = .ending(save: e.save, endedAt: e.endedAt)
+      s.prompt = false
       if e.save { book.savedUntil[s.sessionId] = e.endedAt }
       current = s
       return .finish(save: e.save, endedAt: e.endedAt)

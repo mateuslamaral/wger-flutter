@@ -359,7 +359,11 @@ reason, is `tool/lamaral/watch/FOLLOW-PLAN.md` (revision 3).
   reachable, without a seq. Registrar hides while the phone shows no set.
 - **End:** the phone's `end` (the followed id only), the 60 min timeout or the prompt's Salvar/Descartar put the
   session in `ending` until HealthKit saved or discarded it; nothing else saves meanwhile, and a led start waits its
-  turn. A failed save keeps the workout and asks ("O Saúde não salvou o treino": Tentar de novo / Não salvar); only
+  turn. The phone's `end` asks nothing on the watch: it is carried out with the phone's choice and time whenever it
+  arrives (message, userInfo, or the context read at launch after the watch was asleep), and takes away "Treino no
+  iPhone terminou?" if the watch showed it meanwhile (out of reach); its second copy saves nothing. Sets logged on the
+  watch meanwhile still go to the phone, which holds them in Revisar.
+  A failed save keeps the workout and asks ("O Saúde não salvou o treino": Tentar de novo / Não salvar); only
   without Health permission is it discarded alone, and the watch says so. The same holds for the old part of a
   session switch, whose answer comes before the new part's Health workout starts: no new session runs meanwhile
   (not even after a relaunch), and a further switch waits until the old part is saved or answered. With no HealthKit session (and

@@ -256,6 +256,27 @@ struct FollowTests {
       check(f.receive(live(sentAt: at(20)), copy: copy, now: at(20)) == .ignored, "a later live of an ended session")
     }
 
+    run("ended on the phone while the watch was out of reach or asleep: ended when it hears, without a question") {
+      // Out of reach: a set logged here waits, 20 min pass, "Treino no iPhone terminou?" shows.
+      var f = following()
+      let (logJSON, _) = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(60), outstanding: [])!
+      check(f.timeout(now: at(60 + 20 * 60), reachable: false) == .prompt, "no contact: the prompt shows")
+      f.statusUnanswered()
+      // Asleep: the app comes back from its file and then reads the phone's end (context or userInfo).
+      var g = try JSONDecoder().decode(FollowData.self, from: JSONEncoder().encode(f))
+      check(g.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(30 * 60)), now: at(90 * 60))
+              == .finish(save: true, endedAt: at(30 * 60)), "saved as the phone ended it, at its time")
+      check(g.current?.prompt == false, "the question is gone")
+      check(g.timeout(now: at(90 * 60), reachable: false) == FollowTimeout.none, "and never comes back")
+      check(g.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(30 * 60)), now: at(90 * 60)) == .ignored,
+            "the end's second copy: one workout in Health")
+      _ = g.finished(ok: true)
+      check(g.current == nil, "ended")
+      check(g.outbox.map(\.json) == [logJSON], "the set logged meanwhile still goes to the phone (Revisar there)")
+      g.transferFinished(json: logJSON, ok: true)
+      check(g.outbox.isEmpty, "until its transfer finished")
+    }
+
     run("timers: 20 min asks the phone, no answer shows the prompt, 60 min saves at the later of contact and use") {
       var f = following()
       check(f.timeout(now: at(19 * 60), reachable: true) == FollowTimeout.none, "19 min")
