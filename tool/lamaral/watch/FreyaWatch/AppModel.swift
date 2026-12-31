@@ -616,6 +616,11 @@ final class AppModel: ObservableObject {
     case .accepted(let tap, _):
       if let tap { play(tap) }
       scheduleFollowRest()
+      // The phone now takes an edit of the set an edit waited for: it goes.
+      if let key = follow.current?.setKey, let json = (try? follow.sendWaiting(now: now)) ?? nil {
+        persistFollow()
+        sendDraft(json, key: key)
+      }
     case .behind(let resend):
       resend.forEach { p in wc.sendLink(p.json) { [weak self] in self?.followReplied($0) } }
     case .stale, .ignored:
@@ -703,6 +708,13 @@ final class AppModel: ObservableObject {
     return "\(d.epoch ?? "")/\(d.key ?? "")/\(d.rev)/\(d.open)"
   }
 
+  /// Ajustar opened while following: when the phone takes no edit of that set (an overview, a rest, another set),
+  /// it is asked to go there (`select`, even when the watch already shows the set), so an edit made here reaches it.
+  func followAdjustOpened(_ i: Int) {
+    guard isFollowShown, follow.phoneTakesNoEdit(index: i) else { return }
+    followSelect(i, force: true)
+  }
+
   /// An Ajustar edit while following: shown at once, sent to the phone throttled.
   func followEdit(_ values: SetValues) {
     guard isFollowShown else { return }
@@ -716,8 +728,13 @@ final class AppModel: ObservableObject {
     guard let v = editWaiting else { return }
     editWaiting = nil
     lastEditSent = now
-    guard let key = follow.current?.setKey, let json = (try? follow.edit(v, now: now)) ?? nil else { return }
-    persistFollow()
+    guard let key = follow.current?.setKey else { return }
+    let json = (try? follow.edit(v, now: now)) ?? nil
+    persistFollow()  // a waiting edit too (no draft for the set): kept here until the phone takes one
+    if let json { sendDraft(json, key: key) }
+  }
+
+  private func sendDraft(_ json: String, key: String) {
     wc.sendLink(json) { [weak self] reply in
       guard let self else { return }
       guard let r = reply, let m = try? LinkMessage.parse(r) else {

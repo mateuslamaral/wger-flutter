@@ -518,12 +518,12 @@ struct FollowTests {
       check(try h.edit(SetValues(reps: 11, weight: 60, rir: nil), now: at(2)) == nil, "a done set: not sent")
     }
 
-    run("part 2: with the phone on the overview (no draft) the set can't be edited; an edit it dropped shows no more") {
+    run("part 2: with the phone on the overview (no draft) an edit isn't sent but waits; an edit it dropped shows no more") {
       // The phone on the exercise's overview: it names set 101:1 as the next one, without a draft.
       var f = following(live(setKey: "101:1", epoch: ep1, rev: 1))
-      let shown = draftOf(f)
       check(try f.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(1)) == nil, "not sent")
-      check(draftOf(f) == shown && f.current?.draft?.pending.isEmpty == true, "nor shown", "\(draftOf(f))")
+      check(draftOf(f).weight == 65 && f.current?.draft?.pending.isEmpty == true
+              && f.current?.draft?.waiting?["101:1"]?.weight == 65, "it waits, shown", "\(draftOf(f))")
       // Edited while the phone showed the set, which went to the overview before the edit came: dropped there.
       var g = following(live(setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 1))
       _ = try g.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(1))
@@ -548,6 +548,64 @@ struct FollowTests {
       _ = try i.edit(SetValues(reps: 10, weight: 70, rir: nil), now: at(4))
       _ = i.receive(live(sentAt: at(5), setKey: "101:1", epoch: ep1, rev: 1, watchEdit: 1), copy: copy, now: at(5))
       check(draftOf(i).weight == 65, "the phone's last one", "\(draftOf(i))")
+    }
+
+    run("part 2: Ajustar without the phone's draft asks the phone to the set; the edit waits until it is sent or logged") {
+      // The phone on the exercise's overview (101:1 next, no draft); Ajustar opens on 101:1.
+      var f = following(live(setKey: "101:1", epoch: ep1, rev: 1))
+      let i1 = f.current!.view.pages.firstIndex { $0.key == "101:1" }!
+      let i2 = f.current!.view.pages.firstIndex { $0.key == "102:1" }!
+      check(f.phoneTakesNoEdit(index: i1), "no draft: the phone is asked to go to the set")
+      let sel = cmd(try f.select(index: i1, now: at(1), reachable: true))
+      check(sel["op"] as? String == "select" && sel["setKey"] as? String == "101:1", "select, even for the shown set")
+      _ = try f.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(2))
+      // Going back (Ajustar closed) and a live still without the draft: the edit stays.
+      _ = f.receive(live(sentAt: at(3), setKey: "101:1", epoch: ep1, rev: 1), copy: copy, now: at(3))
+      check(draftOf(f).weight == 65 && f.current?.draft?.waiting?["101:1"] != nil, "kept after going back",
+            "\(draftOf(f))")
+      let used = f.current!.lastUse
+      check(try f.sendWaiting(now: at(3)) == nil && f.current!.lastUse == used,
+            "the phone takes no edit yet: nothing sent, and a live is no use of the watch")
+      // The phone reaches the set first, with its 60: the watch's 65 shows and goes as an edit of that version.
+      _ = f.receive(live(sentAt: at(4), setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 2), copy: copy, now: at(4))
+      check(draftOf(f).weight == 65, "the phone's number doesn't replace it", "\(draftOf(f))")
+      check(!f.phoneTakesNoEdit(index: i1), "the phone has the set's draft now")
+      let c = cmd(try f.sendWaiting(now: at(4)))
+      check(c["op"] as? String == "draft" && (c["values"] as? NSDictionary)?["weight"] as? Double == 65
+              && c["base"] as? NSDictionary == ["epoch": ep1, "rev": 2, "edit": 1], "sent on the phone's version", "\(c)")
+      check(f.current?.draft?.waiting?["101:1"] == nil && f.current?.draft?.pending["101:1"]?.before == vals(10, 60),
+            "pending now, the phone's 60 before it")
+      check(try f.sendWaiting(now: at(4)) == nil, "sent once")
+      _ = f.receive(live(sentAt: at(5), setKey: "101:1", draft: vals(10, 65), epoch: ep1, rev: 2, watchEdit: 1),
+                    copy: copy, now: at(5))
+      check(draftOf(f).weight == 65 && f.current?.draft?.pending.isEmpty == true, "the phone took it in")
+
+      // The watch moves on to the next set before the phone reached 101:1: the edit stays with 101:1, never 102:1's.
+      var g = following(live(setKey: "101:1", epoch: ep1, rev: 1))
+      _ = try g.select(index: i1, now: at(1), reachable: true)
+      _ = try g.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(2))
+      _ = try g.select(index: i2, now: at(3), reachable: true)
+      _ = g.receive(live(sentAt: at(4), setKey: "102:1", draft: vals(8, 50), epoch: ep1, rev: 3), copy: copy, now: at(4))
+      check(try g.sendWaiting(now: at(4)) == nil && draftOf(g).weight == 50, "102:1 keeps the phone's numbers")
+      check(SessionEngine.draft(g.current!.view, at: i1).weight == 65, "101:1 still shows the edit")
+      _ = try g.select(index: i1, now: at(5), reachable: true)
+      _ = g.receive(live(sentAt: at(6), setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 4), copy: copy, now: at(6))
+      let back = cmd(try g.sendWaiting(now: at(6)))
+      check((back["values"] as? NSDictionary)?["weight"] as? Double == 65 && back["setKey"] as? String == "101:1",
+            "back on 101:1 with the phone there: sent", "\(back)")
+
+      // Logged on the watch: the log carries the values, nothing waits.
+      var h = following(live(setKey: "101:1", epoch: ep1, rev: 1))
+      _ = try h.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(1))
+      _ = try h.log(SetValues(reps: 10, weight: 65, rir: nil), now: at(2), outstanding: [])
+      check(h.current?.draft?.waiting?.isEmpty == true, "logged here: gone")
+      // Logged on the phone: gone too, and never sent.
+      var k = following(live(setKey: "101:1", epoch: ep1, rev: 1))
+      _ = try k.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(1))
+      _ = k.receive(live(sentAt: at(2), setKey: "102:1", done: ["101:1"], draft: vals(8, 50), epoch: ep1, rev: 2,
+                         doneValues: ["101:1": vals(10, 60)]), copy: copy, now: at(2))
+      check(k.current?.draft?.waiting?.isEmpty == true, "logged on the phone: gone")
+      check(k.current!.view.logs["101:1"]?.weight == 60, "the phone's logged 60 stands")
     }
 
     run("part 2: an edit without a reply is asked again with status and sent once more only on the same version") {

@@ -1739,7 +1739,7 @@ void main() {
 
     test(
       "on the exercise's overview the form's set has no draft, so the watch can't edit it; a stray edit is "
-      'dropped and the reply still has none',
+      'dropped and the reply still has none; a select of that set (Ajustar on the watch) brings the set back',
       () async {
         final c = containerWith();
         addTearDown(c.dispose);
@@ -1766,6 +1766,15 @@ void main() {
         );
         expect(c.read(gymLogProvider)!.weight, isNot(65));
         expect((live.draft, live.watchEdit), (null, 0), reason: 'the watch drops its edit on this');
+        // Ajustar opened on the watch asks the phone to that set (`select` of the set it already names): the
+        // overview gives way to the set, whose draft then takes an edit.
+        await fromNative(
+          'linkMessage',
+          encodeWatchLink(WatchLinkCommand.select(owner: _owner, sessionId: id, setKey: '1:1')),
+        );
+        expect(n.state.currentPage, n.state.pageIndexOf('log:1:1'));
+        await until(() => lastLive().draft?.reps == 8);
+        expect(lastLive().setKey, '1:1');
       },
     );
 

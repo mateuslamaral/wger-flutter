@@ -68,6 +68,7 @@ struct AdjustView: View {
         values = SessionEngine.draft(s, at: index)
         loaded = true
         focus = fields.first?.kind
+        m.followAdjustOpened(index)
       }
       // Following: each change goes to the phone (throttled), and a phone change of this set shows here at once.
       .onChange(of: values) { _, v in

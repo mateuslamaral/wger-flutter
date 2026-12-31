@@ -65,6 +65,12 @@ public struct FollowDraft: Codable, Equatable {
   public var counters: [String: Int] = [:]
   /// Edits not yet included, by set (only the shown set keeps one).
   public var pending: [String: FollowEdit] = [:]
+  /// Edits made while the phone took none of their set (no draft for it: an overview, a rest, another set), by set:
+  /// shown here and kept until a `live` carries a draft for the set (then sent, `sendWaiting`) or the set is logged.
+  /// Optional: state saved before it decodes.
+  public var waiting: [String: LinkValues]?
+  /// The phone's numbers of the newest `live`'s set when an edit of it waits: the `before` of that edit once sent.
+  public var waitingBefore: LinkValues?
   public init() {}
 }
 
@@ -678,6 +684,7 @@ public struct FollowData: Codable, Equatable {
     s.prompt = false
     current = s
     s.draft?.pending[key] = nil
+    s.draft?.waiting?[key] = nil  // the log carries its values
     current = s
     outbox.append(FollowPending(owner: s.owner, sessionId: s.sessionId, seq: seq, json: json, queuedAt: now))
     return (json, s.view.rest != nil ? .restStart : .logged)
@@ -743,21 +750,40 @@ public struct FollowData: Codable, Equatable {
     return owed
   }
 
+  /// Ajustar opened on this page: true when the phone takes no edit of its set now (its draft is another set's, or
+  /// there is none: an overview, a rest), so the watch asks it to go there (`select`) and an edit can reach it.
+  public func phoneTakesNoEdit(index: Int) -> Bool {
+    guard let s = current, s.isActive, s.view.pages.indices.contains(index) else { return false }
+    let key = s.view.pages[index].key
+    guard s.view.logs[key] == nil else { return false }
+    return !(s.draft?.open == true && s.draft?.key == key)
+  }
+
   /// An edit of the shown set (Ajustar, the Crown): shown here at once and sent by message (`cmd draft`, no seq,
-  /// never queued). Nil when there is nothing to send: not the phone's set on screen, already done, or no phone
-  /// version known yet.
+  /// never queued). While the phone takes no edit of the set (no draft for it) the edit waits here instead
+  /// (`FollowDraft.waiting`) and nil comes back; nil too when the set is done or not on the watch.
   public mutating func edit(_ values: SetValues, now: Date) throws -> String? {
     guard var s = current, s.isActive, let key = s.setKey, s.view.logs[key] == nil,
-          let i = s.view.pages.firstIndex(where: { $0.key == key }),
-          var d = s.draft, d.key == key, d.open, let epoch = d.epoch else { return nil }
-    let n = min(1_000_000, (d.counters[key] ?? 0) + 1)  // `applyDraft` keeps it at or above `live.watchEdit`
+          let i = s.view.pages.firstIndex(where: { $0.key == key }) else { return nil }
     let p = s.view.pages[i]
     let v = LinkValues(reps: values.reps, weight: values.weight, rir: values.rir, weightUnit: p.weightUnitId)
+    var d = s.draft ?? FollowDraft()
+    guard d.key == key, d.open, let epoch = d.epoch else {
+      d.waiting = (d.waiting ?? [:]).merging([key: v]) { $1 }
+      s.draft = d
+      FollowView.show(v, key: key, in: &s.view)
+      s.lastUse = now
+      current = s
+      return nil
+    }
+    let n = min(1_000_000, (d.counters[key] ?? 0) + 1)  // `applyDraft` keeps it at or above `live.watchEdit`
     d.counters[key] = n
     var e = FollowEdit(values: v, edit: n, epoch: epoch, rev: d.rev)
-    e.before = d.pending[key]?.before
+    e.before = d.pending[key]?.before ?? d.waitingBefore
       ?? LinkValues(reps: p.reps, weight: p.weight, rir: p.rir, weightUnit: p.weightUnitId)
     d.pending[key] = e
+    d.waiting?[key] = nil
+    d.waitingBefore = nil
     s.draft = d
     FollowView.show(v, key: key, in: &s.view)
     s.lastUse = now
@@ -781,6 +807,14 @@ public struct FollowData: Codable, Equatable {
     s.draft?.pending[key] = e
     current = s
     return try FollowData.draftJSON(s, key: key, edit: e)
+  }
+
+  /// After a `live`: the shown set's waiting edit, now that the phone takes one (its draft is open), sent as an edit
+  /// of that version. Nil when none waits.
+  public mutating func sendWaiting(now: Date) throws -> String? {
+    guard let s = current, let key = s.setKey, let w = s.draft?.waiting?[key], s.draft?.open == true,
+          s.draft?.key == key else { return nil }
+    return try edit(SetValues(reps: w.reps, weight: w.weight, rir: w.rir), now: now)
   }
 
   static func draftJSON(_ s: FollowState, key: String, edit e: FollowEdit) throws -> String {
@@ -810,6 +844,17 @@ public struct FollowData: Codable, Equatable {
       d.open && k == l.setKey && e.epoch == l.draftEpoch && e.rev == l.draftRev && e.edit > l.watchEdit
     }
     if let key = l.setKey, let e = d.pending[key], s.view.logs[key] == nil { FollowView.show(e.values, key: key, in: &s.view) }
+    // Waiting edits: a logged set's goes (on either device); the rest keep showing over the phone's numbers. The
+    // phone's numbers of the set it now takes an edit of are what that edit replaces (`sendWaiting`).
+    d.waiting = d.waiting?.filter { k, _ in s.view.logs[k] == nil }
+    d.waitingBefore = nil
+    for (key, v) in d.waiting ?? [:] {
+      if d.open, key == l.setKey, let i = s.view.pages.firstIndex(where: { $0.key == key }) {
+        let p = s.view.pages[i]
+        d.waitingBefore = LinkValues(reps: p.reps, weight: p.weight, rir: p.rir, weightUnit: p.weightUnitId)
+      }
+      FollowView.show(v, key: key, in: &s.view)
+    }
     s.draft = d
   }
 

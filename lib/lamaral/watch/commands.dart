@@ -460,14 +460,18 @@ class WatchCommandHandler {
   });
 
   /// Sets gym mode logged that the link doesn't know yet (saved without it while it opened, restored meanwhile): a
-  /// later watch log of one of them updates that row. A row the link already knows stays.
+  /// later watch log of one of them updates that row. A row the link already knows stays. Such a set counts as saved
+  /// by the phone now (its save came at the latest now), so a watch log of it from before waits in Revisar
+  /// ([WatchCommandOutcome.phoneNewer]) and never replaces the phone's numbers.
   Future<void> notePhoneRows(Map<String, String> rows) => _serial.run(() async {
     if (_closed) {
       return;
     }
     for (final MapEntry(:key, :value) in rows.entries) {
       if (session.sets.containsKey(key) && await _ledger.linkRow(session.sessionId, key) == null) {
-        await _ledger.setLinkRow(session.sessionId, key, value, _now());
+        final now = _now();
+        await _ledger.setLinkRow(session.sessionId, key, value, now);
+        await _ledger.notePhoneSetSaved(session.sessionId, key, now);
       }
     }
   });
@@ -641,6 +645,28 @@ class WatchCommandHandler {
     return n;
   });
 
+  /// A watch log of a set was applied: its older logs of that set waiting in Revisar (held because the phone saved the
+  /// set after them) are done, so Manter can't bring their numbers back over the newer ones. Every held command of a
+  /// running session is below the one applied (the rest leave Revisar when the handler opens). A failure here leaves
+  /// them in Revisar and never undoes the log.
+  Future<void> _dropOlderHeld(WatchLinkCommand c) async {
+    try {
+      for (final h in await _ledger.heldCommands(c.owner)) {
+        if (h.sessionId != c.sessionId) {
+          continue;
+        }
+        if (await readHeldWatchCommand(_paths, h) case WatchHeldOk(
+          :final command,
+        ) when command.setKey == c.setKey) {
+          await _ledger.markLinkDone(h.sessionId, [h.seq], h.owner, _now());
+          await dropHeldWatchCommand(_ledger, _paths, h);
+        }
+      }
+    } catch (e) {
+      _logger.warning('watch link: older held sets not dropped (${e.runtimeType})');
+    }
+  }
+
   Future<WatchCommandOutcome> _apply(WatchLinkCommand c) async {
     switch (c.op) {
       case WatchLinkOp.log:
@@ -654,6 +680,7 @@ class WatchCommandHandler {
         final log = await book._log(c.setKey!, c.values!, at);
         if (log != null) {
           _gym.logged(c.setKey!, log);
+          await _dropOlderHeld(c);
           return WatchCommandOutcome.applied;
         }
         // The watch counts it as saved once lastSeq passes it: never dropped silently.
