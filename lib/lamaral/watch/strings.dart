@@ -262,3 +262,64 @@ String watchWhen(DateTime at) {
 
 // Gym mode's chip (gym_link.dart, health review §4.2); the watch's own workout reuses [watchSessionOpen].
 String watchFollowing(bool pt) => _t(pt, 'Relógio acompanhando', 'Watch following');
+
+// --- Step 5: the phone follows a workout started on the watch (STEP5-PLAN.md §4) ----------------------------------
+
+/// The follower's top-bar sign, read after the time.
+String watchLeadsSign(bool pt) => _t(pt, 'Treino do relógio', "The watch's workout");
+
+/// Under the exercise: the phone shows and steers the watch's workout; the sets are the watch's.
+String watchLeadsHint(bool pt) =>
+    _t(pt, 'Este treino começou no relógio.', 'This workout started on the watch.');
+
+String watchLeadsSetsDone(bool pt, int n) =>
+    pt ? (n == 1 ? '1 série feita' : '$n séries feitas') : (n == 1 ? '1 set done' : '$n sets done');
+
+String watchLeadsPaused(bool pt) => _t(pt, 'Pausado no relógio', 'Paused on the watch');
+
+String watchLeadsPause(bool pt) => _t(pt, 'Pausar', 'Pause');
+
+String watchLeadsResume(bool pt) => _t(pt, 'Retomar', 'Resume');
+
+String watchLeadsEnd(bool pt) => _t(pt, 'Encerrar treino', 'End workout');
+
+String watchLeadsEndTitle(bool pt) => _t(pt, 'Encerrar o treino?', 'End the workout?');
+
+String watchLeadsEndBody(bool pt) => _t(
+  pt,
+  'O treino termina no relógio e é salvo no Saúde.',
+  'The workout ends on the watch and is saved to Health.',
+);
+
+String watchLeadsCancel(bool pt) => _t(pt, 'Cancelar', 'Cancel');
+
+/// No `freya_led` in the watch's context: an older watch app, the phone only shows.
+String watchLeadsReadOnly(bool pt) => _t(
+  pt,
+  'Para registrar daqui, atualize o app do relógio.',
+  'To log from here, update the watch app.',
+);
+
+String watchLeadsOutOfReach(bool pt) => _t(
+  pt,
+  'Relógio fora de alcance. O treino segue nele.',
+  'Watch out of reach. The workout goes on there.',
+);
+
+String watchLeadsNotSent(bool pt) => _t(pt, 'Não enviado ao relógio.', 'Not sent to the watch.');
+
+String watchLeadsLastSetNotLogged(bool pt) =>
+    _t(pt, 'A última série não foi registrada.', "The last set wasn't logged.");
+
+String watchLeadsEnded(bool pt) =>
+    _t(pt, 'Treino encerrado no relógio', 'Workout ended on the watch');
+
+String watchLeadsEndedHint(bool pt) => _t(
+  pt,
+  'As séries chegam ao iPhone com o próximo envio do relógio.',
+  "The sets reach the iPhone with the watch's next transfer.",
+);
+
+String watchLeadsMinus(bool pt, String label) => _t(pt, 'Menos $label', 'Less $label');
+
+String watchLeadsPlus(bool pt, String label) => _t(pt, 'Mais $label', 'More $label');

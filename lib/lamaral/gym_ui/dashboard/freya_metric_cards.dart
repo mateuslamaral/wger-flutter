@@ -324,7 +324,7 @@ class _Metric extends StatelessWidget {
           FreyaSquareButton(
             icon: Icons.add_rounded,
             tooltip: FreyaTexts.of(context).log(name),
-            onPressed: onAdd!,
+            onPressed: onAdd,
           ),
         ],
       ],
