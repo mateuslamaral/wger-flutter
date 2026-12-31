@@ -474,3 +474,16 @@ insert_after(OVERVIEW, "import 'package:wger/features/routines/widgets/gym_mode/
              TOAST % 'overview-toast-import', 'lamaral:gym_ui:overview-toast-import')
 insert_before(OVERVIEW, "        NavigationFooter(_controller),\n",
               "        const FreyaToastFloor(), // lamaral:gym_ui:overview-toast\n", 'lamaral:gym_ui:overview-toast')
+# The app's own two messages that something failed, shown from anywhere: the same bold icon as Freya's
+ERRORS = 'lib/core/error_dialogs.dart'
+insert_after(ERRORS, "import 'package:wger/l10n/generated/app_localizations.dart';\n",
+             TOAST % 'error-toast-import', 'lamaral:gym_ui:error-toast-import')
+for text, name in (('errorCouldNotConnectToServer', 'offline-toast'), ('sessionExpired', 'expired-toast')):
+    head = f"  final message = AppLocalizations.of(context).{text};\n"
+    show = ("  runAfterFrame(() {\n"
+            "    scaffoldMessengerKey.currentState\n"
+            "      ?..clearSnackBars()\n"
+            "      ..showSnackBar(SnackBar(content: %s));\n")
+    replace(ERRORS, head + show % 'Text(message)',
+            f"  // lamaral:gym_ui:{name}\n" + head + show % 'freyaToastContent(message, worked: false)',
+            f'lamaral:gym_ui:{name}')

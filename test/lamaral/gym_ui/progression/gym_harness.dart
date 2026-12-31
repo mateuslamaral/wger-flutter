@@ -27,6 +27,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mockito/mockito.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wger/core/keys.dart';
 import 'package:wger/core/language.dart';
 import 'package:wger/features/exercises/models/translation.dart';
 import 'package:wger/features/exercises/providers/exercises_notifier.dart';
@@ -183,7 +184,8 @@ class GymHarness {
     );
     t.platformDispatcher.textScaleFactorTestValue = textScale;
     addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
-    _nav = GlobalKey<NavigatorState>();
+    // The app's own, so that the messages it shows from anywhere arrive
+    _nav = navigatorKey;
     await t.pumpWidget(
       RepaintBoundary(
         key: shotKey,
@@ -192,6 +194,7 @@ class GymHarness {
           container: h.container,
           locale: _locale,
           navigatorKey: _nav,
+          scaffoldMessengerKey: scaffoldMessengerKey,
         ),
       ),
     );

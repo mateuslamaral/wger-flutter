@@ -22,9 +22,11 @@ import 'dart:io';
 
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+import 'package:wger/core/error_dialogs.dart';
 import 'package:wger/core/snackbar.dart';
 import 'package:wger/features/routines/providers/gym_log_notifier.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
@@ -94,15 +96,14 @@ void main() {
     expect(box.top, greaterThanOrEqualTo(_headerBottom), reason: where);
   }
 
-  /// Shows a toast with an icon, then the watch's question with its button, on the page that is open.
+  /// Shows the app's own messages for no connection and an ended session, then the watch's question with its button,
+  /// on the page that is open.
   Future<void> check(GymHarness g, String where) async {
     final messenger = ScaffoldMessenger.of(page(g.t));
     final l = AppLocalizations.of(page(g.t));
     for (final (show, icons) in [
-      (
-        () => showFreyaToast(page(g.t), l.errorCouldNotConnectToServer, worked: false),
-        [Icons.warning_rounded],
-      ),
+      (() => handleError(http.ClientException('offline'), null), [Icons.warning_rounded]),
+      (showSessionExpiredSnackbar, [Icons.warning_rounded]),
       (
         () => freyaAskEndHere(messenger, pt: l.localeName.startsWith('pt'), onEnd: () {}),
         <IconData>[],
@@ -121,6 +122,10 @@ void main() {
     ('PT', const Size(393, 852), 1.0, const Locale('pt', 'BR')),
     ('EN on a small iPhone', const Size(375, 667), 1.0, const Locale('en')),
     ('PT with 200 % text', const Size(393, 852), 2.0, const Locale('pt', 'BR')),
+    ('PT on a small iPhone, 200 % text', const Size(375, 667), 2.0, const Locale('pt', 'BR')),
+    ('EN on a small iPhone, 200 % text', const Size(375, 667), 2.0, const Locale('en')),
+    ('PT on a small iPhone, largest text', const Size(375, 667), 3.1, const Locale('pt', 'BR')),
+    ('EN on a small iPhone, largest text', const Size(375, 667), 3.1, const Locale('en')),
     ('EN with the largest text', const Size(393, 852), 3.1, const Locale('en')),
   ]) {
     testGym('No toast covers a button of a gym page ($name)', (t) async {
@@ -141,6 +146,12 @@ void main() {
       gym.goTo(g.state.pageIndexOf('session')!);
       await g.settle();
       await check(g, 'end');
+      t.view.viewInsets = FakeViewPadding(bottom: size.height < 700 ? 260 : 336);
+      await g.settle();
+      await check(g, 'end with the keyboard');
+      await t.ensureVisible(find.byType(FreyaPrimaryButton));
+      await g.settle();
+      await check(g, 'end with the keyboard, scrolled to the button');
       await g.close();
     });
 
@@ -221,6 +232,37 @@ void main() {
     expect(toastIcons(t), [Icons.warning_rounded]);
     await t.pump(const Duration(seconds: 5));
     await g.settle();
+    await g.close();
+  });
+
+  testGym('With little room above the buttons a toast still fits between them and the header', (
+    t,
+  ) async {
+    // Nothing logged: "Sem salvar" stands below the button and lifts it
+    final g = await GymHarness.open(t, straight(), size: const Size(375, 667), textScale: 3.1);
+    g.h.container.read(gymStateProvider.notifier).goTo(g.state.pageIndexOf('session')!);
+    await g.settle();
+    t.view.viewInsets = const FakeViewPadding(bottom: 260);
+    await g.settle();
+    await t.ensureVisible(find.byType(FreyaPrimaryButton));
+    await g.settle();
+    expect(t.getRect(find.byType(FreyaPrimaryButton)).top, lessThan(230));
+    await check(g, 'end with the keyboard, nothing logged');
+    await g.close();
+  });
+
+  testGym('Without room above the buttons a toast stays below the header', (t) async {
+    final g = await GymHarness.open(t, straight(), size: const Size(375, 667), textScale: 3.1);
+    g.h.container.read(gymStateProvider.notifier).goTo(g.state.pageIndexOf('session')!);
+    await g.settle();
+    t.view.viewInsets = const FakeViewPadding(bottom: 360);
+    await g.settle();
+    await t.ensureVisible(find.byType(FreyaPrimaryButton));
+    await g.settle();
+    freyaAskEndHere(ScaffoldMessenger.of(page(t)), pt: true, onEnd: () {});
+    await g.settle();
+    expect(toast(t).top, greaterThanOrEqualTo(_headerBottom));
+    expect(toast(t).bottom, lessThanOrEqualTo(667 - 360));
     await g.close();
   });
 

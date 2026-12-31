@@ -25,8 +25,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 
-/// Shows [message] in a toast, with a bold icon for how it went: a check when it [worked], a warning sign when not.
-/// The words say it too, so VoiceOver reads only them. A question or a neutral message gets no icon: not this one.
+/// Shows [message] in a toast that says how it went ([freyaToastContent]).
 void showFreyaToast(
   BuildContext context,
   String message, {
@@ -34,24 +33,31 @@ void showFreyaToast(
   bool center = false,
   Duration duration = const Duration(seconds: 4),
 }) {
-  // A toast is dark in light mode too
-  final c = freyaColors(Brightness.dark);
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
-      content: Row(
-        mainAxisAlignment: center ? MainAxisAlignment.center : MainAxisAlignment.start,
-        spacing: 10,
-        children: [
-          FreyaIcon(
-            worked ? Icons.check_circle_rounded : Icons.warning_rounded,
-            size: 24,
-            color: worked ? c.success : c.accentBright,
-          ),
-          Flexible(child: Text(message, textAlign: center ? TextAlign.center : null)),
-        ],
-      ),
+      content: freyaToastContent(message, worked: worked, center: center),
       duration: duration,
     ),
+  );
+}
+
+/// [message] with a bold icon for how it went: a check when it [worked], a warning sign when not. The words say it too,
+/// so VoiceOver reads only them. A question or a neutral message gets no icon: not this one. The app's own messages for
+/// no connection and an ended session use it too (90_gym_ui.py).
+Widget freyaToastContent(String message, {required bool worked, bool center = false}) {
+  // A toast is dark in light mode too
+  final c = freyaColors(Brightness.dark);
+  return Row(
+    mainAxisAlignment: center ? MainAxisAlignment.center : MainAxisAlignment.start,
+    spacing: 10,
+    children: [
+      FreyaIcon(
+        worked ? Icons.check_circle_rounded : Icons.warning_rounded,
+        size: 24,
+        color: worked ? c.success : c.accentBright,
+      ),
+      Flexible(child: Text(message, textAlign: center ? TextAlign.center : null)),
+    ],
   );
 }
 
@@ -70,6 +76,13 @@ class FreyaGymScaffold extends StatefulWidget {
 
 /// Larger, a toast would reach the clock and the menu at the top of a small iPhone.
 const _maxToastScale = 2.0;
+
+/// The gym pages' top row, below the clock: menu and close button.
+const _headerHeight = 60.0;
+
+/// Room for the longest toast on a small iPhone: at normal text size, and for each 100 % of a larger one.
+const _toastRoom = 76.0;
+const _toastRoomPerScale = 125.0;
 
 class _FreyaGymScaffoldState extends State<FreyaGymScaffold> {
   /// Where each mark on screen lies, from the top; during a page change there are two.
@@ -122,7 +135,14 @@ class _FreyaGymScaffoldState extends State<FreyaGymScaffold> {
     final keyboard = media.viewInsets.bottom;
     // The bottom of the free screen: above the home indicator or the keyboard
     final bottom = media.size.height - math.max(media.viewPadding.bottom, keyboard);
-    final floor = _floors.values.fold(bottom - 6, math.min);
+    final header = media.viewPadding.top + _headerHeight;
+    // Never over the clock and the menu: without room above the buttons (they scroll when the keyboard is open) the
+    // text grows less, and at normal size the toast stays lower.
+    final floor = math.max(
+      _floors.values.fold(bottom - 6, math.min),
+      math.min(bottom - 6, header + _toastRoom),
+    );
+    final scale = ((floor - header) / _toastRoomPerScale).clamp(1.0, _maxToastScale);
     return _ToastScope(
       state: this,
       child: Theme(
@@ -136,7 +156,7 @@ class _FreyaGymScaffoldState extends State<FreyaGymScaffold> {
           // A Scaffold ends its floating snackbars at the view padding: that moves the whole toast. Lifted by its own
           // margin instead, it would lie over the buttons for VoiceOver.
           data: media.copyWith(
-            textScaler: media.textScaler.clamp(maxScaleFactor: _maxToastScale),
+            textScaler: media.textScaler.clamp(maxScaleFactor: scale),
             viewInsets: media.viewInsets.copyWith(bottom: 0),
             viewPadding: media.viewPadding.copyWith(bottom: media.size.height - floor),
           ),
