@@ -52,7 +52,7 @@ struct FollowTests {
       check(f.isFollowing, "counts as following for start requests")
       check(f.ledStart(now: at(5)) == .bringForward, "a repeated start")
       check(f.waitScreen(now: at(10)) == .waiting, "waiting")
-      check(f.waitScreen(now: at(30)) == .offerAlone, "Treinar só no relógio offered from 30 s")
+      check(f.waitScreen(now: at(30)) == .offerAlone, "Só no relógio offered from 30 s")
       check(f.waitScreen(now: at(179)) == .offerAlone, "still offered")
       check(f.waitScreen(now: at(180)) == .giveUp, "3 min: give up")
       f.stopWaiting()

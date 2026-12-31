@@ -732,6 +732,34 @@ void main() {
       expect(ends().single['save'], false);
     });
 
+    test(
+      'left without saving after a set done on the phone: the watch still saves (it may never have heard of it)',
+      () async {
+        final c = containerWith();
+        addTearDown(c.dispose);
+        startGym(c);
+        await following(c);
+        final p1 = Log(
+          id: '0193f1a2-7b00-7c3d-8e4f-00000000ab01',
+          exerciseId: exercises[0].id,
+          slotEntryId: 1,
+          repetitions: 8,
+          date: DateTime.now(),
+        );
+        await WorkoutLogRepository(db).addLocalDrift(p1);
+        final gym = c.read(gymStateProvider.notifier);
+        gym.state = gym.state.copyWith(
+          progress: {'log:1:1': PageProgress(done: true, loggedEntry: p1)},
+        );
+        await idle();
+        sent.clear();
+        c.read(gymModeVisibleProvider.notifier).set(false);
+        gym.clear();
+        await until(() => ends().isNotEmpty);
+        expect(ends().single['save'], true);
+      },
+    );
+
     test('a workout session already open is joined, as the app does', () async {
       final open = WorkoutSession(
         id: '0193f1a2-7b00-7c3d-8e4f-0000000000cc',

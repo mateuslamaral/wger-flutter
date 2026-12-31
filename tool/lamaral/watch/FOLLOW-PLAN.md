@@ -6,7 +6,8 @@ as built in steps 2–3c.
 
 **Switch PR (Dec 31):** the switch is **on**. Mateus chose the internal TestFlight build for the device test, at the
 gym on Jan 4 (the device list below was written for a local build). Workouts started on the Watch stay as they are;
-the iPhone following them is step 5.
+the iPhone following them is step 5. The review of the switch PR shortened "Treinar só no relógio" to "Só no relógio"
+(it filled the 42 mm Watch's button edge to edge); the followed summary says "Salvando no Saúde…".
 
 Revision 2 took in the review of revision 1 (`383d1ace`). Revision 3 takes in the nine edits from the review of
 revision 2 (`add149dc`), the seq-less swipe, the owner on each command and three more device checks. The tables at the
@@ -83,8 +84,8 @@ The parsers on both sides and the golden fixtures change together.
   - **Led start:**
     1. Start the HealthKit session at once (`startActivity`), so the app stays alive with the wrist down.
     2. When the first usable `live` arrives, call `builder.beginCollection(withStart: live.workoutStart)`.
-    3. Until then the screen shows "Aguardando o iPhone…". After 30 s with no `live`, it offers **"Treinar só no
-       relógio"**, which never starts by itself.
+    3. Until then the screen shows "Aguardando o iPhone…". After 30 s with no `live`, it offers **"Só no relógio"**,
+       which never starts by itself.
     4. Tapping that turns the running HealthKit session into today's Watch-alone workout. "Voltar" ends the session
        without saving.
     5. **The wait has a limit:** after **3 min** with no usable `live` and no tap, the Watch ends the HealthKit session
@@ -272,7 +273,7 @@ the copy.
 | The `end` is lost | 20 min: `status` when reachable, nothing asked on the Watch; 60 min: saved, ending at the later of last contact and last use |
 | A second `end`, timeout or wipe while the save runs | Nothing: one save at a time |
 | A led start while a workout is ending | Waits, then runs after the save |
-| The phone never sends a `live` after a led start | "Aguardando o iPhone": "Treinar só no relógio" from 30 s; at 3 min the session ends unsaved |
+| The phone never sends a `live` after a led start | "Aguardando o iPhone": "Só no relógio" from 30 s; at 3 min the session ends unsaved |
 | A saved part (non-full wipe), then Acompanhar after a new login | The new Health workout starts where the saved part ended; no overlap |
 | Encerrar on the Watch with the phone away | The Watch ends and saves Health now; the phone applies the waiting sets, then the end, on return |
 | A late Watch end after the phone went on (a later phone set) | The phone ends it too, without a question, at that later set |
@@ -296,7 +297,7 @@ the copy.
 ## Tests
 Every new test is seen failing with its fix removed (mutation run), as in steps 3a–3c.
 - **Swift host tests** (`test/lamaral/watch/swift/follow_test.swift`, run by `swift` in `test.sh`):
-  - the led marker → `waiting`, a not-led start → `startToday`; "Treinar só no relógio" only by a tap; the 3 min
+  - the led marker → `waiting`, a not-led start → `startToday`; "Só no relógio" only by a tap; the 3 min
     limit; a led start while `ending` waits, then runs;
   - a `live`'s age by `sentAt` (20 min for Acompanhar, 2 min for a led start), never by arrival;
   - `StartRequest` while following (Action button, Hoje, a repeated start);
@@ -355,9 +356,9 @@ session.
     last contact and the last use.
 14. A workout started on the Watch first, then Começar treino → the Watch keeps its own, and the phone stops sending.
 15. A led start with no link (the phone's Wi-Fi and Bluetooth off right after the start, or gym mode closed at once) →
-    "Aguardando o iPhone", then "Treinar só no relógio" from 30 s; untouched, back to Hoje at 3 min with nothing in
+    "Aguardando o iPhone", then "Só no relógio" from 30 s; untouched, back to Hoje at 3 min with nothing in
     Health.
-16. "Treinar só no relógio" tapped → a Watch-alone workout; its sets reach the phone through the importer, once.
+16. "Só no relógio" tapped → a Watch-alone workout; its sets reach the phone through the importer, once.
 17. A non-full wipe saved the workout (expired login), then a new login and Acompanhar, then the phone finishes with
     Salvar → the Health app shows two workouts that don't overlap: the second starts where the first ended. (Was:
     Encerrar and Salvar, then Acompanhar; Encerrar now ends both, so the session can't be followed again.)
@@ -399,7 +400,7 @@ session.
 ## Decisions, after the review
 1. **`workoutStart` in `live`:** yes, gym state's start (Começar treino's time, or the restored one).
 2. **The 5 s window:** dropped. The led marker, HealthKit at once, `beginCollection` when the `live` arrives, and
-   "Treinar só no relógio" only by a tap (point 11).
+   "Só no relógio" only by a tap (point 11).
 3. **Encerrar on the Watch:** ends the whole workout on both (Mateus, revision 4). Was "stops only the Watch".
 4. **Old-id commands to Revisar:** yes, as the fallback after the restore-first lookup (point 5).
 5. **Splitting the Health workout:** only on a new session id, not on a new day. The old one is discarded if no set
@@ -425,7 +426,7 @@ session.
 | 8 `end` waits for recovery, `ending` until saved | End |
 | 9 Split only on a new id | The phone's `live`s → New session id |
 | 10 Use or any `live` restarts the timers | Timeouts |
-| 11 No 5 s wait; led marker; "Treinar só no relógio" | Entering |
+| 11 No 5 s wait; led marker; "Só no relógio" | Entering |
 | Smaller: `status` on Acompanhar, bring back a left workout, no queued swipes | Entering → Hoje; Actions → Swipe |
 | Device test additions | Device test steps 1, 4, 5, 7–11 |
 

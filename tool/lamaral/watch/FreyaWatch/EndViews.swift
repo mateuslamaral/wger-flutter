@@ -41,7 +41,9 @@ struct SummaryView: View {
         VStack(alignment: .leading, spacing: 4) {
           Text(SessionEngine.countText(done: c.done, total: c.total, logged: false, m.L)).font(.title3.bold())
           Text(stats.joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.secondary)
-          Text(m.L.t("As séries registradas são mantidas."))
+          // The watch's own workout: its sets are kept whatever is chosen below. A followed one is saving to Health
+          // now (it leaves once saved; a failure shows "O Saúde não salvou o treino"), so it says that instead.
+          Text(m.L.t(m.summaryAsks ? "As séries registradas são mantidas." : "Salvando no Saúde…"))
             .font(.footnote)
             .foregroundStyle(Theme.secondary)
             .fixedSize(horizontal: false, vertical: true)

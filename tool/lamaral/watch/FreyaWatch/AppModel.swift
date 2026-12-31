@@ -522,7 +522,7 @@ final class AppModel: ObservableObject {
     }
   }
 
-  /// "Treinar só no relógio" (only by a tap): the running HealthKit session becomes today's Watch-alone workout.
+  /// "Só no relógio" (only by a tap): the running HealthKit session becomes today's Watch-alone workout.
   func trainAlone() {
     follow.stopWaiting()
     persistFollow()

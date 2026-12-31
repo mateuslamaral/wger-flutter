@@ -755,8 +755,10 @@ class FreyaGymLink implements WatchLinkGym {
       return;
     }
     if (!s.isInitialized) {
-      // Saved on the end page (gym mode still shows), or left without saving (it no longer shows).
-      unawaited(_finish(session, clock.now(), save: _ref.read(gymModeVisibleProvider)));
+      // Saved on the end page (gym mode still shows), or left without saving (it no longer shows). A set done on the
+      // phone saves the watch's Health workout anyway: the watch may never have heard of it (switch review S1).
+      final save = _ref.read(gymModeVisibleProvider) || session.phoneRows.isNotEmpty;
+      unawaited(_finish(session, clock.now(), save: save));
       return;
     }
     if (!s.workoutStart.isAtSameMomentAs(session.workoutStart)) {

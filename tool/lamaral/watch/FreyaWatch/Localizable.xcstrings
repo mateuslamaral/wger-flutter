@@ -1141,6 +1141,17 @@
         }
       }
     },
+    "Salvando no Saúde…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving to Health…"
+          }
+        }
+      }
+    },
     "Salvar no Saúde": {
       "extractionState": "manual",
       "localizations": {
@@ -1262,6 +1273,17 @@
         }
       }
     },
+    "Só no relógio": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Watch only"
+          }
+        }
+      }
+    },
     "TERMINADO": {
       "extractionState": "manual",
       "localizations": {
@@ -1313,17 +1335,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Tuesday"
-          }
-        }
-      }
-    },
-    "Treinar só no relógio": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Train on the watch only"
           }
         }
       }

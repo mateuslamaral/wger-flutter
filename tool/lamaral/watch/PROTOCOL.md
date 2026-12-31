@@ -350,7 +350,7 @@ reason, is `tool/lamaral/watch/FOLLOW-PLAN.md` (revision 3).
   the book of sessions left with Encerrar, ended by the phone, and saved up to a time. It is written before every
   send. Follow mode never writes an event to the v1 queue.
 - **Entering:** a led start (the marker) runs HealthKit at once and waits for a `live` at most ~2 min old by
-  `sentAt`. "Aguardando o iPhone…" offers "Treinar só no relógio" from 30 s (only by a tap) and ends the HealthKit
+  `sentAt`. "Aguardando o iPhone…" offers "Só no relógio" from 30 s (only by a tap) and ends the HealthKit
   session unsaved at 3 min. A led start while a workout is ending waits for the save. A start tile, the Action
   button or Hoje's Iniciar treino while following bring the followed workout forward instead of starting another.
   Hoje's Acompanhar shows for the context's `live` (this owner, at most 20 min old) when nothing runs here; it sends
@@ -371,10 +371,10 @@ reason, is `tool/lamaral/watch/FOLLOW-PLAN.md` (revision 3).
 - **End:** the phone's `end` (the followed id only) or the 60 min timeout put the
   session in `ending` until HealthKit saved or discarded it; nothing else saves meanwhile, and a led start waits its
   turn. The phone's `end` asks nothing on the watch: it is carried out with the phone's choice and time whenever it
-  arrives; `save: false` (the end page's Sem salvar) still saves a workout with a done set to Health (review M2:
-  Sem salvar skips the phone's notes, never the sets), and discards only one with none. It arrives (message, userInfo, or the context read at launch after the watch was asleep, also after it was out of
-  reach); its second copy saves nothing. Sets logged on the
-  watch meanwhile still go to the phone, which holds them in Revisar.
+  arrives (message, userInfo, or the context read at launch after the watch was asleep, also after it was out of
+  reach); its second copy saves nothing. `save: false` (the end page's Sem salvar) still saves a workout with a done
+  set to Health (review M2: Sem salvar skips the phone's notes, never the sets), and discards only one with none. Sets
+  logged on the watch meanwhile still go to the phone, which holds them in Revisar.
   A failed save keeps the workout and asks ("O Saúde não salvou o treino": Tentar de novo / Não salvar); only
   without Health permission is it discarded alone, and the watch says so. The same holds for the old part of a
   session switch, whose answer comes before the new part's Health workout starts: no new session runs meanwhile

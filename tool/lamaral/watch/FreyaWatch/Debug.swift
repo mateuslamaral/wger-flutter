@@ -134,7 +134,7 @@ extension AppModel {
     applyFollow(screen, copy: copy, now: now)
   }
 
-  /// The follow screens: a led start waiting (10 s, then 40 s: Treinar só no relógio), Hoje's offer while the phone's
+  /// The follow screens: a led start waiting (10 s, then 40 s: Só no relógio), Hoje's offer while the phone's
   /// gym mode runs, a followed set, the summary after Encerrar or after the phone's end (saving, no choice) and a
   /// failed Health save.
   private func applyFollow(_ screen: DebugScreen, copy: WatchCopy, now: Date) {

@@ -391,8 +391,6 @@ public struct WipeCommand: Codable, Equatable {
   }
 }
 
-/// Watch → phone, as the watch's application context under `freya_queue` (latest wins, kept by WatchConnectivity
-/// across launches): how many events wait on the watch for the server's confirmation. An older phone ignores it.
 /// The watch's application context (PROTOCOL §2, §8), sent whole (WatchConnectivity replaces it): the queue report
 /// and `freya_follow`, which says this watch app follows a workout the phone leads. An older app has no
 /// `freya_follow` and starts a workout of its own when the phone opens it, so the phone never leads one (review M1).
@@ -405,6 +403,8 @@ public enum WatchContextReport {
   }
 }
 
+/// Watch → phone, as the watch's application context under `freya_queue` (latest wins, kept by WatchConnectivity
+/// across launches): how many events wait on the watch for the server's confirmation. An older phone ignores it.
 public struct QueueReport: Codable, Equatable {
   public static let key = "freya_queue"
   public var count: Int

@@ -178,7 +178,7 @@ public struct FollowBook: Codable, Equatable {
 public enum FollowWaitScreen: Equatable {
   /// "Aguardando o iPhone…"
   case waiting
-  /// Still waiting, and "Treinar só no relógio" is offered (from 30 s).
+  /// Still waiting, and "Só no relógio" is offered (from 30 s).
   case offerAlone
   /// 3 min with no usable `live` and no tap: end the HealthKit session unsaved, back to Hoje.
   case giveUp
@@ -323,7 +323,7 @@ public struct FollowData: Codable, Equatable {
     return waited >= FollowData.offerAlone ? .offerAlone : .waiting
   }
 
-  /// "Treinar só no relógio" (tapped) or the 3 min limit: the wait is over.
+  /// "Só no relógio" (tapped) or the 3 min limit: the wait is over.
   public mutating func stopWaiting() { waitingSince = nil }
 
   static func sent(_ l: LinkLive) -> Date { Date(timeIntervalSince1970: TimeInterval(l.sentAt) / 1000) }
