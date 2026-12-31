@@ -69,6 +69,7 @@ import 'package:wger/lamaral/watch/link_state.dart';
 import 'package:wger/lamaral/watch/paths.dart';
 import 'package:wger/lamaral/watch/review.dart' show watchKeepLateCommand, watchLateCommandItems;
 import 'package:wger/lamaral/watch/stored_rest.dart' show freyaStoredRestKey;
+import 'package:wger/lamaral/watch/watch_follow.dart';
 
 // The link's state moved to link_state.dart (the gym UI reads it); its users here keep importing it from the link.
 export 'package:wger/lamaral/watch/link_state.dart';
@@ -744,6 +745,9 @@ class FreyaGymLink implements WatchLinkGym {
     }
     final session = _session;
     if (session == null) {
+      if (_ref.read(watchFollowProvider) != null) {
+        return; // following the watch's own workout: the phone leads nothing (step 5)
+      }
       if (!_opening && s.isInitialized && _ref.read(gymModeVisibleProvider) && freyaLinkLeads(s)) {
         unawaited(_open());
       }
@@ -860,6 +864,23 @@ class FreyaGymLink implements WatchLinkGym {
         retry = true;
         return;
       }
+      // Step 5, status first (§2.7): the watch's own workout, asked before the phone publishes an id of its own.
+      final watchLive = await _watchWorkout(s, backend);
+      if (watchLive != null) {
+        if (!_ref.mounted || !_state.isInitialized || !_ref.read(gymModeVisibleProvider)) {
+          return;
+        }
+        final led = await _channel.watchLed();
+        if (!_ref.mounted) {
+          return;
+        }
+        _ref.read(watchFollowProvider.notifier).begin(watchLive, led: led);
+        _setStatus(FreyaLinkState.watchLeads);
+        _logger.info(
+          "watch link: following the watch's own workout (${led ? 'led' : 'read-only'})",
+        );
+        return;
+      }
       final id = await _idFor(s, backend) ?? ps.uuid.v7();
       // Chosen: a set saved without the link from now on (the open takes over freyaLinkOpenWait) joins this
       // workout session instead of picking its own.
@@ -955,6 +976,48 @@ class FreyaGymLink implements WatchLinkGym {
       return;
     }
     _sendLive();
+  }
+
+  /// The watch's own workout, if one runs for [backend]'s account (step 5, §2.4, §2.7), else null: the phone then
+  /// leads as before. Asked only while this workout has no set of its own (the phone never switches to following
+  /// mid-workout); a session the phone led (saved for this workout, or in the ledger's link records) is the watch
+  /// still following it, never the watch's own.
+  Future<WatchLinkLive?> _watchWorkout(GymModeState s, FreyaLinkBackend backend) async {
+    if (s.progress.values.any((p) => p.done)) {
+      return null;
+    }
+    final r = await _channel
+        .sendLink(encodeWatchLink(const WatchLinkStatus()))
+        .timeout(
+          watchFollowAnswerWithin,
+          onTimeout: () => const WatchLinkSendResult.error(WatchLinkSendError.timeout),
+        );
+    final reply = r.reply;
+    final m = reply == null ? null : parseWatchLink(reply).message;
+    if (m is! WatchLinkLive || m.owner != backend.owner || m.phase == WatchLinkPhase.ended) {
+      return null;
+    }
+    if ((await _loadLinkSessionWithBase(s.workoutStart))?.id == m.sessionId ||
+        await backend.ledger.linkSeq(m.sessionId) != null ||
+        (await backend.ledger.linkDone(m.sessionId)).isNotEmpty) {
+      return null;
+    }
+    return m;
+  }
+
+  /// The followed watch workout ended and its screen was closed: gym mode leaves, holding nothing (step 5).
+  void closeWatchFollow() {
+    if (_ref.read(watchFollowProvider) == null) {
+      return;
+    }
+    _ref.read(watchFollowProvider.notifier).stop();
+    _setStatus(FreyaLinkState.off);
+    final shown = _ref.read(gymModeVisibleProvider);
+    _gym.clear();
+    _ref.read(freyaEndEditsProvider.notifier).clear();
+    if (shown) {
+      _ref.read(freyaLinkUiProvider).leaveGymMode();
+    }
   }
 
   /// The session stops here: no more `live`, gym mode's writes go straight to the database again.
@@ -1160,11 +1223,22 @@ class FreyaGymLink implements WatchLinkGym {
     }
     final reply = r.reply;
     if (reply != null && _onReply(reply)) {
+      if (_status == FreyaLinkState.watchBusy) {
+        // Step 5: a watch busy with its own workout is asked again, so the sign follows when that workout ends.
+        _resend = Timer(resendEvery, () {
+          if (json == _lastLive && _ref.read(gymModeVisibleProvider)) {
+            unawaited(_deliver(json, resendTries));
+          }
+        });
+      }
       return;
     }
     // `idle`: a watch that answers but doesn't follow yet (it may be saving the part of a switch): not busy and not
     // out of reach, so the next change goes to it by message again.
     final idle = reply != null && parseWatchLink(reply).message is WatchLinkIdle;
+    if (idle && _status == FreyaLinkState.watchBusy) {
+      _setStatus(FreyaLinkState.alone); // its own workout ended; it doesn't follow this one
+    }
     if (r.error == WatchLinkSendError.unavailable || triesLeft <= 1) {
       if (_status == FreyaLinkState.starting && !idle) {
         _logger.info('watch link: no answer, phone alone');
