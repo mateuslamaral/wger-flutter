@@ -195,21 +195,51 @@ struct FollowTests {
       check(p2.deleteQueue, "it showed all: deleted")
     }
 
-    run("a closed session's command clears when its transfer finishes; an open one's waits for a live") {
+    run("a closed session's commands stay until the phone's ack (switch review M5); a delivered one isn't confirmed") {
       var f = following()
       let (json, _) = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(5), outstanding: [])!
       f.transferFinished(json: json, ok: true)
-      check(f.outbox.count == 1, "open session: kept until a live covers it")
+      check(f.outbox.count == 1, "open session: kept until a live or an ack covers it")
       _ = f.end(LinkEnd(sessionId: sidA, save: false, endedAt: at(9)), now: at(9))
       _ = f.finished(ok: true)
-      check(f.outbox.isEmpty, "delivered before the close: cleared at the close")
+      check(f.outbox.count == 1 && f.outbox[0].delivered, "closed and delivered: kept until the phone confirms")
+      check(f.confirm(LinkAck(owner: owner, sessionId: sidB, seqs: [1])) == 0, "another session's ack changes nothing")
+      check(f.confirm(LinkAck(owner: "9@aaaaaaaa", sessionId: sidA, seqs: [1])) == 0, "another account's neither")
+      check(f.confirm(LinkAck(owner: owner, sessionId: sidA, seqs: [2])) == 0, "another seq neither")
+      check(f.confirm(LinkAck(owner: owner, sessionId: sidA, seqs: [1])) == 1 && f.outbox.isEmpty, "confirmed: gone")
       var g = following()
       let (j2, _) = try g.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(5), outstanding: [])!
       _ = try g.encerrar(now: at(6), outstanding: [])
       g.transferFinished(json: j2, ok: false)
-      check(g.outbox.count == 2, "a failed transfer keeps it")
+      check(g.outbox.count == 2 && !g.outbox[0].delivered, "a failed transfer keeps it, not delivered")
       g.transferFinished(json: j2, ok: true)
-      check(g.outbox.count == 1 && g.outbox[0].isEnd && g.unsentCount == 1, "finished: cleared, the unsent count drops")
+      check(g.outbox.count == 2 && g.unsentCount == 2, "delivered isn't confirmed: both wait")
+      check(g.confirm(LinkAck(owner: owner, sessionId: sidA, seqs: [1, 2])) == 2 && g.unsentCount == 0, "both confirmed")
+    }
+
+    run("a closed session's delivered command is queued again every 24 h until confirmed, and given up after 7 days") {
+      var f = following()
+      let (json, _) = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(5), outstanding: [])!
+      _ = f.end(LinkEnd(sessionId: sidA, save: false, endedAt: at(9)), now: at(9))
+      _ = f.finished(ok: true)
+      f.transferFinished(json: json, ok: true)
+      check(f.dueForResend(now: at(3600), outstanding: []).isEmpty, "not yet")
+      check(f.dueForResend(now: at(5 + 86_400), outstanding: []) == [json], "a day later: again (its write may have failed)")
+      check(f.dueForResend(now: at(5 + 86_401), outstanding: []).isEmpty, "once per 24 h")
+      check(f.outbox.count == 1, "still kept")
+      check(f.dueForResend(now: at(5 + 7 * 86_400), outstanding: []).isEmpty && f.outbox.isEmpty,
+            "7 days after it was first queued: given up")
+      var g = following()
+      let (j2, _) = try g.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(5), outstanding: [])!
+      g.transferFinished(json: j2, ok: true)
+      check(g.dueForResend(now: at(3 * 86_400), outstanding: []).isEmpty && g.outbox.count == 1,
+            "the open session's: a live covers it, never queued again, never given up")
+      var h = following()
+      let (j3, _) = try h.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(5), outstanding: [])!
+      _ = h.end(LinkEnd(sessionId: sidA, save: false, endedAt: at(9)), now: at(9))
+      _ = h.finished(ok: true)
+      check(h.dueForResend(now: at(10 * 86_400), outstanding: []) == [j3] && h.outbox.count == 1,
+            "never delivered: kept and queued again, whatever its age")
     }
 
     run("waiting commands are queued again after 24 h unless WatchConnectivity still holds them") {
@@ -273,7 +303,9 @@ struct FollowTests {
       check(g.current == nil, "ended")
       check(g.outbox.map(\.json) == [logJSON], "the set logged meanwhile still goes to the phone (Revisar there)")
       g.transferFinished(json: logJSON, ok: true)
-      check(g.outbox.isEmpty, "until its transfer finished")
+      check(g.outbox.count == 1, "delivered, still kept (M5)")
+      g.confirm(LinkAck(owner: owner, sessionId: sidA, seqs: [1]))
+      check(g.outbox.isEmpty, "until the phone confirmed it")
     }
 
     run("the phone's end without saving still saves a workout with a set; none, nothing to save") {
@@ -337,8 +369,10 @@ struct FollowTests {
       check(g.receive(live(sentAt: at(20)), copy: copy, now: at(20)) == .ignored && g.current == nil,
             "no rejoin while the end waits, even with a live built after it")
       g.transferFinished(json: g.outbox.last!.json, ok: true)
-      check(g.outbox.isEmpty, "the end reached the phone")
+      check(g.outbox.count == 1 && g.outbox[0].delivered, "the end reached the phone: kept until it confirms (M5)")
       check(g.receive(live(sentAt: at(9)), copy: copy, now: at(21)) == .ignored, "a live from before the tap")
+      check(g.receive(live(sentAt: at(22)), copy: copy, now: at(22)) != .ignored,
+            "a live built after it: followed again once the end was delivered, before any ack")
       var h = following(live(setKey: "108:1", done: copy.day(11)!.pages.map(\.key).filter { $0 != "108:1" }))
       check(h.encerrarAsks, "one set left")
       _ = try h.log(SetValues(reps: 5, weight: nil, rir: nil), now: at(5), outstanding: [])

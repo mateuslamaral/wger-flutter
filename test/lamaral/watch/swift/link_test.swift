@@ -285,6 +285,34 @@ struct LinkTests {
       check(s.rest?.total == 90 && s.index == 2, "rest kept between the two entries")
     }
 
+    run("the phone's ack (switch review M5): strict, its own key, round trip") {
+      let a = try LinkAck.parse(fixture("link_ack"))
+      check(a == LinkAck(owner: owner, sessionId: "0193f1a2-7b00-7c3d-8e4f-1a2b3c4d5e6f", seqs: [3, 4, 11]), "parsed")
+      check(jsonObject(try a.json()) == jsonObject(fixture("link_ack")), "round trip")
+      check(LinkAck.key == "freya_ack", "its own userInfo key: an older watch ignores it")
+      func rejects(_ mutate: (NSMutableDictionary) -> Void) -> Bool {
+        let m = try! JSONSerialization.jsonObject(with: Data(fixture("link_ack").utf8), options: [.mutableContainers])
+          as! NSMutableDictionary
+        mutate(m)
+        return (try? LinkAck.parse(String(decoding: try! JSONSerialization.data(withJSONObject: m), as: UTF8.self))) == nil
+      }
+      check(rejects { $0["v"] = 1 }, "v 1")
+      check(rejects { $0["kind"] = "cmd" }, "another kind")
+      check(rejects { $0["extra"] = 1 }, "an unknown key")
+      check(rejects { $0.removeObject(forKey: "owner") }, "no owner")
+      check(rejects { $0["owner"] = "nobody" }, "a bad owner")
+      check(rejects { $0["sessionId"] = "x" }, "a bad session id")
+      check(rejects { $0["seqs"] = [] as [Int] }, "no seq")
+      check(rejects { $0["seqs"] = [0] }, "seq 0")
+      check(rejects { $0["seqs"] = [1_000_001] }, "seq too large")
+      check(rejects { $0["seqs"] = [3, 3] }, "a seq twice")
+      check(rejects { $0["seqs"] = [3.5] }, "not a whole number")
+      check((try? LinkAck.parse(fixture("link_ack").replacingOccurrences(of: "[3,4,11]", with: "[3.0,4,11]"))) == nil,
+            "a whole number written as a decimal")
+      check(rejects { $0["seqs"] = Array(1...501) }, "more than 500")
+      check((try? LinkMessage.parse(fixture("link_ack"))) == nil, "never a link message")
+    }
+
     finish()
   }
 }
