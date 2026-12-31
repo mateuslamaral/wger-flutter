@@ -18,6 +18,7 @@
 
 // Freya (lamaral fork) — see tool/lamaral and health runbooks/freya-direction-A-PLAN.md
 
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
@@ -27,6 +28,7 @@ import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/features/routines/widgets/gym_mode/exercise_overview.dart';
 import 'package:wger/features/routines/widgets/gym_mode/gym_mode.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
+import 'package:wger/lamaral/gym_ui/progression/target_card.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 import 'package:wger/lamaral/gym_ui/toast.dart';
 import 'package:wger/lamaral/watch/gym_link.dart';
@@ -165,6 +167,65 @@ void main() {
     await g.close();
   });
 
+  testGym('A toast on the rest page leaves the update buttons free', (t) async {
+    final g = await GymHarness.open(t, superset());
+    await g.log(8, 42.5);
+    await g.log(10, 45);
+    expect(g.offers, hasLength(2));
+    showSnackbar(page(t), AppLocalizations.of(page(t)).errorCouldNotConnectToServer);
+    await g.settle();
+    expect(toast(t).overlaps(t.getRect(find.byType(FreyaTargetCard))), isFalse);
+    await t.pump(const Duration(seconds: 5));
+    await g.settle();
+    await g.close();
+  });
+
+  testGym('For VoiceOver a toast ends above the buttons too', (t) async {
+    final semantics = t.ensureSemantics();
+    final g = await GymHarness.open(t, straight());
+    freyaAskEndHere(ScaffoldMessenger.of(page(t)), pt: true, onEnd: () {});
+    await g.settle();
+    Rect? spokenToast;
+    void walk(SemanticsNode node, Matrix4 parent) {
+      final global = parent.multiplied(node.transform ?? Matrix4.identity());
+      if (node.flagsCollection.isLiveRegion) {
+        spokenToast = MatrixUtils.transformRect(global, node.rect);
+      }
+      node.visitChildren((child) {
+        walk(child, global);
+        return true;
+      });
+    }
+
+    walk(t.binding.renderViews.first.owner!.semanticsOwner!.rootSemanticsNode!, Matrix4.identity());
+    expect(spokenToast, isNotNull);
+    expect(spokenToast!.top, lessThanOrEqualTo(toast(t).top));
+    expect(
+      spokenToast!.bottom,
+      lessThan(t.getRect(find.byKey(const ValueKey('save-log-button'))).top),
+    );
+    await g.close();
+    semantics.dispose();
+  });
+
+  testGym('A toast follows the buttons that scroll when the keyboard is open', (t) async {
+    final g = await GymHarness.open(t, straight());
+    g.h.container.read(gymStateProvider.notifier).goTo(g.state.pageIndexOf('session')!);
+    await g.settle();
+    t.view.viewInsets = const FakeViewPadding(bottom: 336);
+    await g.settle();
+    await t.ensureVisible(find.byType(FreyaPrimaryButton));
+    await g.settle();
+    final button = t.getRect(find.byType(FreyaPrimaryButton));
+    expect(button.bottom, lessThanOrEqualTo(852 - 336));
+    showSnackbar(page(t), 'toast');
+    await g.settle();
+    expect(toast(t).bottom, lessThanOrEqualTo(button.top));
+    await t.pump(const Duration(seconds: 5));
+    await g.settle();
+    await g.close();
+  });
+
   testGym('With the keyboard open a toast stays above the button and on screen', (t) async {
     final g = await GymHarness.open(t, straight());
     t.view.viewInsets = const FakeViewPadding(bottom: 336);
@@ -185,6 +246,46 @@ void main() {
     expect(find.byType(ExerciseOverview), findsOneWidget);
     await check(g, 'overview');
     await g.close();
+  });
+
+  testWidgets('A page kept alive off screen moves no toast', (t) async {
+    final controller = PageController();
+    addTearDown(controller.dispose);
+    final color = ValueNotifier(Colors.red);
+    addTearDown(color.dispose);
+    await pumpApp(
+      t,
+      FreyaGymScaffold(
+        body: PageView(
+          controller: controller,
+          children: [
+            _KeptPage(name: 'one', buttons: 200, color: color),
+            _KeptPage(name: 'two', buttons: 100, color: color),
+          ],
+        ),
+      ),
+      size: const Size(390, 844),
+    );
+    showSnackbar(t.element(find.text('one')), 'toast');
+    await t.pumpAndSettle();
+    expect(toast(t).bottom, 844 - 200 - 4);
+
+    for (final (page, buttons, repaints) in [
+      (1, 100, true),
+      (0, 200, true),
+      (1, 100, false),
+    ]) {
+      controller.jumpToPage(page);
+      for (var i = 0; i < 4; i++) {
+        // Also in the frame the page leaves in
+        if (repaints) {
+          color.value = i.isEven ? Colors.blue : Colors.red;
+        }
+        await t.pump(const Duration(milliseconds: 20));
+        expect(t.takeException(), isNull, reason: 'page $page, frame $i');
+      }
+      expect(toast(t).bottom, 844 - buttons - 4, reason: 'page $page');
+    }
   });
 
   testWidgets('Only the toast stops growing at 200 % text', (t) async {
@@ -225,5 +326,46 @@ void main() {
     await t.pump();
     await t.pump();
     expect(toast(t).bottom, 852 - 10);
+
+    t.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await t.pump();
+    await t.pump();
+    expect(toast(t).bottom, 852 - 300 - 10, reason: 'above the keyboard');
   });
+}
+
+/// A page that stays alive off screen, as one with a text field does.
+class _KeptPage extends StatefulWidget {
+  const _KeptPage({required this.name, required this.buttons, required this.color});
+
+  final String name;
+  final double buttons;
+  final ValueNotifier<Color> color;
+
+  @override
+  State<_KeptPage> createState() => _KeptPageState();
+}
+
+class _KeptPageState extends State<_KeptPage> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return Column(
+      children: [
+        Expanded(child: Text(widget.name)),
+        FreyaToastFloor(
+          child: ValueListenableBuilder(
+            valueListenable: widget.color,
+            builder: (_, value, _) => ColoredBox(
+              color: value,
+              child: SizedBox(height: widget.buttons),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }

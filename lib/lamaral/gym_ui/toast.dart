@@ -26,7 +26,7 @@ import 'package:material_ui/material_ui.dart';
 /// Gym mode's one place for toasts (snackbars): right above the buttons of the page on screen, never over them. The
 /// pages mark where their buttons begin with [FreyaToastFloor]; without a mark a toast stays at the bottom.
 ///
-/// It moves every toast, whoever shows it, because it changes the theme this Scaffold draws them with.
+/// It moves every toast, whoever shows it, because this Scaffold draws them all.
 class FreyaGymScaffold extends StatefulWidget {
   const FreyaGymScaffold({super.key, required this.body});
 
@@ -41,47 +41,80 @@ const _maxToastScale = 2.0;
 
 class _FreyaGymScaffoldState extends State<FreyaGymScaffold> {
   /// Where each mark on screen lies, from the top; during a page change there are two.
-  final _floors = <Object, double>{};
+  final _floors = <_RenderToastFloor, double>{};
+  bool _measuring = false;
 
-  void _report(Object floor, double? top) {
-    if (_floors[floor] == top) {
+  /// [floor] was painted or left the tree: if it moved, the marks are measured once this frame is done.
+  void _moved(_RenderToastFloor floor) {
+    if (_floors[floor] == _topOf(floor)) {
       return;
     }
-    // Reported while painting or leaving the tree
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _floors[floor] != top) {
-        setState(() => top == null ? _floors.remove(floor) : _floors[floor] = top);
-      }
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
+    _floors.putIfAbsent(floor, () => double.infinity);
+    if (_measuring) {
+      return;
+    }
+    _measuring = true;
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        _measuring = false;
+        if (mounted) {
+          setState(() {
+            // All of them: a page can leave the screen without a word
+            for (final f in [..._floors.keys]) {
+              if (_topOf(f) case final top?) {
+                _floors[f] = top;
+              } else {
+                _floors.remove(f);
+              }
+            }
+          });
+        }
+      })
+      ..ensureVisualUpdate();
+  }
+
+  /// Null when the page isn't on screen; one that is only kept alive has no position (NaN).
+  double? _topOf(_RenderToastFloor floor) {
+    if (!floor.attached) {
+      return null;
+    }
+    final box = context.findRenderObject();
+    final top = floor.localToGlobal(Offset.zero, ancestor: box).dy;
+    return top.isFinite ? top : null;
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final media = MediaQuery.of(context);
-    // Where a Scaffold ends its floating snackbars: above the home indicator or the keyboard
-    final bottom = media.size.height - math.max(media.viewPadding.bottom, media.viewInsets.bottom);
-    final floor = _floors.values.fold(bottom, math.min);
-    final lift = bottom - floor;
+    final keyboard = media.viewInsets.bottom;
+    // The bottom of the free screen: above the home indicator or the keyboard
+    final bottom = media.size.height - math.max(media.viewPadding.bottom, keyboard);
+    final floor = _floors.values.fold(bottom - 6, math.min);
     return _ToastScope(
       state: this,
       child: Theme(
         data: theme.copyWith(
           snackBarTheme: theme.snackBarTheme.copyWith(
             behavior: SnackBarBehavior.floating,
-            insetPadding: EdgeInsets.fromLTRB(16, 4, 16, lift > 0 ? lift + 4 : 10),
+            insetPadding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
           ),
         ),
         child: MediaQuery(
+          // A Scaffold ends its floating snackbars at the view padding: that moves the whole toast. Lifted by its own
+          // margin instead, it would lie over the buttons for VoiceOver.
           data: media.copyWith(
             textScaler: media.textScaler.clamp(maxScaleFactor: _maxToastScale),
+            viewInsets: media.viewInsets.copyWith(bottom: 0),
+            viewPadding: media.viewPadding.copyWith(bottom: media.size.height - floor),
           ),
           child: Scaffold(
-            // The page itself keeps the person's text size
-            body: Builder(
-              builder: (context) => MediaQuery(
-                data: MediaQuery.of(context).copyWith(textScaler: media.textScaler),
+            // The page gets what any Scaffold's body gets: the room above the keyboard, and the person's text size
+            resizeToAvoidBottomInset: false,
+            body: MediaQuery(
+              data: media.removeViewInsets(removeBottom: true),
+              child: Padding(
+                padding: EdgeInsets.only(bottom: keyboard),
                 child: widget.body,
               ),
             ),
@@ -124,15 +157,12 @@ class _RenderToastFloor extends RenderProxyBox {
   @override
   void paint(PaintingContext context, Offset offset) {
     super.paint(context, offset);
-    final box = area?.context.findRenderObject();
-    if (box != null) {
-      area!._report(this, localToGlobal(Offset.zero, ancestor: box).dy);
-    }
+    area?._moved(this);
   }
 
   @override
   void detach() {
-    area?._report(this, null);
     super.detach();
+    area?._moved(this);
   }
 }
