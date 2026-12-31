@@ -7,6 +7,8 @@ import SwiftUI
 enum DebugScreen: String, CaseIterable {
   case hoje, outro, set, adjust, rest, restdone, controls, end, summary, hold, superset, warmup, bodyweight
   case aod, aodrest, firstuse, loggedout, mismatch, restday, recovered, hrdenied, stale, pending, review
+  // Following the iPhone (switch PR pictures, review U2).
+  case followwait, followalone, acompanhar, followset, followsummary, healthfailed
 }
 
 extension AppModel {
@@ -126,8 +128,34 @@ extension AppModel {
         _ = try? queue.enqueue(e, ownerName: copy.ownerName, now: now)
       }
     case .review: data.meta.review = 1; data.copy?.updatedAt = now.addingTimeInterval(-5 * 86400)
+    case .followwait, .followalone, .acompanhar, .followset, .followsummary, .healthfailed: break
     }
     setDemo(data: data, queue: queue, session: session)
+    applyFollow(screen, copy: copy, now: now)
+  }
+
+  /// The follow screens: a led start waiting (10 s, then 40 s: Treinar só no relógio), Hoje's offer while the phone's
+  /// gym mode runs, a followed set, the summary after Encerrar (saving, no choice) and a failed Health save.
+  private func applyFollow(_ screen: DebugScreen, copy: WatchCopy, now: Date) {
+    func ms(_ d: Date) -> Int64 { Int64((d.timeIntervalSince1970 * 1000).rounded()) }
+    let live = LinkLive(owner: copy.owner, sessionId: "0190f000-0000-7000-8000-000000000001", routineId: 3, dayId: 11,
+                        iteration: 1, setKey: "102:2", draft: LinkValues(reps: 10, weight: 62.5, rir: nil, weightUnit: 1),
+                        canLog: true, rest: nil, paused: false, phase: .active, done: ["101:1", "101:2", "102:1"],
+                        lastSeq: 0, workoutStart: ms(now.addingTimeInterval(-14 * 60)), sentAt: ms(now),
+                        exercise: "Supino reto")
+    var f = FollowData()
+    switch screen {
+    case .followwait: _ = f.ledStart(now: now.addingTimeInterval(-10))
+    case .followalone: _ = f.ledStart(now: now.addingTimeInterval(-40))
+    case .acompanhar: setDemoFollow(f, contextLive: live); return
+    case .followset, .followsummary, .healthfailed:
+      _ = f.ledStart(now: now.addingTimeInterval(-14 * 60))
+      _ = f.receive(live, copy: copy, now: now)
+      if screen != .followset { _ = try? f.encerrar(now: now, outstanding: []) }
+      if screen == .healthfailed { f.saving(); _ = f.saveFailed(denied: false) }
+    default: return
+    }
+    setDemoFollow(f, contextLive: nil)
   }
 }
 

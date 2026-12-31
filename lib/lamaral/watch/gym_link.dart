@@ -935,12 +935,19 @@ class FreyaGymLink implements WatchLinkGym {
     if (!_ref.mounted || _session != session) {
       return;
     }
-    final result = await _channel.startWatchApp(led: true);
+    // An older watch app would start a workout of its own: only one that said it follows is opened (review M1).
+    final follows = await _channel.watchFollows();
+    if (!_ref.mounted || _session != session) {
+      return;
+    }
+    final result = follows ? await _channel.startWatchApp(led: true) : null;
     if (!_ref.mounted || _session != session) {
       return;
     }
     if (result != WatchStartResult.started) {
-      _logger.info('watch link: watch not started (${result.name}), phone alone');
+      _logger.info(
+        'watch link: watch not started (${result?.name ?? 'older watch app'}), phone alone',
+      );
       _setStatus(FreyaLinkState.alone);
       _sendLive(); // the context's live only, for Acompanhar
       return;

@@ -23,6 +23,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 import 'package:wger/lamaral/watch/link_state.dart';
 
 import '../../helpers/fake_connectivity.dart';
@@ -80,24 +81,56 @@ void main() {
     });
   }
 
-  for (final (scale, width) in [(1.0, 393.0), (3.0, 393.0), (3.0, 320.0)]) {
-    testGym('the watch icon stays inside the chip, clear of the buttons (${scale}x, $width pt)', (
-      t,
-    ) async {
-      final g = await GymHarness.open(t, straight(), textScale: scale, size: Size(width, 852));
-      await setLink(g, FreyaLinkState.following);
-      for (final page in ['set', 'rest']) {
-        if (page == 'rest') {
-          await g.log(8, 60);
-        }
-        final icon = t.getRect(find.byKey(status));
-        final menu = t.getRect(find.byTooltip('Menu do treino'));
-        expect(icon.right, lessThanOrEqualTo(menu.left), reason: '$page: left of the buttons');
-        expect(icon.left, greaterThanOrEqualTo(0), reason: page);
-        expect(icon.top, greaterThanOrEqualTo(59), reason: '$page: below the status bar');
-        expect(icon.bottom, lessThanOrEqualTo(menu.bottom + 1), reason: '$page: in the bar');
-        expect(t.takeException(), isNull, reason: '$page: no overflow');
-      }
-    });
+  /// What the watch sign must never cover (review U1): every button of the page.
+  final pageButtons = find.byWidgetPredicate(
+    (w) =>
+        w is FreyaPrimaryButton ||
+        w is FreyaSecondaryButton ||
+        w is FreyaSquareButton ||
+        w is IconButton,
+  );
+
+  for (final locale in [const Locale('pt', 'BR'), const Locale('en')]) {
+    for (final (scale, width) in [(1.0, 393.0), (2.0, 320.0), (3.0, 320.0)]) {
+      testGym(
+        'the watch sign covers no button on any page (${locale.languageCode}, ${scale}x, $width pt)',
+        (t) async {
+          final g = await GymHarness.open(
+            t,
+            straight(),
+            locale: locale,
+            textScale: scale,
+            size: Size(width, 852),
+          );
+          await setLink(g, FreyaLinkState.following);
+          for (var set = 1; set <= 4; set++) {
+            for (final page in ['set $set', 'rest $set']) {
+              final icon = t.getRect(find.byKey(status));
+              expect(pageButtons, findsWidgets, reason: page);
+              for (final e in pageButtons.evaluate()) {
+                final button = t.getRect(find.byElementPredicate((x) => x == e));
+                expect(
+                  icon.overlaps(button),
+                  isFalse,
+                  reason: '$page: ${e.widget} $button under $icon',
+                );
+              }
+              expect(icon.left, greaterThanOrEqualTo(0), reason: page);
+              expect(icon.top, greaterThanOrEqualTo(59), reason: '$page: below the status bar');
+              expect(t.takeException(), isNull, reason: '$page: no overflow');
+              if (page.startsWith('set')) {
+                await g.log(8, 60);
+              } else {
+                await g.skipRest();
+              }
+            }
+          }
+          // The end page has no top bar: nothing of the sign there (the start page neither, see the first test).
+          expect(find.byKey(status), findsNothing, reason: 'end page');
+          expect(pageButtons, findsWidgets, reason: 'end page');
+          expect(t.takeException(), isNull, reason: 'end page');
+        },
+      );
+    }
   }
 }

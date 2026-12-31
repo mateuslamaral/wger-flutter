@@ -118,6 +118,9 @@ void main() {
   late List<WorkoutSession> ensured;
   late String startReply;
 
+  /// The watch app's `freya_follow` answer (`watchFollows`): false for an older watch app.
+  late bool follows;
+
   /// The account WatchSync reports; tests change it and announce it with a new WatchStatus.
   late FreyaLinkAccount account;
 
@@ -143,6 +146,7 @@ void main() {
     sent = [];
     ensured = [];
     startReply = 'started';
+    follows = true;
     watchReply = (live) => live;
     account = (owner: _owner, optedIn: true, signedOut: false);
     backendGate = null;
@@ -153,6 +157,7 @@ void main() {
       sent.add((call.method, args is Map ? Map<String, Object?>.from(args) : args));
       return switch (call.method) {
         'startWatchApp' => startReply,
+        'watchFollows' => follows,
         'sendLink' when !watchReachable => throw MissingPluginException(),
         'sendLink' => watchReply(args! as String),
         _ => null,
@@ -211,7 +216,11 @@ void main() {
     c.read(gymModeVisibleProvider.notifier).set(true);
   }
 
-  List<String> methods() => [for (final (m, _) in sent) m];
+  /// What reached the native side, without `watchFollows` (a read of the watch's context, asked before each start).
+  List<String> methods() => [
+    for (final (m, _) in sent)
+      if (m != 'watchFollows') m,
+  ];
 
   /// Waits (real time: the link's database work isn't microtasks only) until [done], at most 10 s: a loaded machine
   /// (the whole suite's files at once) took longer than 2 s to open a link.
@@ -290,6 +299,20 @@ void main() {
             sent.lastWhere((s) => s.$1 == 'updateLinkContext').$2! as Map<String, Object?>;
         expect(parseWatchLink(context['live']! as String).message, isA<WatchLinkLive>());
         expect(c.read(freyaLinkStateProvider), FreyaLinkState.following);
+      },
+    );
+
+    test(
+      'an older watch app (no freya_follow in its context) is never opened: it would start a workout of its own',
+      () async {
+        follows = false;
+        final c = containerWith();
+        addTearDown(c.dispose);
+        startGym(c);
+        await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.alone);
+        await idle();
+        expect(sent.map((s) => s.$1), contains('watchFollows'), reason: 'asked before the start');
+        expect(methods(), ['updateLinkContext'], reason: 'no startWatchApp, no message');
       },
     );
 

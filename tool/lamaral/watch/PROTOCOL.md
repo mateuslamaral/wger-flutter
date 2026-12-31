@@ -102,6 +102,8 @@ Log: `{ "id", "sessionId", "pageKey": "123:2", "slotEntryId": int, "exerciseId":
 - **Queue report:** the watch's application context holds `freya_queue` = `{ "v": 1, "kind": "queue", "count": n }`
   (n 0–100000: events waiting for the server's confirmation, including those not yet delivered), updated when the
   count changes and after activation. WatchConnectivity keeps the latest across launches; an older phone ignores it.
+  Since the switch PR the same context also holds `freya_follow` = `"1"` (both keys sent together, the context is
+  replaced whole): this watch app follows a workout the phone leads (§8). An older app has none.
   The phone's `Desligar relógio` counts the larger of its own unconfirmed items and `count`, so it waits for sets
   still on the watch. The logout warning (W-D11) adds a line with `count` (which can include the phone's own items:
   they are not added up), or says the count is unknown when the report can't be read. Only what the phone itself
@@ -135,6 +137,8 @@ activated by hook H8 before the engine starts). Dart = `lib/lamaral/watch/channe
   - `transferAck` (arg: String json, kind ack) → null.
   - `watchQueue` → the watch's `freya_queue` string or null (none, or WC not activated within 1 s); Dart parses it
     strictly (`parseWatchQueueReport`).
+  - `watchFollows` → true only when the watch's context holds `freya_follow` = `"1"`; false for an older watch app,
+    none yet, or WC not activated within 1 s.
   - `startWatchApp` → `"started" | "unavailable" | "notInstalled"` (waits ≤ 2.5 s for WC activation, then ≤ 6 s for
     HealthKit → `unavailable`; HealthKit error 550 → `notInstalled`).
 - Native → Dart: `inboxChanged` (no args) after each written file, only if an engine/channel exists (else Dart finds
@@ -285,7 +289,9 @@ reaches the watch; at launch with it off, `freya_live` and
   step 4): its page is past the start page, or a set is done. That covers Começar treino, the Dashboard, Continuar, a
   restore and a swipe; 5 min on the start page sends nothing. A restore sets the page and `workoutStart` together, so
   the link opens after it and finds the saved id. `startWatchApp` carries the led marker (`locationType = .unknown`,
-  see the watch below). The session id is the workout's own (the
+  see the watch below), and is called only for a watch app that reported `freya_follow` (review M1: an older app
+  starts a workout of its own when opened); without it the phone goes on alone. A watch app updated but not opened
+  since has not reported yet: open Freya on the watch once after installing. The session id is the workout's own (the
   `sessionId` of a set already logged in it), else the one saved for this `workoutStart` (`freya_link_session`, so an
   app restart keeps it), else the workout session the app would join (one covering now, or the latest open one that
   started at most 5 h ago), else a new UUID v7. The workout session row is created before the session's first new set
@@ -365,7 +371,8 @@ reason, is `tool/lamaral/watch/FOLLOW-PLAN.md` (revision 3).
 - **End:** the phone's `end` (the followed id only) or the 60 min timeout put the
   session in `ending` until HealthKit saved or discarded it; nothing else saves meanwhile, and a led start waits its
   turn. The phone's `end` asks nothing on the watch: it is carried out with the phone's choice and time whenever it
-  arrives (message, userInfo, or the context read at launch after the watch was asleep, also after it was out of
+  arrives; `save: false` (the end page's Sem salvar) still saves a workout with a done set to Health (review M2:
+  Sem salvar skips the phone's notes, never the sets), and discards only one with none. It arrives (message, userInfo, or the context read at launch after the watch was asleep, also after it was out of
   reach); its second copy saves nothing. Sets logged on the
   watch meanwhile still go to the phone, which holds them in Revisar.
   A failed save keeps the workout and asks ("O Saúde não salvou o treino": Tentar de novo / Não salvar); only
@@ -380,7 +387,10 @@ reason, is `tool/lamaral/watch/FOLLOW-PLAN.md` (revision 3).
   `end` arrives. 60 min: saved, ending at the later of last contact and last use.
 - **Encerrar on the watch** ends the workout on both (Mateus): asked ("Encerrar agora?") only while sets are left
   (the day's, or the phone's set on screen, which may be in an exercise added on the phone),
-  and it stays until answered. The HealthKit session stops at the tap and the summary is the one Health choice. The
+  and it stays until answered. Encerrar ends that workout, full stop (Mateus, Dec 31): Health is saved at once,
+  ending at the tap, and the summary shows without Salvar no Saúde / Não salvar (review M3: an unanswered choice
+  saved nothing and held up the next led start). A failed save still asks ("O Saúde não salvou o treino"). A
+  summary an earlier build left waiting (`stopped` in `follow.json`) is saved at the tap at the next launch. The
   phone gets `cmd end` with the next seq, after every waiting set. One plan (`FollowData.encerrar`) decides this.
 - **Same set, same values (part 2, the watch):** the shown set takes the phone's `draft` and unit; a set with the
   phone's numbers never uses the watch's own last set. Done sets show `doneValues` (also when the phone edits one

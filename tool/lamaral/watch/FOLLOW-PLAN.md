@@ -1,7 +1,7 @@
-# Step 4: the Watch follows the iPhone (plan, revision 4: Mateus's decisions on the live link; the switch stays off)
+# Step 4: the Watch follows the iPhone (plan, revision 4: Mateus's decisions on the live link; the switch on since Dec 31)
 
-Base: lamaral `a1d0f2ef`, branch `freya-link/step4-follow`. The switch (`freyaTogetherProvider`) stays **off**; turning it
-on is its own PR. Design source: health `runbooks/freya-phone-watch-interaction-REVIEW.md` §4.1–§4.3, and PROTOCOL §8
+Base: lamaral `a1d0f2ef`, branch `freya-link/step4-follow`. The switch (`freyaTogetherProvider`) stayed **off** through
+step 4; the switch PR turned it on (below). Design source: health `runbooks/freya-phone-watch-interaction-REVIEW.md` §4.1–§4.3, and PROTOCOL §8
 as built in steps 2–3c.
 
 **Switch PR (Dec 31):** the switch is **on**. Mateus chose the internal TestFlight build for the device test, at the
@@ -25,8 +25,8 @@ a command, and the phone stays the only writer. The Watch's HealthKit session gi
 rate and the phone's start time.
 
 ## Limits
-- With the switch off, nothing changes for users. The phone never sends a `live` and never marks a start as led, so
-  the Watch never follows. The Watch code ships inert.
+- With the switch off (as through step 4), nothing changes for users: the phone never sends a `live` and never marks a
+  start as led, so the Watch never follows. Since the switch PR it is on; turned back off, the same holds.
 - Follow mode never writes an importer event (`session_open`, `log`, …) and never adds to `EventQueue`. A followed set
   exists only as a command.
 - Watch alone and Phone alone stay as they are today.
@@ -464,8 +464,8 @@ always syncing and on the same exercise and on the same rep", "end in one, it sy
   `at` (the tap, whole ms) and `saveToHealth: null` (Health is the Watch's own). Its seq is the next one, so it comes
   after every waiting set and the phone's sequencer applies those first. It goes by message and by
   `transferUserInfo`, and waits in the outbox like any command.
-- **On the Watch at once:** the HealthKit session stops at the tap and the summary (Salvar no Saúde / Não salvar)
-  is the one Health choice; Health is saved once, ending at the tap. Out of reach this is the same: the Watch ends
+- **On the Watch at once:** Health is saved once, ending at the tap, with no choice after it (switch PR, Mateus:
+  "Encerrar on the Watch ends that workout, full stop"; it replaced the summary's Salvar no Saúde / Não salvar). Out of reach this is the same: the Watch ends
   now and the `end` waits. While it waits the Watch never follows that session again (no led start, Acompanhar or
   split can rejoin it). The phone's own `end` coming back saves nothing and only drops the waiting `end`.
 - **A session followed again after its end:** `book.ended` keeps the end's time. Only a `live` built after it (by

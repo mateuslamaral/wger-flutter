@@ -1,5 +1,6 @@
 // End flow (plan v5 change #1; board 7, 8): `Encerrar agora?` → summary with `Salvar no Saúde` / `Não salvar`
-// (destructive, confirmed) and the fixed line `As séries registradas são mantidas.` (W-D12).
+// (destructive, confirmed) and the fixed line `As séries registradas são mantidas.` (W-D12). A workout followed from
+// the iPhone shows the summary without the two buttons: ended on either device, it saves by itself.
 import SwiftUI
 
 struct EndConfirmView: View {
@@ -44,7 +45,7 @@ struct SummaryView: View {
             .font(.footnote)
             .foregroundStyle(Theme.secondary)
             .fixedSize(horizontal: false, vertical: true)
-          // Ended on the phone (or saving): nothing to answer here.
+          // A followed workout (ended here or on the phone): nothing to answer.
           if m.summaryAsks {
             VStack(spacing: Theme.stackSpacing) {
               Button { finish(true) } label: { Text(m.L.t("Salvar no Saúde")) }
