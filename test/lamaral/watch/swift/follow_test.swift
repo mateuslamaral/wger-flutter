@@ -257,17 +257,16 @@ struct FollowTests {
     }
 
     run("ended on the phone while the watch was out of reach or asleep: ended when it hears, without a question") {
-      // Out of reach: a set logged here waits, 20 min pass, "Treino no iPhone terminou?" shows.
+      // Out of reach: a set logged here waits, 20 min pass with nothing asked, the workout keeps going.
       var f = following()
       let (logJSON, _) = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(60), outstanding: [])!
-      check(f.timeout(now: at(60 + 20 * 60), reachable: false) == .prompt, "no contact: the prompt shows")
-      f.statusUnanswered()
+      check(f.timeout(now: at(60 + 20 * 60), reachable: false) == FollowTimeout.none, "no contact: no question")
+      check(f.current?.isActive == true, "still following")
       // Asleep: the app comes back from its file and then reads the phone's end (context or userInfo).
       var g = try JSONDecoder().decode(FollowData.self, from: JSONEncoder().encode(f))
       check(g.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(30 * 60)), now: at(90 * 60))
               == .finish(save: true, endedAt: at(30 * 60)), "saved as the phone ended it, at its time")
-      check(g.current?.prompt == false, "the question is gone")
-      check(g.timeout(now: at(90 * 60), reachable: false) == FollowTimeout.none, "and never comes back")
+      check(g.timeout(now: at(90 * 60), reachable: false) == FollowTimeout.none, "nothing asked while it saves")
       check(g.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(30 * 60)), now: at(90 * 60)) == .ignored,
             "the end's second copy: one workout in Health")
       _ = g.finished(ok: true)
@@ -277,16 +276,16 @@ struct FollowTests {
       check(g.outbox.isEmpty, "until its transfer finished")
     }
 
-    run("timers: 20 min asks the phone, no answer shows the prompt, 60 min saves at the later of contact and use") {
+    run("timers: 20 min asks the phone, no answer asks nothing on the watch, 60 min saves at the later of contact and use") {
       var f = following()
       check(f.timeout(now: at(19 * 60), reachable: true) == FollowTimeout.none, "19 min")
       check(f.timeout(now: at(20 * 60), reachable: true) == .askStatus, "20 min, reachable")
       f.askedStatus(now: at(20 * 60))
       check(f.timeout(now: at(20 * 60 + 5), reachable: true) == FollowTimeout.none, "waiting for the answer")
-      f.statusUnanswered()
-      check(f.timeout(now: at(20 * 60 + 6), reachable: true) == .prompt, "no answer: the prompt")
+      check(f.timeout(now: at(50 * 60), reachable: true) == FollowTimeout.none, "no answer: no question, not asked again")
+      check(f.timeout(now: at(60 * 60), reachable: true) == .autoSave(endedAt: t0), "60 min: saved by itself")
       var g = following()
-      check(g.timeout(now: at(20 * 60), reachable: false) == .prompt, "not reachable: the prompt")
+      check(g.timeout(now: at(20 * 60), reachable: false) == FollowTimeout.none, "not reachable: no question")
       g.use(now: at(30 * 60))
       check(g.timeout(now: at(45 * 60), reachable: false) == FollowTimeout.none, "a tap restarts the timers")
       check(g.timeout(now: at(90 * 60), reachable: false) == .autoSave(endedAt: at(30 * 60)),
@@ -588,16 +587,16 @@ struct FollowTests {
       check(try f.sendWaiting(now: at(3)) == nil && f.current!.lastUse == used,
             "the phone takes no edit yet: nothing sent, and a live is no use of the watch")
       // The phone reaches the set first, with its 60: the watch's 65 shows and goes as an edit of that version.
-      _ = f.receive(live(sentAt: at(4), setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 2), copy: copy, now: at(4))
+      _ = f.receive(live(sentAt: at(4), setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 1), copy: copy, now: at(4))
       check(draftOf(f).weight == 65, "the phone's number doesn't replace it", "\(draftOf(f))")
       check(!f.phoneTakesNoEdit(index: i1), "the phone has the set's draft now")
       let c = cmd(try f.sendWaiting(now: at(4)))
       check(c["op"] as? String == "draft" && (c["values"] as? NSDictionary)?["weight"] as? Double == 65
-              && c["base"] as? NSDictionary == ["epoch": ep1, "rev": 2, "edit": 1], "sent on the phone's version", "\(c)")
+              && c["base"] as? NSDictionary == ["epoch": ep1, "rev": 1, "edit": 1], "sent on the phone's version", "\(c)")
       check(f.current?.draft?.waiting?["101:1"] == nil && f.current?.draft?.pending["101:1"]?.before == vals(10, 60),
             "pending now, the phone's 60 before it")
       check(try f.sendWaiting(now: at(4)) == nil, "sent once")
-      _ = f.receive(live(sentAt: at(5), setKey: "101:1", draft: vals(10, 65), epoch: ep1, rev: 2, watchEdit: 1),
+      _ = f.receive(live(sentAt: at(5), setKey: "101:1", draft: vals(10, 65), epoch: ep1, rev: 1, watchEdit: 1),
                     copy: copy, now: at(5))
       check(draftOf(f).weight == 65 && f.current?.draft?.pending.isEmpty == true, "the phone took it in")
 
@@ -610,7 +609,7 @@ struct FollowTests {
       check(try g.sendWaiting(now: at(4)) == nil && draftOf(g).weight == 50, "102:1 keeps the phone's numbers")
       check(SessionEngine.draft(g.current!.view, at: i1).weight == 65, "101:1 still shows the edit")
       _ = try g.select(index: i1, now: at(5), reachable: true)
-      _ = g.receive(live(sentAt: at(6), setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 4), copy: copy, now: at(6))
+      _ = g.receive(live(sentAt: at(6), setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 1), copy: copy, now: at(6))
       let back = cmd(try g.sendWaiting(now: at(6)))
       check((back["values"] as? NSDictionary)?["weight"] as? Double == 65 && back["setKey"] as? String == "101:1",
             "back on 101:1 with the phone there: sent", "\(back)")
@@ -627,6 +626,54 @@ struct FollowTests {
                          doneValues: ["101:1": vals(10, 60)]), copy: copy, now: at(2))
       check(k.current?.draft?.waiting?.isEmpty == true, "logged on the phone: gone")
       check(k.current!.view.logs["101:1"]?.weight == 60, "the phone's logged 60 stands")
+    }
+
+    run("part 2: a waiting edit never overwrites a newer phone change of the set; the same version still takes it") {
+      // Out of reach with the phone on 101:1's overview (rev 1): the watch's 65 waits. Then the phone changes the set
+      // itself to 70 (rev 2): when the link returns, the phone's newer 70 stays.
+      var f = following(live(setKey: "101:1", draft: nil, epoch: ep1, rev: 1))
+      let i1 = f.current!.view.pages.firstIndex { $0.key == "101:1" }!
+      let shown = SessionEngine.draft(f.current!.view, at: i1)
+      _ = try f.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(1))
+      _ = f.receive(live(sentAt: at(9), setKey: "101:1", draft: vals(10, 70), epoch: ep1, rev: 2), copy: copy, now: at(9))
+      check(try f.sendWaiting(now: at(9)) == nil, "not sent over the phone's newer change")
+      check(draftOf(f).weight == 70 && f.current?.draft?.waiting?["101:1"] == nil, "the phone's 70", "\(draftOf(f))")
+      // The phone changed it and went back to the overview: dropped, and the set shows what it did before the edit.
+      var g = following(live(setKey: "101:1", epoch: ep1, rev: 1))
+      _ = try g.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(1))
+      _ = try g.edit(SetValues(reps: 10, weight: 67.5, rir: nil), now: at(2))
+      _ = g.receive(live(sentAt: at(9), setKey: "101:1", epoch: ep1, rev: 2), copy: copy, now: at(9))
+      check(g.current?.draft?.waiting?["101:1"] == nil && draftOf(g) == shown, "dropped, the numbers from before",
+            "\(draftOf(g))")
+      // A later edit after one was sent and taken in starts from the phone's new numbers.
+      var n = following(live(setKey: "101:1", epoch: ep1, rev: 1))
+      _ = try n.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(1))
+      _ = n.receive(live(sentAt: at(2), setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 1), copy: copy, now: at(2))
+      _ = try n.sendWaiting(now: at(2))
+      _ = n.receive(live(sentAt: at(3), setKey: "101:1", draft: vals(10, 65), epoch: ep1, rev: 1, watchEdit: 1),
+                    copy: copy, now: at(3))
+      _ = n.receive(live(sentAt: at(4), setKey: "101:1", epoch: ep1, rev: 1, watchEdit: 1), copy: copy, now: at(4))
+      _ = try n.edit(SetValues(reps: 10, weight: 75, rir: nil), now: at(5))
+      _ = n.receive(live(sentAt: at(9), setKey: "101:1", epoch: ep1, rev: 2, watchEdit: 1), copy: copy, now: at(9))
+      check(draftOf(n).weight == 65, "dropped: the 65 the phone had taken in", "\(draftOf(n))")
+      // A phone restart (new epoch) since the edit: dropped too.
+      var h = following(live(setKey: "101:1", epoch: ep1, rev: 1))
+      _ = try h.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(1))
+      _ = h.receive(live(sentAt: at(9), setKey: "101:1", draft: vals(10, 60), epoch: ep2, rev: 1), copy: copy, now: at(9))
+      check(try h.sendWaiting(now: at(9)) == nil && draftOf(h).weight == 60, "a new epoch: the phone's 60")
+      // Edited while the phone was on another set: the version of 101:1 the watch last saw is the base.
+      var k = following(live(setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 3))
+      _ = k.receive(live(sentAt: at(2), setKey: "102:1", draft: vals(8, 50), epoch: ep1, rev: 0), copy: copy, now: at(2))
+      _ = try k.select(index: i1, now: at(3), reachable: false)
+      _ = try k.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(4))
+      _ = k.receive(live(sentAt: at(9), setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 3), copy: copy, now: at(9))
+      check(cmd(try k.sendWaiting(now: at(9)))["op"] as? String == "draft", "unchanged since (rev 3): sent")
+      var m = following(live(setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 3))
+      _ = m.receive(live(sentAt: at(2), setKey: "102:1", draft: vals(8, 50), epoch: ep1, rev: 0), copy: copy, now: at(2))
+      _ = try m.select(index: i1, now: at(3), reachable: false)
+      _ = try m.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(4))
+      _ = m.receive(live(sentAt: at(9), setKey: "101:1", draft: vals(10, 72), epoch: ep1, rev: 4), copy: copy, now: at(9))
+      check(try m.sendWaiting(now: at(9)) == nil && draftOf(m).weight == 72, "changed since (rev 4): the phone's 72")
     }
 
     run("part 2: an edit without a reply is asked again with status and sent once more only on the same version") {
@@ -687,12 +734,12 @@ struct FollowTests {
       check(h.ledStart(now: at(0)) == .startHealthKit(askStatus: false), "a fresh start uses the phone's live")
     }
 
-    run("an answer from the phone closes the 20 min question") {
+    run("an answer from the phone closes the 20 min check: the next quiet 20 min ask again") {
       var f = following()
       f.askedStatus(now: at(20 * 60))
-      f.statusUnanswered()
       _ = f.receive(live(sentAt: at(20 * 60 + 30)), copy: copy, now: at(20 * 60 + 30))
-      check(!f.current!.prompt && f.current!.statusAskedAt == nil, "the prompt goes")
+      check(f.current!.statusAskedAt == nil, "answered")
+      check(f.timeout(now: at(40 * 60 + 30), reachable: true) == .askStatus, "asked again 20 min later")
     }
 
     run("an expired login (a wipe that isn't full) saves where the part ended; a new login follows on from there") {

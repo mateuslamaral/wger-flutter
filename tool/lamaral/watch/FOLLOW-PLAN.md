@@ -213,9 +213,9 @@ written before every send. It holds:
 **Timeouts.**
 - The 20- and 60-minute timers restart on any Watch use (a tap on any follow screen) and on **any** `live` of the
   followed session, even one not accepted.
-- At 20 min with no contact: if the phone is reachable, the Watch sends `status`. If that gets no answer (no reply,
-  or a reply that isn't a `live` or `end` of this session), or the phone isn't reachable, it shows "Treino no iPhone
-  terminou?" with Salvar, Descartar and Continuar, plus one notification tap. Continuar restarts both timers.
+- At 20 min with no contact: if the phone is reachable, the Watch sends `status`. Nothing is asked on the Watch, with
+  or without an answer (Mateus, Dec 31: ending on one device ends the other, no question): it keeps the workout until
+  the phone's `end` arrives.
 - At 60 min, it moves to `ending(save: true, endedAt: the later of last contact and last use)`.
 
 **Restart and recovery.**
@@ -360,8 +360,8 @@ session.
 18. Encerrar on the Watch with the phone out of reach (Bluetooth and Wi-Fi off) after two Watch sets → the Watch
     ends and saves Health at once. On return the phone gets both sets, then the end, in that order; one Health
     workout.
-19. The same, but a set logged on the phone while apart, after the Watch's Encerrar → on return the phone asks
-    "Encerrar aqui também?"; nothing is saved to Health twice.
+19. The same, but a set logged on the phone while apart, after the Watch's Encerrar → on return the phone ends the
+    workout too, without a question, at that set, which stays in it; nothing is saved to Health twice.
 20. Encerrar on the Watch, then Começar treino on the phone right away, and the end arrives late → the new workout is
     not ended.
 21. (Part 2) Reps and weight changed on the phone → the Watch shows them within a second; changed on the Watch →
@@ -470,8 +470,9 @@ always syncing and on the same exercise and on the same rep", "end in one, it sy
   never ends a newer workout (Começar treino after the end gets a new id) or another account's.
   - No phone set after `at`: the phone closes its workout as its end page's Salvar does (`datetimeEnd` = `at`), and
     the usual `end` goes back.
-  - A phone set **saved** after `at` (the user went on on the phone while apart): the phone asks instead ("O relógio
-    encerrou o treino. Encerrar aqui também?"). The time a set was saved counts, not when its form opened.
+  - A phone set **saved** after `at` (the user went on on the phone while apart): the phone ends it too, without a
+    question (Dec 31), at that save, so the set stays inside the workout. The time a set was saved counts, and its
+    row's date (when its form opened).
   - A late `end` (gym mode not open, the app restarted) is applied to the stored workout when it arrives, with the
     same check for later phone sets, and gym mode's restore doesn't bring that workout back. Only when the workout
     isn't stored yet is it kept on disk, out of Revisar, until that workout's handler opens; the logout wipe deletes

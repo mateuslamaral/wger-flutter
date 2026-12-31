@@ -79,8 +79,6 @@ struct RootView: View {
           HealthFailedView()
         } else if m.followWaitScreen != nil {
           FollowWaitView()
-        } else if m.followPrompt {
-          FollowPromptView()
         } else if let s = m.shown {
           switch s.phase {
           case .active: SessionView()

@@ -1,5 +1,5 @@
-// Follow mode screens (step 4, tool/lamaral/watch/FOLLOW-PLAN.md revision 3): the led start's wait, the 20 min
-// prompt and Hoje's Acompanhar. The set screens themselves are SessionView's, fed by `AppModel.shown`.
+// Follow mode screens (step 4, tool/lamaral/watch/FOLLOW-PLAN.md revision 3): the led start's wait and Hoje's
+// Acompanhar. The set screens themselves are SessionView's, fed by `AppModel.shown`.
 import SwiftUI
 
 /// "Aguardando o iPhone…": a led start runs HealthKit and waits for the phone's first `live`. From 30 s it offers
@@ -20,26 +20,6 @@ struct FollowWaitView: View {
           Button { m.stopWaitingForPhone() } label: { Text(m.L.t("Voltar")) }
             .freyaButton(.secondary)
         }
-      }
-    }
-    .navigationBarBackButtonHidden(true)
-  }
-}
-
-/// 20 min without the phone (and its `status` unanswered): "Treino no iPhone terminou?".
-struct FollowPromptView: View {
-  @EnvironmentObject private var m: AppModel
-
-  var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: Theme.stackSpacing) {
-        Text(m.L.t("Treino no iPhone terminou?")).font(.title3.bold())
-        Button { m.answerPrompt(save: true) } label: { Text(m.L.t("Salvar")) }
-          .freyaButton()
-        Button(role: .destructive) { m.answerPrompt(save: false) } label: { Text(m.L.t("Descartar")) }
-          .freyaButton(.secondary)
-        Button { m.answerPrompt(save: nil) } label: { Text(m.L.t("Continuar")) }
-          .freyaButton(.secondary)
       }
     }
     .navigationBarBackButtonHidden(true)

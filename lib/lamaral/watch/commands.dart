@@ -153,16 +153,12 @@ abstract interface class WatchLinkGym {
 
   void setPaused(bool paused);
 
-  /// Whether a set was logged on the phone in this workout after [at] (the watch's end tap).
-  bool phoneLoggedAfter(DateTime at);
+  /// The date of the latest set logged in this workout (null: none).
+  DateTime? lastLoggedAt();
 
-  /// The watch ended the workout [sessionId] at [at] and the phone logged nothing after it: gym mode closes as its
-  /// end page's Salvar does, the workout session ending at [at].
+  /// The watch ended the workout [sessionId]: gym mode closes as its end page's Salvar does, the workout session
+  /// ending at [at].
   Future<void> endWorkout(String sessionId, DateTime at);
-
-  /// The watch ended the workout [sessionId], but the phone logged a set after: the phone asks whether to end it too
-  /// (then at the time of that tap).
-  void askToEnd(String sessionId);
 }
 
 /// What [WatchCommandSequencer.admit] did with a command.
@@ -702,16 +698,16 @@ class WatchCommandHandler {
         return WatchCommandOutcome.applied;
       case WatchLinkOp.end:
         // The watch's end (Together): every earlier command of the session applied first (seq order). The phone's
-        // workout ends at the watch's tap, unless a set was logged here after it: then the phone asks. Only this
-        // session and its account reach here, so it never ends another workout. A set's date is when its form
-        // opened: the time it was saved decides.
-        final at = c.loggedAt!;
-        if (await watchPhoneSavedAfter(_ledger, session.sessionId, at) ||
-            _gym.phoneLoggedAfter(at)) {
-          _gym.askToEnd(session.sessionId);
-        } else {
-          await _gym.endWorkout(session.sessionId, at);
-        }
+        // workout ends too, without a question, at the watch's tap; a set saved here after it stays in the workout,
+        // which then ends at that save. Only this session and its account reach here, so it never ends another
+        // workout. A set's date is when its form opened: the time it was saved counts too.
+        final ends = await watchEndAt(
+          _ledger,
+          session.sessionId,
+          c.loggedAt!,
+          phoneLogged: _gym.lastLoggedAt(),
+        );
+        await _gym.endWorkout(session.sessionId, ends);
         return WatchCommandOutcome.applied;
     }
   }
@@ -742,15 +738,28 @@ Future<bool> holdLateWatchCommand({
   return _holdForReview(ledger, paths, command, now);
 }
 
-/// Whether gym mode saved a set of [sessionId] through the link after [at] (the watch's end tap). Unknown (the
-/// ledger can't be read) counts as no.
-Future<bool> watchPhoneSavedAfter(WatchLedger ledger, String sessionId, DateTime at) async {
+/// When the workout [sessionId] the watch ended at [tap] ends on the phone: the tap, or the phone's later set (saved
+/// through the link, or [phoneLogged], dated when its form opened), so that set stays in it. Unknown saves (the
+/// ledger can't be read) count as none.
+Future<DateTime> watchEndAt(
+  WatchLedger ledger,
+  String sessionId,
+  DateTime tap, {
+  required DateTime? phoneLogged,
+}) async {
+  DateTime? saved;
   try {
-    return (await ledger.phoneSavedAt(sessionId))?.isAfter(at) ?? false;
+    saved = await ledger.phoneSavedAt(sessionId);
   } catch (e) {
     _logger.warning('watch link: phone saves not read (${e.runtimeType})');
-    return false;
   }
+  var at = tap;
+  for (final t in [saved, phoneLogged].nonNulls) {
+    if (t.isAfter(at)) {
+      at = t;
+    }
+  }
+  return at;
 }
 
 /// Whether gym mode saved the set [setKey] of [sessionId] after [at] (when the watch logged it). Unknown (the ledger

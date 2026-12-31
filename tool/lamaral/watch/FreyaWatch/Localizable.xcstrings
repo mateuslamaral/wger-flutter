@@ -536,17 +536,6 @@
         }
       }
     },
-    "Continuar": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Continue"
-          }
-        }
-      }
-    },
     "DESCANSO": {
       "extractionState": "manual",
       "localizations": {
@@ -598,17 +587,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Rest over"
-          }
-        }
-      }
-    },
-    "Descartar": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Discard"
           }
         }
       }
@@ -1163,17 +1141,6 @@
         }
       }
     },
-    "Salvar": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Save"
-          }
-        }
-      }
-    },
     "Salvar no Saúde": {
       "extractionState": "manual",
       "localizations": {
@@ -1401,17 +1368,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Workout on the iPhone"
-          }
-        }
-      }
-    },
-    "Treino no iPhone terminou?": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Did the iPhone workout end?"
           }
         }
       }

@@ -329,36 +329,11 @@ void freyaLeaveGymMode(NavigatorState? nav) {
   });
 }
 
-/// The watch ended the workout but a set was logged on the phone after that: asks whether to end it here too.
-void freyaAskEndHere(
-  ScaffoldMessengerState? messenger, {
-  required bool pt,
-  required VoidCallback onEnd,
-}) {
-  messenger?.showSnackBar(
-    SnackBar(
-      key: const ValueKey('freya-watch-ended'),
-      content: Text(watchEndedAskHere(pt)),
-      duration: const Duration(minutes: 1),
-      persist: false,
-      action: SnackBarAction(label: watchEndHere(pt), onPressed: onEnd),
-    ),
-  );
-}
-
-/// What the watch's end does outside gym state: leave gym mode, and ask on the phone ([freyaAskEndHere] with the
-/// language and what the tap does). The app's global navigator and messenger; tests replace them.
-typedef FreyaLinkUi = ({
-  void Function() leaveGymMode,
-  void Function(bool pt, VoidCallback onEnd) askToEnd,
-});
+/// What the watch's end does outside gym state: leave gym mode. The app's global navigator; tests replace it.
+typedef FreyaLinkUi = ({void Function() leaveGymMode});
 
 final freyaLinkUiProvider = Provider<FreyaLinkUi>(
-  (ref) => (
-    leaveGymMode: () => freyaLeaveGymMode(navigatorKey.currentState),
-    askToEnd: (pt, onEnd) =>
-        freyaAskEndHere(scaffoldMessengerKey.currentState, pt: pt, onEnd: onEnd),
-  ),
+  (ref) => (leaveGymMode: () => freyaLeaveGymMode(navigatorKey.currentState)),
 );
 
 /// The signed-in account (its owner tag, null when signed out), whether it turned on `Usar o Apple Watch`, and
@@ -1373,21 +1348,19 @@ class FreyaGymLink implements WatchLinkGym {
   Future<bool> _gymHolds(String sessionId, FreyaLinkBackend backend) async =>
       _state.isInitialized && await _idFor(_state, backend) == sessionId;
 
-  /// A set of [sessionId] saved on the phone after [at]: through the link (its save time), or dated after it (saved
-  /// without the link; a watch set is dated by its own tap, before the end).
-  Future<bool> _phoneSavedAfter(FreyaLinkBackend backend, String sessionId, DateTime at) async {
-    if (await watchPhoneSavedAfter(backend.ledger, sessionId, at)) {
-      return true;
-    }
+  /// The date of [sessionId]'s latest stored set (null: none).
+  Future<DateTime?> _lastStoredSet(String sessionId) async {
     final db = _ref.read(driftPowerSyncDatabase);
     final logs = await (db.select(
       db.workoutLogTable,
     )..where((t) => t.sessionId.equals(sessionId))).get();
-    return logs.any((l) => l.date.isAfter(at));
+    return logs
+        .map((l) => l.date)
+        .fold<DateTime?>(null, (a, d) => a == null || d.isAfter(a) ? d : a);
   }
 
-  /// The watch's late [end] of a workout no handler runs, on its stored workout session: with no phone set saved
-  /// after the tap it ends there (never before its start); with one, the phone asks. A session the phone already
+  /// The watch's late [end] of a workout no handler runs, on its stored workout session: it ends there, without a
+  /// question, at the tap or at a phone set saved after it (never before its start). A session the phone already
   /// ended stays as it is. Not stored yet, or held by gym mode: kept.
   Future<void> _endStored(FreyaLinkBackend backend, WatchLinkCommand end) async {
     final sessionId = end.sessionId;
@@ -1398,17 +1371,13 @@ class FreyaGymLink implements WatchLinkGym {
     await _keepLateSets(backend, end);
     final at = end.loggedAt!;
     if (row.datetimeEnd == null) {
-      if (await _phoneSavedAfter(backend, sessionId, at)) {
-        await dropWatchLateEnd(backend.ledger, backend.paths, end, clock.now());
-        _ref
-            .read(freyaLinkUiProvider)
-            .askToEnd(
-              freyaIsPt(Locale(_language)),
-              () => unawaited(_endStoredHere(sessionId)),
-            );
-        return;
-      }
-      await _closeStored(backend, row, at);
+      final ends = await watchEndAt(
+        backend.ledger,
+        sessionId,
+        at,
+        phoneLogged: await _lastStoredSet(sessionId),
+      );
+      await _closeStored(backend, row, ends);
     }
     await dropWatchLateEnd(backend.ledger, backend.paths, end, clock.now());
   }
@@ -1434,26 +1403,6 @@ class FreyaGymLink implements WatchLinkGym {
           _logger.warning('watch link: a late set not kept (${e.runtimeType})');
         }
       }
-    }
-  }
-
-  /// "Encerrar" on the phone for a stored workout the watch ended: it ends now, if it still runs.
-  Future<void> _endStoredHere(String sessionId) async {
-    try {
-      if (_session?.id == sessionId) {
-        return await _endHere(sessionId); // gym mode opened it meanwhile
-      }
-      final backend = await _ref.read(freyaLinkBackendProvider)();
-      if (backend == null || !_ref.mounted || backend.owner != _currentAccount()) {
-        return;
-      }
-      final row = await _storedSession(sessionId);
-      if (row == null || row.datetimeEnd != null || await _gymHolds(sessionId, backend)) {
-        return;
-      }
-      await _closeStored(backend, row, clock.now());
-    } catch (e) {
-      _logger.warning('workout not ended (${e.runtimeType})');
     }
   }
 
@@ -1527,12 +1476,15 @@ class FreyaGymLink implements WatchLinkGym {
   @override
   void setPaused(bool paused) {}
 
-  /// A set of this workout whose row is dated after [at]: the watch logs are dated by their own taps, before the
-  /// watch's end, so only a set logged on the phone afterwards counts. A row's date is when its form opened; the
-  /// handler also asks the link's record of when the phone saved its sets.
+  /// The latest date of this workout's logged sets: the watch's are dated by their own taps, before the watch's end,
+  /// so only a set logged on the phone afterwards is later. A row's date is when its form opened; the handler also
+  /// asks the link's record of when the phone saved its sets.
   @override
-  bool phoneLoggedAfter(DateTime at) =>
-      _state.progress.values.any((p) => p.done && (p.loggedEntry?.date.isAfter(at) ?? false));
+  DateTime? lastLoggedAt() => _state.progress.values
+      .where((p) => p.done)
+      .map((p) => p.loggedEntry?.date)
+      .nonNulls
+      .fold<DateTime?>(null, (a, d) => a == null || d.isAfter(a) ? d : a);
 
   /// As the end page's Salvar (freya_end_page.dart, `_save` and `_finish`): the workout session (created when it
   /// isn't stored yet) gets the end page's edits and ends at [at]; the workout counts as ended, gym state and the
@@ -1586,26 +1538,6 @@ class FreyaGymLink implements WatchLinkGym {
     _ref.read(freyaEndEditsProvider.notifier).clear();
     if (shown) {
       _ref.read(freyaLinkUiProvider).leaveGymMode();
-    }
-  }
-
-  @override
-  void askToEnd(String sessionId) => _ref
-      .read(freyaLinkUiProvider)
-      .askToEnd(
-        freyaIsPt(Locale(_language)),
-        () => unawaited(_endHere(sessionId)),
-      );
-
-  /// "Encerrar" on the phone: the workout ends now, if it is still the one the watch ended.
-  Future<void> _endHere(String sessionId) async {
-    if (_session?.id != sessionId) {
-      return;
-    }
-    try {
-      await endWorkout(sessionId, clock.now());
-    } catch (e) {
-      _logger.warning('workout not ended (${e.runtimeType})');
     }
   }
 
