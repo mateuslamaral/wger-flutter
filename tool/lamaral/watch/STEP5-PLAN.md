@@ -1,4 +1,4 @@
-# Step 5: the iPhone follows a workout started on the Watch (plan, revision 2, for an independent review)
+# Step 5: the iPhone follows a workout started on the Watch (plan, revision 3: approved with changes, Dec 31)
 
 Base: `freya-link/switch-on` at `ab10e081` (the switch PR, #35; lamaral `ddf29621`). Design source: health
 `runbooks/freya-phone-watch-interaction-REVIEW.md` §4.7 ("Watch-led", revised 2026-12-29), mapped onto today's code
@@ -7,6 +7,22 @@ and updated with Mateus's later decisions. **No code before this plan has passed
 Revision 2 settles the reviewer's ten points on revision 1 (one writer; one workout id; the same set from both sides;
 both started one; ending once; change of leader; when the iPhone notices; a different routine on each side; numbered
 commands phone → Watch; older apps, pictures, tests, device steps), and takes in Mateus's Dec 31 answer on Encerrar.
+
+Revision 3 takes in the approval's changes (technical manager, Dec 31): two out-of-reach workouts on the server (§2.4),
+the follower's buttons gated on `freya_led` (§2.10, §4), the target is Monday's build (§7), the phone's end time clamped
+on the Watch (§3), unsent numbers said when the Watch ends or refuses (§4), the Dashboard banner and "the empty side gives
+way" moved to the next build (§6), and the work split into three PRs (§7). The three questions of revision 2 are
+answered as the plan proposed (§8). From the code review of the switch PR (#35, `ab10e081`), four more points:
+- **A workout started on the Watch saves at once too:** its summary still asks Salvar no Saúde / Não salvar
+  (`summaryAsks`, `finish`). Encerrar ends the workout, on either device, with no question after it: Health is saved
+  at once, ending at the tap; the summary shows "Salvando no Saúde…" until it is saved (PR B, §3).
+- **`watchBusy` is no dead end:** today the iPhone stops asking until the Watch's workout ends. Following needs it to go
+  on asking (`status` as in §2.7), so the struck-through sign means only "two workouts" (both started, §2.4) or "an
+  older Watch app" (§2.10) (PR C).
+- **Ask the Watch before publishing the id:** `_open` publishes the workout id (`freyaLinkChosen`) before it asks the
+  Watch. With step 5 the Watch's answer can make it a follower of the Watch's workout instead, so it asks first, then
+  publishes (PR C).
+- **`freya_follow` stays exactly `"1"`;** a new ability gets a new key (`freya_led`), never a new value.
 
 Mateus's decisions that apply:
 - 2026-12-29: "the device I start leads the exercise … if I have only one of the devices with me, I can go end to end
@@ -57,7 +73,8 @@ Possible starts, and what happens:
 | Watch started, then gym mode opened on the phone | Status-first open (§4.1) finds the Watch's workout → follower. No phone workout. |
 | Phone started (Together, switch PR), then the Watch | The Watch is led (`led` start) or offers Acompanhar; it never starts its own. Unchanged. |
 | Both started seconds apart, in reach | The phone's Começar treino sends `status` first (§4.1). If the Watch already runs its own workout, the phone follows it and does not start one. If the phone's start reached the Watch first, the Watch follows (Together). The first start to reach the other device wins; the second becomes a follower. |
-| Both started out of reach | Two workouts. Neither knows. When they meet: the side **with done sets** leads; if only one has sets, the other one gives way (no sets: nothing to lose): an empty Watch workout ends with its HealthKit session unsaved; an empty phone workout is left as gym mode leaves one today when closed without sets (to check in the code review: what row, if any, it leaves). If both have sets: no merge; the phone shows "Dois treinos: o do relógio e o do iPhone" / "Two workouts: the watch's and the iPhone's" and both stay separate (today's behaviour, M4 of the switch review), each ended on its own device. Merging two workouts with sets is left out (§6). |
+| Both started out of reach (Watch alone + Phone alone, one routine) | Neither knows; **neither device ends the other's workout**. Each records its own sets; only the Watch writes Health, so there is **one Health workout**. On the server, the phone's sets join the Watch's session when the Watch's `session_open` was imported before the phone's set was written: `freyaOpenWorkoutSession` / `_sessionIdFor` pick the open session of the routine (lookup kept as it is). Then it is **one session with both devices' sets**, and its end is the later of the two ends (the importer's update and the end page both write `datetimeEnd`; the later write must not be an earlier time, to be checked by the test and fixed if it isn't). If the phone wrote a set first, it created its own session, and the Watch's import later inserts a second one under the Watch's id (the importer never joins a session, W-F3): **two sessions**, each with its own sets, none lost. When the two meet in reach, the phone's top bar shows the struck-through watch (Treino em andamento no relógio). |
+| Phone started while the Watch's own workout is out of reach | The same as the row above: the phone doesn't know the Watch runs one, so it starts its own. Its sets join the Watch's session only if that session was already imported. Back in reach, `status` finds the Watch's workout, and the phone keeps its own workout (no switch to following mid-workout); the sign shows both run. |
 | The Watch's workout is from an older Watch app | See §2.10. |
 
 ### 2.5 Ending on either ends both, once
@@ -86,10 +103,8 @@ when it is back, as Watch alone today (Watch alone has no automatic end; follow 
 - **Gym mode opened** (Começar treino, the Dashboard, Continuar): `status` first when the Watch is reachable (≤ 3 s, a
   spinner on the button). No wait when not paired, not installed or not reachable.
 - **App closed or in the background:** the phone notices nothing and pushes nothing; the Watch pushes nothing unasked.
-  Opening Freya on any page shows a banner on the Dashboard: "Treino no relógio · Acompanhar" / "Workout on the watch ·
-  Follow", from one `status` at foreground (reachable only). It never opens the follower by itself.
-- **Another page of the app while following:** polling stops; the banner stays on the Dashboard; returning to the
-  follower sends `status` at once.
+  The Watch's workout is found when gym mode is opened next (the Dashboard banner is the next build, §6).
+- **Another page of the app while following:** polling stops; returning to the follower sends `status` at once.
 - **Polling:** `status` every 3 s while the follower is visible and the app is in the foreground; none otherwise.
 
 ### 2.8 A different routine on each side
@@ -124,11 +139,13 @@ disagree. Consequences, said plainly:
 ### 2.10 Older apps, pictures, tests, device steps
 - **Older Watch app:** it answers `status` with `draft: nil`, `exercise: nil`, `lastSeq: 0` and ignores `cmd`. The
   Watch app reports `freya_follow` since the switch PR; step 5 adds `freya_led = "1"` in the same context for "applies
-  phone commands". Without it the phone shows the Watch's workout read-only ("Treino no relógio · atualize o app do
-  relógio" / "Workout on the watch · update the watch app"), no buttons.
+  phone commands". **The follower's buttons are gated on `freya_led`, never on `canLog`:** today's Watch sends `canLog:
+  true` for its own workout without applying any command. Without `freya_led` the phone shows the Watch's workout
+  read-only ("Treino no relógio · atualize o app do relógio" / "Workout on the watch · update the watch app"), no
+  buttons.
 - **Older phone app:** never sends `cmd` to the Watch's own workout; the Watch behaves as today.
-- **Pictures** for Mateus before the build: the follower (set, rest, out of reach, ended), the Dashboard banner, the
-  phone end question, PT and EN, small iPhone, 200 % text; the Watch unchanged.
+- **Pictures** for Mateus before the build (early, before code review of PR C): the follower (set, rest, out of reach,
+  ended, read-only, the last set not logged), the phone end question, PT and EN, small iPhone, 200 % text; the Watch unchanged.
 - **Tests** in §5, **device steps** in §5.
 
 ## 3. Watch side
@@ -141,28 +158,36 @@ disagree. Consequences, said plainly:
      and taps, with the phone's `values`. Otherwise refused (the reply's `lastSeq` stays below).
    - `skipRest` / `addRest`: only when `rest` (whole ms) equals the current rest's `endsAt`.
    - `pause`: names the target; already in that state = applied as a no-op (moves `phoneSeq`).
-   - `end`: in `.active` or `.endPrompt`: the Watch's own end at the phone's `at`, Health saved at once, no summary
-     question. At `.ended`: answered only.
+   - The Watch's own Encerrar (Watch-led and Watch alone): Health saved at once, ending at the tap, no Salvar no Saúde
+     / Não salvar; the summary shows "Salvando no Saúde…" until saved. A failed save still asks.
+   - `end`: in `.active` or `.endPrompt`: the Watch's own end at the phone's `at` **clamped between the Watch's last
+     logged set (or its start) and the Watch's own clock**, Health saved at once, no summary question. At `.ended`:
+     answered only.
 4. `freya_led` in the context report (with `freya_queue` and `freya_follow`).
 5. **Not changed:** Watch alone without a phone, the importer, the queue, follow mode (Together).
 
 ## 4. Phone side
-1. **Status-first open** (§2.7) and the Dashboard banner.
+1. **Status-first open** (§2.7).
 2. **The follower screen** ("Treino no relógio" / "Workout on the watch"), from the Freya gym components (top bar with
    the watch sign, set page, rest ring), reading only the last `live` and writing only commands: set (exercise, set dots
-   from `done`, numbers editable before Registrar, Registrar only when `canLog`), rest (countdown from `endsAt`, Pular,
+   from `done`, numbers editable before Registrar; every button enabled only when the Watch reported `freya_led`, §2.10;
+   the Watch's apply rules refuse the rest), rest (countdown from `endsAt`, Pular,
    +30 s; **no phone vibration, notification or Live Activity**: the Watch holds the rest), menu (Pausar/Retomar,
    Encerrar), out of reach ("Relógio fora de alcance", buttons disabled, asking goes on), ended (closes).
 3. **No phone workout** while following: no session row, no stored rest, no Together link (`gym_link` stays closed).
-4. Commands, seq and settling (§2.9).
+4. Commands, seq and settling (§2.9). **Unsent numbers:** when the Watch's workout ends, or the Watch refuses a `log`,
+   while the phone holds numbers that weren't logged, the phone says so: "A última série não foi registrada" / "The
+   last set wasn't logged" (on the ended screen, or on the set page after a refusal); the numbers are not sent again.
 5. All new texts in PT and EN in `lib/lamaral/watch/strings.dart`.
 
 ## 5. Tests and device steps
 - **Swift host tests:** each apply rule of §3 (applied, refused, replayed, stale rest, pause no-op, end in each phase,
   owner/session mismatch), `phoneSeq` restored from a session without it, the filled `live`, the context keys, the
   closed-session ack (M5).
-- **Dart:** settling (applied / not applied / gone / timeout / retry same seq), status-first open and fall-backs, the
-  banner, both-started cases of §2.4 that the phone decides, no writes while following (no session row, no handler),
+- **Dart:** settling (applied / not applied / gone / timeout / retry same seq), status-first open and fall-backs,
+  buttons gated on `freya_led` (a `live` with `canLog: true` from a Watch without it shows no button), the last set not
+  logged (ended and refused), both devices' sets surviving two out-of-reach workouts in both import orders with the
+  later end winning (§2.4), both-started cases of §2.4 that the phone decides, no writes while following (no session row, no handler),
   the follower in PT and EN at 1x and 3x on a small iPhone (no button covered), no vibration or notification, end
   question, out of reach, ended, read-only for an older Watch app. Every new test seen failing (mutation), as in step 4.
 - **Device (iPhone + Ultra, TestFlight):** start on the Watch, open Freya → follower; log from each device alternately,
@@ -174,18 +199,27 @@ disagree. Consequences, said plainly:
 - "Continuar só no iPhone" (the Watch lost mid-workout): needs gym mode's lookups to skip Watch-imported sessions and a
   Revisar reason first.
 - Merging two workouts that both have sets (§2.4).
+- **Next build:** the Dashboard banner ("Treino no relógio · Acompanhar"), and "the side without sets gives way" when
+  two workouts meet. Until then neither device ends the other's workout.
 - Editing done sets, logging ahead or another set from the phone.
 - HealthKit workout mirroring and heart rate on the phone.
 
-## 7. Size and timing
-Watch: M (apply rules, `phoneSeq`, filled `live`, context key, M5 ack). Phone: L (open check and banner, follower
-screen with its states, commands and settling, both-started handling, texts). Tests: M–L. With a review of this plan
-and then of the code, about three working days. **Recommendation:** Monday's build ships with the switch PR only (start
-on the iPhone); step 5 follows in the next TestFlight build.
+## 7. Target, PRs and timing
+**The target is Monday's build** (Mateus: "we definitely have plenty of time"). The build without step 5 (the switch PR
+alone, start on the iPhone) is only the fallback.
 
-## 8. Questions for Mateus
-1. While following, may the phone edit the numbers before Registrar (as the Watch's Ajustar), or only log what the
-   Watch shows? (Plan: editable.)
-2. Pause from the phone: keep it (plan), or Watch only?
-3. Both started out of reach, both with sets: keep two workouts (plan), or should the phone offer to move its sets into
-   the Watch's workout (a merge, a bigger step)?
+Three PRs, in order, each opened when finished:
+- **A. The Watch keeps commands until the iPhone confirms** (the switch review's M5), on top of `freya-link/switch-on`.
+  It ships with the switch. Also: "Treinar só no relógio" shortened ("Só no relógio"), as it touches both edges of its
+  Watch button.
+- **B. Watch side:** apply rules, `phoneSeq`, the full `live`, `freya_led`, the end-time clamp, the Watch's own
+  workout saved at once at Encerrar.
+- **C. Phone side:** status first (asked before the id is published), `watchBusy` that keeps asking, the follower
+  screen, commands. Early pictures in PT and EN before its code review.
+
+The full Mac run on everything: Saturday evening.
+
+## 8. Answered (as the plan proposed, with the approval)
+1. While following, the phone may change the numbers before Registrar.
+2. Pause works from the phone too.
+3. Two workouts started out of reach, both with sets, stay two workouts (no merge).
