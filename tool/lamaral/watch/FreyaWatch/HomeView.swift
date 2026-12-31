@@ -6,6 +6,14 @@ struct HomeView: View {
   @EnvironmentObject private var m: AppModel
 
   var body: some View {
+    if m.acompanharOffer {
+      AcompanharView()
+    } else {
+      today
+    }
+  }
+
+  @ViewBuilder private var today: some View {
     switch m.homeState {
     case .training(let day):
       DayView(day: day, title: m.L.t("Hoje"), heading: "\(day.name) · \(m.weekdayToday())", showOther: true)

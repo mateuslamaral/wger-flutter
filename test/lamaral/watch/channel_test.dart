@@ -42,6 +42,21 @@ void main() {
     return c.future;
   }
 
+  test("startWatchApp: gym mode's start is marked led, the settings tile's is not", () async {
+    final sent = <Object?>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      sent.add((call.method, call.arguments));
+      return 'started';
+    });
+    final c = FreyaWatchChannel();
+    expect(await c.startWatchApp(led: true), WatchStartResult.started);
+    expect(await c.startWatchApp(), WatchStartResult.started);
+    // Maps come back from the codec as Map<Object?, Object?>: compare the parts.
+    expect(sent.map((c) => (c! as (String, Object?)).$1), ['startWatchApp', 'startWatchApp']);
+    expect((sent.first! as (String, Object?)).$2, {'led': true});
+    expect((sent.last! as (String, Object?)).$2, isNull);
+  });
+
   group('sendLink', () {
     test("returns the watch's reply string", () async {
       final sent = <Object?>[];

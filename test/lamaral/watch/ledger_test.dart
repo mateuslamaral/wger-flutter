@@ -228,6 +228,28 @@ void main() {
     });
   });
 
+  test('a v2 ledger upgrades: the phone saves are recorded, the latest kept', () async {
+    final l = await WatchLedger.open(
+      NativeDatabase.memory(
+        setup: (raw) {
+          raw.execute(
+            'CREATE TABLE link_seq (session_id TEXT NOT NULL PRIMARY KEY, last_seq INTEGER NOT NULL, '
+            'updated_at INTEGER NOT NULL)',
+          );
+          raw.execute("INSERT INTO link_seq VALUES ('${uuid(1)}', 4, 1)");
+          raw.execute('PRAGMA user_version = 2');
+        },
+      ),
+    );
+    expect(await l.linkSeq(uuid(1)), 4);
+    final at = DateTime.utc(2026, 12, 29, 19);
+    await l.notePhoneSaved(uuid(1), at);
+    await l.notePhoneSaved(uuid(1), at.subtract(const Duration(minutes: 1)));
+    expect((await l.phoneSavedAt(uuid(1)))!.isAtSameMomentAs(at), isTrue);
+    expect(await l.phoneSavedAt(uuid(2)), isNull);
+    await l.close();
+  });
+
   test('event files: only native names, oldest receivedAt first', () async {
     final env = await WatchTestEnv.create(seed: false);
     File('${env.paths.inbox.path}/200-b.json').writeAsStringSync('{}');

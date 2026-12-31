@@ -11,9 +11,13 @@ final class AppModel: ObservableObject {
 
   @Published private(set) var data = WatchData()
   @Published private(set) var queue = EventQueue() {
-    didSet { if !demo, queue.entries.count != oldValue.entries.count { wc.reportQueue(queue.entries.count) } }
+    didSet { if !demo, queue.entries.count != oldValue.entries.count { reportUnsent() } }
   }
   @Published private(set) var session: SessionState?
+  /// Follow mode (step 4): the phone's workout this watch follows, its waiting commands and what outlives them.
+  @Published private(set) var follow = FollowData()
+  /// The phone's `live` from the application context (Hoje's Acompanhar, a led start's first `live`).
+  @Published private(set) var contextLive: LinkLive?
   /// Set page whose Ajustar screen is pushed (W-D13).
   @Published var adjustingIndex: Int?
   /// Bumped to pop the navigation back to Hoje (a start request on a rest day or without a copy).
@@ -31,6 +35,9 @@ final class AppModel: ObservableObject {
   private var restTask: Task<Void, Never>?
   private var forward: AnyCancellable?
   private var recovering = false
+  /// One follow save or discard at a time (with `FollowPhase.ending`: never a second save).
+  private var followSaving = false
+  private var followTimer: Task<Void, Never>?
 
   /// DEBUG fixture mode (`-FreyaFixture`): no HealthKit, no WatchConnectivity, no notifications, nothing persisted.
   var demo = false
@@ -41,6 +48,7 @@ final class AppModel: ObservableObject {
 
   enum File {
     static let copy = "copy.json", pending = "pending_copy.json", meta = "meta.json", session = "session.json"
+    static let follow = FollowData.fileName
   }
 
   init() {
@@ -56,6 +64,7 @@ final class AppModel: ObservableObject {
     data.pendingCopy = f.load(WatchCopy.self, from: File.pending)
     data.meta = f.load(WatchMeta.self, from: File.meta) ?? WatchMeta()
     session = f.load(SessionState.self, from: File.session)
+    follow = f.load(FollowData.self, from: File.follow) ?? FollowData()
   }
 
   var now: Date { demoNow ?? Date() }
@@ -68,6 +77,9 @@ final class AppModel: ObservableObject {
     #endif
     wc.onInbound = { [weak self] in self?.receive($0) }
     wc.onActivated = { [weak self] in self?.activated() }
+    wc.onLink = { [weak self] in self?.receiveLink($0) }
+    wc.onCommandTransferred = { [weak self] json, ok in self?.commandTransferred(json, ok: ok) }
+    wc.onReachability = { [weak self] r in self?.reachabilityChanged(r) }
     wc.activate()
     Task { await recoverWorkout() }
     writeSnapshot()
@@ -79,6 +91,7 @@ final class AppModel: ObservableObject {
     if data.copy == nil, let f = files, f.exists(File.copy) { data.copy = f.load(WatchCopy.self, from: File.copy) }
     await workout.requestAuthorization()
     resendDue()
+    followTick()
     writeSnapshot()
     reloadComplications()
   }
@@ -87,6 +100,10 @@ final class AppModel: ObservableObject {
   /// Decisions in FreyaWatchCore `Recovery.decide` (host-tested); this only drives HealthKit.
   func recoverWorkout(system: Bool = false) async {
     guard !demo else { return }
+    if session == nil, follow.current != nil || follow.waitingSince != nil {
+      await recoverFollow(system: system)
+      return
+    }
     if workout.hasSession { if system { apply(Recovery.decide(freya: session, hkRecovered: true, system: true, afterGrace: false)) }; return }
     var action = Recovery.decide(freya: session, hkRecovered: await workout.recover(), system: system, afterGrace: false)
     if action == .waitGrace {
@@ -150,7 +167,7 @@ final class AppModel: ObservableObject {
   // MARK: session actions
 
   func start(dayId: Int) {
-    guard session == nil, let copy = data.copy,
+    guard session == nil, !follow.isFollowing, let copy = data.copy,
           let started = try? SessionEngine.start(copy: copy, dayId: dayId, now: now, ids: ids.next) else { return }
     let (s, e) = started
     record(e, s)
@@ -172,7 +189,7 @@ final class AppModel: ObservableObject {
   /// `handle(_ workoutConfiguration:)` (phone `startWatchApp`), the Action button and the Hoje button.
   /// FreyaWatchCore `StartRequest.decide` (W-F7): a running session is a no-op; no training today → open on Hoje.
   func startToday() {
-    switch StartRequest.decide(session: session, home: homeState) {
+    switch StartRequest.decide(session: session, home: homeState, following: follow.isFollowing) {
     case .bringForward: Log.code("start.request.running")
     case .start(let dayId): start(dayId: dayId)
     case .openHoje:
@@ -182,6 +199,7 @@ final class AppModel: ObservableObject {
   }
 
   func log(_ values: SetValues) {
+    if isFollowShown { return followLog(values) }
     guard var s = session else { return }
     let e = SessionEngine.log(&s, values: values, now: now, ids: ids.next)
     record(e, s)
@@ -189,14 +207,40 @@ final class AppModel: ObservableObject {
     play(RestAlertPlan.afterLog(s))
   }
 
-  func skipRest() { mutate { SessionEngine.skipRest(&$0) }; cancelRest() }
-  func addRest() { mutate { SessionEngine.addRest(&$0, now: now) }; scheduleRest() }
-  func select(_ i: Int) { guard session?.index != i else { return }; mutate { SessionEngine.select(&$0, index: i) } }
-  func skipExercise() { mutate { SessionEngine.skipExercise(&$0, now: now) }; cancelRest() }
-  func startHold() { mutate { SessionEngine.startHold(&$0, now: now) } }
+  func skipRest() {
+    if isFollowShown { return followRest(.skipRest) }
+    mutate { SessionEngine.skipRest(&$0) }; cancelRest()
+  }
+  func addRest() {
+    if isFollowShown { return followRest(.addRest) }
+    mutate { SessionEngine.addRest(&$0, now: now) }; scheduleRest()
+  }
+  func select(_ i: Int) {
+    if isFollowShown { return followSelect(i) }
+    guard session?.index != i else { return }; mutate { SessionEngine.select(&$0, index: i) }
+  }
+  func skipExercise() {
+    if isFollowShown {
+      guard var v = follow.current?.view else { return }
+      SessionEngine.skipExercise(&v, now: now)
+      return followSelect(v.index, force: true)
+    }
+    mutate { SessionEngine.skipExercise(&$0, now: now) }; cancelRest()
+  }
+  func startHold() {
+    if isFollowShown { return mutateFollowView { SessionEngine.startHold(&$0, now: self.now) } }
+    mutate { SessionEngine.startHold(&$0, now: now) }
+  }
 
   /// Logs the running hold on its own page (Core finds it by key, even after a swipe away).
   func finishHold(at date: Date? = nil) {
+    if isFollowShown {
+      // The held time, computed as a watch-alone hold would; then logged as a command.
+      guard var v = follow.current?.view, let e = SessionEngine.finishHold(&v, now: date ?? now, ids: ids.next),
+            let l = e.log else { return }
+      followSelect(v.pages.firstIndex { $0.key == l.pageKey } ?? v.index)
+      return followLog(SetValues(reps: l.repetitions, weight: l.weight, rir: l.rir))
+    }
     guard var s = session, let e = SessionEngine.finishHold(&s, now: date ?? now, ids: ids.next) else { return }
     record(e, s)
     scheduleRest()
@@ -204,6 +248,18 @@ final class AppModel: ObservableObject {
   }
 
   func togglePause() {
+    if isFollowShown {
+      // Pause stays on the watch: HealthKit only, no command (gym mode has no pause).
+      guard let v = follow.current?.view else { return }
+      if v.isPaused {
+        mutateFollowView { SessionEngine.unpause(&$0, now: self.now) }
+        if !demo { workout.resume() }
+      } else {
+        mutateFollowView { SessionEngine.pause(&$0, now: self.now) }
+        if !demo { workout.pause() }
+      }
+      return
+    }
     guard let s = session else { return }
     if s.isPaused {
       mutate { SessionEngine.unpause(&$0, now: now) }
@@ -218,11 +274,22 @@ final class AppModel: ObservableObject {
   }
 
   func lock() { if !demo { WKInterfaceDevice.current().enableWaterLock() } }
-  func askEnd() { mutate { SessionEngine.askEnd(&$0) } }
-  func backToWorkout() { mutate { SessionEngine.resume(&$0) } }
+  func askEnd() {
+    if isFollowShown {
+      // "Encerrar agora?" only while sets are left; with none left Encerrar ends at once.
+      guard follow.encerrarAsks else { return followEncerrar() }
+      return mutateFollowView { SessionEngine.askEnd(&$0) }
+    }
+    mutate { SessionEngine.askEnd(&$0) }
+  }
+  func backToWorkout() {
+    if isFollowShown { return mutateFollowView { SessionEngine.resume(&$0) } }
+    mutate { SessionEngine.resume(&$0) }
+  }
 
   /// `Encerrar` in `Encerrar agora?`.
   func endWorkout() {
+    if isFollowShown { return followEncerrar() }
     guard var s = session, s.phase != .ended else { return }
     let e = SessionEngine.end(&s, now: now)
     record(e, s)
@@ -237,6 +304,13 @@ final class AppModel: ObservableObject {
 
   /// Summary: `Salvar no Saúde` / `Não salvar` (sets are kept either way, W-D12).
   func finish(saveToHealth: Bool) async {
+    if isFollowShown {
+      // "Não salvar" also replaces a save that keeps failing, but never one in flight.
+      guard !followSaving else { return }
+      runFollowEnd(follow.endStopped(save: saveToHealth))
+      persistFollow()
+      return
+    }
     guard session?.phase == .ended else { return }
     if !demo {
       data.meta.hrMissing = !workout.sawHeartRate
@@ -307,7 +381,7 @@ final class AppModel: ObservableObject {
   func receive(_ msg: Inbound) {
     var q = queue
     let ownerBefore = data.copy?.owner
-    let effect = data.receive(msg, queue: &q, sessionRunning: session != nil)
+    let effect = data.receive(msg, queue: &q, sessionRunning: session != nil, waitingCommands: follow.unsentCount)
     var wiped = false
     if let qs = queueStore {
       do { try qs.mutate { $0 = q } } catch { Log.error("queue.write.failed") }
@@ -323,7 +397,12 @@ final class AppModel: ObservableObject {
     case .wiped(let plan):
       Log.code("wc.wipe")
       // The old account's sets must not reach the next account: drop WatchConnectivity's pending transfers too.
-      if plan.deleteQueue, !demo { wc.cancelOutstanding() }
+      if plan.deleteQueue, !demo { wc.cancelOutstanding(); wc.cancelOutstandingCommands() }
+      // Follow mode: a full wipe discards the followed workout and its waiting commands; one that isn't full (an
+      // expired login) stops following, keeps them and saves the workout if a set was logged in it.
+      runFollowEnd(follow.wipe(plan, now: now))
+      contextLive = nil
+      persistFollow()
       if plan.endSessionDiscarding, session != nil {
         if !demo { workout.endDiscarding() }
         cancelRest()
@@ -344,7 +423,9 @@ final class AppModel: ObservableObject {
   /// before activation were only queued), then the 24 h resends.
   private func activated() {
     guard !demo else { return }
-    wc.reportQueue(queue.entries.count)
+    reportUnsent()
+    resendFollowDue()
+    if let l = contextLiveFromStore() { contextLive = l }
     let outstanding = wc.outstandingEventJSON()
     let missing = queue.notOutstanding(outstanding)
     missing.forEach { wc.send($0.json) }
@@ -359,6 +440,530 @@ final class AppModel: ObservableObject {
     queue = qs.queue
     due.forEach { wc.send($0.json) }
     if !due.isEmpty { Log.count("queue.resent", due.count) }
+  }
+
+  // MARK: follow mode (step 4, tool/lamaral/watch/FOLLOW-PLAN.md revision 4)
+  // Decisions live in FreyaWatchCore `FollowData` (host-tested); this drives HealthKit, WatchConnectivity, taps and
+  // the rest alert. `follow.json` is written before every send. Nothing here builds a WatchEvent or touches the queue.
+
+  /// The phone's workout is on screen (no workout of the watch's own runs).
+  var isFollowShown: Bool { session == nil && follow.current != nil }
+
+  /// What the session screens show: the watch's own workout, else the followed one (its summary after Encerrar).
+  var shown: SessionState? {
+    if let s = session { return s }
+    guard let f = follow.current else { return nil }
+    var v = f.view
+    switch f.phase {
+    case .stopped(let at), .ending(_, let at):
+      v.phase = .ended
+      v.session.end = at
+    case .following, .dropped:
+      break
+    }
+    return v
+  }
+
+  /// Registrar shows: always for the watch's own workout; in follow mode only while the phone shows a set.
+  var canLog: Bool { session != nil || follow.canLog }
+
+  var followWaitScreen: FollowWaitScreen? { session == nil ? follow.waitScreen(now: now) : nil }
+  var followPrompt: Bool { session == nil && follow.current?.prompt == true }
+
+  /// Hoje's "Treino no iPhone · Acompanhar".
+  var acompanharOffer: Bool {
+    follow.acompanharOffer(contextLive, copyOwner: data.copy?.owner, now: now, sessionRunning: session != nil)
+  }
+
+  /// Queued events plus follow mode's waiting commands, for `Desligar relógio`.
+  func reportUnsent() { wc.reportQueue(queue.entries.count + follow.unsentCount) }
+
+  private func persistFollow() {
+    guard !demo else { return }
+    do { try files?.save(follow, to: File.follow, protection: .untilFirstUnlock) } catch { Log.error("follow.write.failed") }
+    reportUnsent()
+  }
+
+  private func contextLiveFromStore() -> LinkLive? {
+    guard !demo, let s = wc.receivedContext["freya_live"] as? String,
+          case .live(let l)? = try? LinkMessage.parse(s) else { return nil }
+    return l
+  }
+
+  private static let statusJSON = (try? LinkMessage.status.json()) ?? ""
+
+  /// `handle(_ workoutConfiguration:)` with the led marker (gym mode's start, `locationType = .unknown`).
+  func ledStart(waited: Bool = false) {
+    guard !demo else { return }
+    if session != nil { Log.code("start.led.own"); return }  // the watch's own workout stays
+    switch follow.ledStart(now: now, waited: waited) {
+    case .startHealthKit(let askStatus):
+      workout.startWaiting(at: now)
+      RestAlert.requestAuthorization()
+      persistFollow()
+      if let l = contextLiveFromStore() ?? contextLive { _ = receiveLink(.live(l)) }
+      if askStatus {
+        // It waited behind a save or the summary: the phone's `live`s may be too old to start from.
+        wc.sendLink(Self.statusJSON) { [weak self] reply in
+          guard let self, let r = reply, let m = try? LinkMessage.parse(r) else { return }
+          _ = self.receiveLink(m)
+        }
+      }
+      followTick()
+    case .bringForward:
+      Log.code("start.led.following")
+    case .waitTurn:
+      persistFollow()
+      Log.code("start.led.wait")
+    }
+  }
+
+  /// "Treinar só no relógio" (only by a tap): the running HealthKit session becomes today's Watch-alone workout.
+  func trainAlone() {
+    follow.stopWaiting()
+    persistFollow()
+    startToday()
+    if session == nil {
+      // No training today: nothing to start.
+      workout.endDiscarding()
+      homeRequest += 1
+    }
+  }
+
+  /// "Voltar" on the waiting screen, or its 3 min limit: the session ends unsaved (nothing was recorded).
+  func stopWaitingForPhone() {
+    follow.stopWaiting()
+    persistFollow()
+    workout.endDiscarding()
+    followTimer?.cancel()
+    homeRequest += 1
+  }
+
+  /// Hoje's Acompanhar: asks the phone first, so it follows a fresh `live`, else the context's.
+  func acompanhar() {
+    guard let fallback = contextLive else { return }
+    wc.sendLink(Self.statusJSON) { [weak self] reply in
+      guard let self else { return }
+      var l = fallback
+      if let r = reply, case .live(let fresh)? = try? LinkMessage.parse(r), fresh.sentAt > fallback.sentAt { l = fresh }
+      let e = self.follow.acompanhar(l, copy: self.data.copy, now: self.now)
+      self.persistFollow()
+      self.applyLiveEffect(e)
+    }
+  }
+
+  /// A v2 message from the phone (message, reply, context or userInfo). Returns the reply for a message.
+  func receiveLink(_ m: LinkMessage) -> String? {
+    guard !demo else { return nil }
+    switch m {
+    case .live(let l):
+      if l.owner == data.copy?.owner, l.sentAt > (contextLive?.sentAt ?? 0) { contextLive = l }
+      // The watch's own workout runs: answer with it, the phone stops ("Treino em andamento no relógio").
+      if let own = session { return ownLive(own) }
+      let e = follow.receive(l, copy: data.copy, now: now)
+      persistFollow()
+      applyLiveEffect(e)
+      return followReply()
+    case .end(let e):
+      if session != nil { return nil }  // never touches the watch's own workout
+      runFollowEnd(follow.end(e, now: now))
+      persistFollow()
+      return nil
+    case .status:
+      if let own = session { return ownLive(own) }
+      return followReply()
+    case .cmd, .idle:
+      return nil
+    }
+  }
+
+  private func applyLiveEffect(_ e: LiveEffect) {
+    switch e {
+    case .began(let start):
+      workout.start(at: start)  // the running led-start session gets its start; Acompanhar starts one
+      scheduleFollowRest()
+      followTick()
+    case .switched(let saveOld, let oldStart, let oldEnd, let start):
+      cancelRest()
+      persistFollow()  // the part being saved is on disk before HealthKit finishes it
+      followSaving = true  // one save at a time: no end runs while the old part is saved
+      Task {
+        let ok = await workout.finishReporting(save: saveOld, end: oldEnd)
+        followSaving = false
+        if ok {
+          follow.partSaved()
+          persistFollow()
+          workout.start(at: start)
+          scheduleFollowRest()
+        } else {
+          // Kept and asked, like a failed end; discarded alone only without Health permission.
+          let e = follow.partSaveFailed(start: oldStart, endedAt: oldEnd, nextStart: start,
+                                        denied: workout.sharingDenied)
+          persistFollow()
+          await runPart(e)
+        }
+      }
+    case .accepted(let tap, _):
+      if let tap { play(tap) }
+      scheduleFollowRest()
+    case .behind(let resend):
+      resend.forEach { p in wc.sendLink(p.json) { [weak self] in self?.followReplied($0) } }
+    case .stale, .ignored:
+      break
+    }
+  }
+
+  /// The answer to the phone: this follow's `live` (the phone shows "Relógio acompanhando"), else `idle`.
+  private func followReply() -> String? {
+    guard let f = follow.current, f.isActive else {
+      return try? LinkMessage.idle(unsent: min(100_000, queue.entries.count + follow.unsentCount)).json()
+    }
+    let v = f.view
+    let rest = v.rest.map { LinkRest(endsAt: RestClock.millis($0.endsAt), total: min(3600, max(0, $0.total))) }
+    let l = LinkLive(owner: f.owner, sessionId: f.sessionId, routineId: f.routineId, dayId: f.dayId,
+                     iteration: f.iteration, setKey: f.setKey, draft: nil, canLog: follow.canLog, rest: rest,
+                     paused: v.isPaused, phase: .active, done: Array(v.logs.keys.sorted().prefix(500)),
+                     lastSeq: min(1_000_000, f.highestSent), unsent: min(100_000, follow.unsentCount),
+                     workoutStart: RestClock.millis(f.workoutStart), sentAt: RestClock.millis(now), exercise: nil)
+    return try? LinkMessage.live(l).json()
+  }
+
+  /// The watch's own workout as a `live`, so the phone stops sending its own.
+  private func ownLive(_ s: SessionState) -> String? {
+    let rest = s.rest.map { LinkRest(endsAt: RestClock.millis($0.endsAt), total: min(3600, max(0, $0.total))) }
+    let phase: LinkPhase = s.phase == .ended ? .ended : (s.phase == .endPrompt ? .endPrompt : .active)
+    let l = LinkLive(owner: s.owner, sessionId: s.session.id, routineId: s.session.routineId, dayId: s.session.dayId,
+                     iteration: s.session.iteration, setKey: s.phase == .active ? s.page.key : nil, draft: nil,
+                     canLog: true, rest: rest, paused: s.isPaused, phase: phase,
+                     done: Array(s.logs.keys.sorted().prefix(500)), lastSeq: 0,
+                     unsent: min(100_000, queue.entries.count + follow.unsentCount),
+                     workoutStart: RestClock.millis(s.session.start), sentAt: RestClock.millis(now), exercise: nil)
+    return try? LinkMessage.live(l).json()
+  }
+
+  /// This session's seqs WatchConnectivity still holds (a seq in flight is never used again).
+  private func outstandingSeqs() -> [Int] {
+    guard let sid = follow.current?.sessionId else { return [] }
+    return wc.outstandingCommandJSON().compactMap { j in
+      guard case .cmd(let c)? = try? LinkMessage.parse(j), c.sessionId == sid else { return nil }
+      return c.seq
+    }
+  }
+
+  private func followLog(_ values: SetValues) {
+    guard let (json, tap) = (try? follow.log(values, now: now, outstanding: outstandingSeqs())) ?? nil else { return }
+    persistFollow()  // before the send
+    sendFollowCommand(json)
+    play(tap)
+    scheduleFollowRest()
+  }
+
+  private func followRest(_ op: LinkOp) {
+    guard let json = (try? follow.restCommand(op, now: now, outstanding: outstandingSeqs())) ?? nil else { return }
+    persistFollow()
+    sendFollowCommand(json)
+    scheduleFollowRest()
+  }
+
+  /// A swipe: shown at once; sent by message only while reachable, never queued and without a seq.
+  private func followSelect(_ i: Int, force: Bool = false) {
+    guard force || follow.current?.view.index != i else { return }
+    let json = (try? follow.select(index: i, now: now, reachable: wc.reachable)) ?? nil
+    persistFollow()
+    if let json { wc.sendLink(json) { [weak self] in self?.followReplied($0) } }
+  }
+
+  private func mutateFollowView(_ body: (inout SessionState) -> Void) {
+    guard var c = follow.current else { return }
+    body(&c.view)
+    follow.current = c
+    follow.use(now: now)
+    persistFollow()
+  }
+
+  /// Both channels: the queued copy (it survives the link being down) and the message (now, when reachable).
+  private func sendFollowCommand(_ json: String) {
+    wc.transferCommand(json)
+    wc.sendLink(json) { [weak self] in self?.followReplied($0) }
+  }
+
+  /// The phone's answer to a command or a resend: its `live` (or `end`); nothing back means the link is down.
+  private func followReplied(_ reply: String?) {
+    guard let r = reply, let m = try? LinkMessage.parse(r) else {
+      follow.dropped()
+      persistFollow()
+      return
+    }
+    _ = receiveLink(m)
+  }
+
+  /// Encerrar while following: one plan (`FollowData.encerrar`). It ends the workout on both: the watch stops at the
+  /// tap and shows its summary (the one Health choice); the phone gets `end` after every waiting set.
+  private func followEncerrar() {
+    guard let plan = (try? follow.encerrar(now: now, outstanding: outstandingSeqs())) ?? nil else { return }
+    if plan.stopWatch, !demo { workout.end(at: plan.endedAt) }
+    cancelRest()
+    persistFollow()  // before the send
+    if let json = plan.json { sendFollowCommand(json) }
+  }
+
+  /// "O Saúde não salvou o treino": the end's question, or a switch's old part.
+  var followHealthFailed: Bool { session == nil && (follow.heldPart != nil || follow.current?.saveFailed == true) }
+  var followHealthDenied: Bool { session == nil && follow.healthDeniedNotice }
+
+  /// Tentar de novo (`retry`) or Não salvar on "O Saúde não salvou o treino".
+  func answerHealthFailed(retry: Bool) {
+    guard !followSaving else { return }
+    if follow.heldPart != nil {
+      guard let e = follow.answerPart(retry: retry) else { return }
+      persistFollow()
+      Task { await runPart(e) }
+      return
+    }
+    runFollowEnd(retry ? follow.retrySave() : follow.endStopped(save: false))
+    persistFollow()
+  }
+
+  func dismissHealthDenied() {
+    follow.healthDeniedNotice = false
+    persistFollow()
+  }
+
+  /// A switch's old part: saved again, or discarded, then the new part's Health workout starts.
+  private func runPart(_ e: FollowPartEffect) async {
+    switch e {
+    case .hold:
+      break
+    case .retry(let end, let next):
+      followSaving = true
+      var ok: Bool
+      if workout.hasSession {
+        ok = await workout.finishReporting(save: true, end: end)
+      } else if let p = follow.heldPart {
+        ok = await workout.saveWithoutSession(start: p.start, end: end)
+      } else {
+        ok = true
+      }
+      followSaving = false
+      if ok {
+        follow.partSaved()
+        persistFollow()
+        workout.start(at: next)
+        scheduleFollowRest()
+      } else if workout.sharingDenied, let p = follow.heldPart {
+        _ = follow.answerPart(retry: false)
+        follow.healthDeniedNotice = true
+        persistFollow()
+        await runPart(.discardThenStart(nextStart: p.nextStart))
+      }
+    case .discardThenStart(let next):
+      followSaving = true
+      if workout.hasSession { _ = await workout.finishReporting(save: false, end: next) }
+      followSaving = false
+      follow.partSaved()
+      persistFollow()
+      workout.start(at: next)
+      scheduleFollowRest()
+    }
+  }
+
+  /// The prompt "Treino no iPhone terminou?": Salvar, Descartar, or Continuar (nil).
+  func answerPrompt(save: Bool?) {
+    guard let s = follow.current else { return }
+    if let save {
+      runFollowEnd(follow.endHere(save: save, endedAt: s.endTime))
+    } else {
+      follow.use(now: now)
+    }
+    persistFollow()
+  }
+
+  private func runFollowEnd(_ e: FollowEndEffect) {
+    switch e {
+    case .finish(let save, let at):
+      performFollowEnd(save: save, endedAt: at)
+    case .stopWaiting:
+      // A wipe while "Aguardando o iPhone": the led start's HealthKit session ends unsaved.
+      workout.endDiscarding()
+      followTimer?.cancel()
+    case .ignored:
+      break
+    }
+  }
+
+  /// Saves or discards the followed Health workout once; `ending` stays until it succeeded. A failed save keeps it
+  /// and asks (`FollowData.saveFailed`). The route (`FollowData.endRoute`) decides the rest: recovery still running
+  /// waits; with no HealthKit session it saves from the recorded start, never once a save had started.
+  /// `recovering`: recovery itself passes false once it has decided.
+  private func performFollowEnd(save: Bool, endedAt: Date, recovering: Bool? = nil) {
+    guard !demo, !followSaving else { return }
+    cancelRest()
+    let route = follow.endRoute(hasSession: workout.hasSession, recovering: recovering ?? self.recovering)
+    if route == .wait { return }
+    if route == .clear { return followDone(ok: true) }
+    followSaving = true
+    follow.saving()
+    persistFollow()  // the save's start is on disk before HealthKit finishes it
+    Task {
+      let ok: Bool
+      if route == .healthKit {
+        ok = await workout.finishReporting(save: save, end: endedAt)
+      } else if let start = follow.current?.healthStart {
+        ok = await workout.saveWithoutSession(start: start, end: endedAt)
+      } else {
+        ok = true
+      }
+      followDone(ok: ok)
+    }
+  }
+
+  private func followDone(ok: Bool) {
+    followSaving = false
+    guard ok else {
+      let e = follow.saveFailed(denied: workout.sharingDenied)
+      persistFollow()
+      runFollowEnd(e)
+      return
+    }
+    let startNext = follow.finished(ok: true)
+    persistFollow()
+    if startNext { ledStart(waited: true) }
+  }
+
+  /// At launch and from `handleActiveWorkoutRecovery()` while following (or waiting).
+  private func recoverFollow(system: Bool) async {
+    // Recovering from the very first `recover()`: no end runs without a session meanwhile (it could save twice).
+    guard !recovering else { return }
+    recovering = true
+    var action = FollowRecovery.decide(follow, hkRecovered: await workout.recover(), system: system, afterGrace: false)
+    if action == .waitGrace {
+      try? await Task.sleep(nanoseconds: UInt64(Recovery.grace * 1_000_000_000))
+      action = FollowRecovery.decide(follow, hkRecovered: await workout.recover(), system: false, afterGrace: true)
+    }
+    recovering = false
+    if action == .resume {
+      follow.recoverPart(hkRecovered: true)
+    } else if action != .waitGrace, !system {
+      follow.recoverPart(hkRecovered: false)
+    }
+    persistFollow()
+    switch action {
+    case .resume:
+      if follow.heldPart != nil {
+        break  // the recovered session is the held old part: it waits for the question's answer
+      } else if let p = follow.autoEnd {
+        performFollowEnd(save: p.save, endedAt: p.endedAt, recovering: false)
+      } else if let s = follow.current, s.isActive {
+        workout.beginCollection(at: s.healthStart)  // a no-op when the builder already had its start
+        scheduleFollowRest()
+      }
+    case .restart(let at):
+      workout.start(at: at)
+      scheduleFollowRest()
+    case .endWithoutSession(let save, let at):
+      if follow.autoEnd != nil { performFollowEnd(save: save, endedAt: at, recovering: false) }
+    case .clearEnded:
+      followDone(ok: true)
+    case .waitGrace, .nothing:
+      if follow.current == nil, follow.waitingSince != nil, !workout.hasSession {
+        follow.stopWaiting()  // the led start's session is gone: nothing was recorded
+        persistFollow()
+      }
+    }
+    followTick()
+  }
+
+  /// The follow timers (every 15 s while following or waiting): the wait's limit, a pending end, 20 and 60 min.
+  func followTick() {
+    guard !demo else { return }
+    followTimer?.cancel()
+    guard follow.isFollowing else { return }
+    followTimer = Task { [weak self] in
+      while !Task.isCancelled {
+        guard let self, self.follow.isFollowing else { return }
+        self.followCheck()
+        try? await Task.sleep(nanoseconds: 15_000_000_000)
+      }
+    }
+  }
+
+  private func followCheck() {
+    if session == nil, follow.waitScreen(now: now) == .giveUp { return stopWaitingForPhone() }
+    if let p = follow.autoEnd, !followSaving { performFollowEnd(save: p.save, endedAt: p.endedAt) }
+    switch follow.timeout(now: now, reachable: wc.reachable) {
+    case .askStatus:
+      follow.askedStatus(now: now)
+      persistFollow()
+      let sid = follow.current?.sessionId
+      wc.sendLink(Self.statusJSON) { [weak self] reply in
+        guard let self else { return }
+        if let r = reply, let m = try? LinkMessage.parse(r) {
+          switch m {
+          case .live(let l) where l.sessionId == sid: _ = self.receiveLink(m); return
+          case .end(let e) where e.sessionId == sid: _ = self.receiveLink(m); return
+          default: break
+          }
+        }
+        // No answer that counts: the prompt (review point 7).
+        self.follow.statusUnanswered()
+        self.persistFollow()
+        self.play(.restEnd)
+      }
+    case .prompt:
+      if follow.current?.prompt == false {
+        follow.statusUnanswered()
+        persistFollow()
+        play(.restEnd)
+      }
+    case .autoSave(let at):
+      runFollowEnd(follow.endHere(save: true, endedAt: at))
+      persistFollow()
+    case .none:
+      break
+    }
+  }
+
+  private func commandTransferred(_ json: String, ok: Bool) {
+    follow.transferFinished(json: json, ok: ok)
+    persistFollow()
+  }
+
+  /// The link came back: the uncovered commands go again by message. It dropped: count rest here.
+  private func reachabilityChanged(_ reachable: Bool) {
+    guard !demo else { return }
+    if reachable {
+      follow.uncovered.forEach { p in wc.sendLink(p.json) { [weak self] in self?.followReplied($0) } }
+    } else {
+      follow.dropped()
+      persistFollow()
+    }
+  }
+
+  /// Waiting commands WatchConnectivity no longer holds, queued again after 24 h.
+  private func resendFollowDue() {
+    let due = follow.dueForResend(now: now, outstanding: wc.outstandingCommandJSON())
+    guard !due.isEmpty else { return }
+    persistFollow()
+    due.forEach { wc.transferCommand($0) }
+  }
+
+  /// The rest alert for the followed workout's rest (the phone's, or the watch's own while the link is down).
+  private func scheduleFollowRest() {
+    restTask?.cancel()
+    guard let v = follow.current?.view, let r = v.rest, !v.isPaused,
+          r.endsAt.timeIntervalSince(now) > FollowData.restLead else { cancelRest(); return }
+    let end = r.endsAt
+    if !demo { RestAlert.schedule(endsAt: end, title: L.t("Descanso acabou")) }
+    restTask = Task { [weak self] in
+      try? await Task.sleep(nanoseconds: UInt64(max(0, end.timeIntervalSinceNow) * 1_000_000_000))
+      guard !Task.isCancelled, let self, self.follow.current?.view.rest?.endsAt == end,
+            self.restAlerted != end else { return }
+      self.restAlerted = end
+      self.play(.restEnd)
+      if !self.demo, RestAlertPlan.removeBackupAfterTap(appActive: WKApplication.shared().applicationState == .active) {
+        RestAlert.cancel()
+      }
+    }
   }
 
   // MARK: persistence

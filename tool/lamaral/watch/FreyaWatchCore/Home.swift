@@ -70,7 +70,10 @@ public struct WatchData: Equatable {
 
   /// Applies one inbound message. Stale guard: a copy older than the stored one is ignored (application
   /// context and userInfo may arrive out of order); `lastAckAt` only moves forward.
-  public mutating func receive(_ msg: Inbound, queue: inout EventQueue, sessionRunning: Bool) -> InboundEffect {
+  /// `waitingCommands`: follow mode's commands still waiting for the phone (`FollowData.unsentCount`); they count with
+  /// the queued events against what a `Desligar relógio` wipe showed.
+  public mutating func receive(_ msg: Inbound, queue: inout EventQueue, sessionRunning: Bool,
+                               waitingCommands: Int = 0) -> InboundEffect {
     switch msg {
     case .copy(let c):
       let newest = [pendingCopy?.updatedAt, copy?.updatedAt].compactMap { $0 }.max()
@@ -93,7 +96,7 @@ public struct WatchData: Equatable {
       var plan = WipePlan(w.scope)
       // Desligar relógio: events the phone never showed stay (and keep going to the phone), and so does a workout
       // in progress (started away from the phone): ending it would drop its heart rate and later sets.
-      if plan.deleteQueue, let shown = w.unsent, queue.entries.count > shown {
+      if plan.deleteQueue, let shown = w.unsent, queue.entries.count + waitingCommands > shown {
         plan.deleteQueue = false
         plan.endSessionDiscarding = false
       }

@@ -15,7 +15,7 @@ struct AdjustView: View {
   private var dim: Bool { systemDim || m.debugDim }
 
   var body: some View {
-    if let s = m.session {
+    if let s = m.shown {
       let p = s.pages[index]
       let fields = Crown.fields(p, s.units, plateStep: s.plateStep)
       let pos = SessionEngine.position(s, index)

@@ -162,12 +162,12 @@ class _LedgerDb extends GeneratedDatabase {
   Iterable<DatabaseSchemaEntity> get allSchemaEntities => const [];
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) async {
-      for (final s in [..._schema, ..._linkSchema]) {
+      for (final s in [..._schema, ..._linkSchema, ..._phoneSavedSchema]) {
         await customStatement(s);
       }
     },
@@ -175,6 +175,12 @@ class _LedgerDb extends GeneratedDatabase {
     onUpgrade: (m, from, to) async {
       if (from < 2) {
         for (final s in _linkSchema) {
+          await customStatement(s);
+        }
+      }
+      // v3 (the watch's end): when the phone last saved a set of a link session.
+      if (from < 3) {
+        for (final s in _phoneSavedSchema) {
           await customStatement(s);
         }
       }
@@ -257,6 +263,15 @@ const _linkSchema = [
     payload TEXT NOT NULL,
     first_seen INTEGER NOT NULL,
     PRIMARY KEY (session_id, seq))''',
+];
+
+/// v3: when gym mode last saved a set of a link session through the link (the watch's own sets never count). The
+/// watch's end asks on the phone when a set was saved here after its tap; a set's own date is when its form opened.
+const _phoneSavedSchema = [
+  '''
+  CREATE TABLE IF NOT EXISTS link_phone_saved (
+    session_id TEXT NOT NULL PRIMARY KEY,
+    saved_at INTEGER NOT NULL)''',
 ];
 
 /// A late Together command held for Revisar (health review §4.2, "Needs").
@@ -513,6 +528,25 @@ class WatchLedger {
     [sessionId, setKey, logId, _ms(now)],
   );
 
+  /// Gym mode saved a set of [sessionId] at [at] (the latest one is kept).
+  Future<void> notePhoneSaved(String sessionId, DateTime at) => _db.customStatement(
+    'INSERT INTO link_phone_saved (session_id, saved_at) VALUES (?, ?) '
+    'ON CONFLICT(session_id) DO UPDATE SET saved_at = MAX(saved_at, excluded.saved_at)',
+    [sessionId, _ms(at)],
+  );
+
+  /// When gym mode last saved a set of [sessionId] through the link; null when it never did.
+  Future<DateTime?> phoneSavedAt(String sessionId) async {
+    final r = await _db
+        .customSelect(
+          'SELECT saved_at FROM link_phone_saved WHERE session_id = ?',
+          variables: [Variable(sessionId)],
+        )
+        .getSingleOrNull();
+    final ms = r?.read<int>('saved_at');
+    return ms == null ? null : _at(ms);
+  }
+
   /// Whether it was new (a second copy of a held command is not held twice).
   Future<bool> holdCommand(WatchHeldCommand c) async {
     final known = await _db
@@ -614,6 +648,7 @@ class WatchLedger {
     await _db.customStatement('DELETE FROM refs WHERE updated_at < ?', [cut]);
     await _db.customStatement('DELETE FROM link_seq WHERE updated_at < ?', [cut]);
     await _db.customStatement('DELETE FROM link_rows WHERE updated_at < ?', [cut]);
+    await _db.customStatement('DELETE FROM link_phone_saved WHERE saved_at < ?', [cut]);
     await _db.customStatement('DELETE FROM owners WHERE updated_at < ?', [cut]);
     return gone.length;
   }

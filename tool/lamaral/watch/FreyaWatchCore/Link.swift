@@ -40,16 +40,23 @@ public struct LinkLive: Equatable {
   public var done: [String]
   /// The last command applied (0 before the first).
   public var lastSeq: Int
-  /// Sets waiting on the watch for its own road to the server (health review §4.9.4); 0 until that road exists.
+  /// Sets waiting on the watch for its own road to the server (health review §4.9.4), plus its follow-mode commands
+  /// not yet covered by the phone.
   public var unsent: Int
+  /// When the workout started, on the sender's clock (whole ms): the Health workout starts there.
+  public var workoutStart: Int64
+  /// When this `live` was built, on the sender's clock (whole ms). Its age is judged by this, never by arrival.
+  public var sentAt: Int64
+  /// The current set's exercise as the sender shows it (≤ 120 characters); null when there is none.
+  public var exercise: String?
 
   public init(owner: String, sessionId: String, routineId: Int, dayId: Int, iteration: Int, setKey: String?,
               draft: LinkValues?, canLog: Bool, rest: LinkRest?, paused: Bool, phase: LinkPhase, done: [String],
-              lastSeq: Int, unsent: Int = 0) {
+              lastSeq: Int, unsent: Int = 0, workoutStart: Int64, sentAt: Int64, exercise: String?) {
     self.owner = owner; self.sessionId = sessionId; self.routineId = routineId; self.dayId = dayId
     self.iteration = iteration; self.setKey = setKey; self.draft = draft; self.canLog = canLog; self.rest = rest
     self.paused = paused; self.phase = phase; self.done = done; self.lastSeq = lastSeq
-    self.unsent = unsent
+    self.unsent = unsent; self.workoutStart = workoutStart; self.sentAt = sentAt; self.exercise = exercise
   }
 }
 
@@ -59,8 +66,11 @@ public enum LinkOp: String, Equatable { case log, skipRest, addRest, select, pau
 
 public struct LinkCommand: Equatable {
   public var op: LinkOp
+  /// The account of the copy the sender followed: the phone applies a command only to a session of that owner.
+  public var owner: String
   public var sessionId: String
-  public var seq: Int
+  /// 1…1000000 for every op but `select`, which is never sequenced (a swipe goes by message only): nil.
+  public var seq: Int?
   public var setKey: String?
   public var values: LinkValues?
   /// `skipRest` / `addRest`: the `endsAt` of the rest the sender saw (epoch ms, Int64 like `LinkRest.endsAt`).
@@ -72,21 +82,23 @@ public struct LinkCommand: Equatable {
   /// `log` only: when the set was logged on the sending device (epoch ms, Int64 like `rest`).
   public var at: Int64?
 
-  public init(op: LinkOp, sessionId: String, seq: Int, setKey: String? = nil, values: LinkValues? = nil,
+  public init(op: LinkOp, owner: String, sessionId: String, seq: Int?, setKey: String? = nil, values: LinkValues? = nil,
               rest: Int64? = nil, paused: Bool? = nil, saveToHealth: Bool? = nil, at: Int64? = nil) {
-    self.op = op; self.sessionId = sessionId; self.seq = seq; self.setKey = setKey; self.values = values
+    self.op = op; self.owner = owner; self.sessionId = sessionId; self.seq = seq; self.setKey = setKey; self.values = values
     self.rest = rest; self.paused = paused; self.saveToHealth = saveToHealth; self.at = at
   }
 
-  /// Each op carries exactly its own fields; the others are null.
+  /// Each op carries exactly its own fields; the others are null. `select` alone has no seq.
   var isWellFormed: Bool {
+    guard (seq == nil) == (op == .select) else { return false }
     let has = [setKey != nil, values != nil, rest != nil, paused != nil, saveToHealth != nil, at != nil]
     switch op {
     case .log: return has == [true, true, false, false, false, true]
     case .skipRest, .addRest: return has == [false, false, true, false, false, false]
     case .select: return has == [true, false, false, false, false, false]
     case .pause: return has == [false, false, false, true, false, false]
-    case .end: return has == [false, false, false, false, true, false]
+    // Watch-led (phone → watch): the Health choice. Together (watch → phone, step 4 revision 4): the tap's time.
+    case .end: return has == [false, false, false, false, true, false] || has == [false, false, false, false, false, true]
     }
   }
 }
@@ -235,8 +247,10 @@ private struct Wire: Codable {
   init(_ m: LinkMessage) { message = m }
 
   static let liveKeys = ["v", "kind", "owner", "sessionId", "routineId", "dayId", "iteration", "setKey", "draft",
-                         "canLog", "rest", "paused", "phase", "done", "lastSeq", "unsent"]
-  static let cmdKeys = ["v", "kind", "op", "sessionId", "seq", "setKey", "values", "rest", "paused", "saveToHealth", "at"]
+                         "canLog", "rest", "paused", "phase", "done", "lastSeq", "unsent", "workoutStart", "sentAt",
+                         "exercise"]
+  static let cmdKeys = ["v", "kind", "op", "owner", "sessionId", "seq", "setKey", "values", "rest", "paused",
+                        "saveToHealth", "at"]
   static let ids = 1...Int(Int32.max)
 
   private struct Peek: Decodable { let kind: String }
@@ -261,13 +275,17 @@ private struct Wire: Codable {
         setKey: try o.matchingOpt("setKey", setKeyPattern), draft: try o.objOpt("draft", WireValues.self)?.v,
         canLog: try o.bool("canLog"), rest: try o.objOpt("rest", WireRest.self)?.r, paused: try o.bool("paused"),
         phase: phase, done: done, lastSeq: try o.ranged("lastSeq", 0...1_000_000),
-        unsent: try o.ranged("unsent", 0...100_000)))
+        unsent: try o.ranged("unsent", 0...100_000), workoutStart: try o.ranged("workoutStart", endsAtRange),
+        sentAt: try o.ranged("sentAt", endsAtRange), exercise: try Wire.exercise(o)))
     case "cmd":
       let o = try StrictObject(d, required: Wire.cmdKeys)
       try Wire.version(o)
       guard let op = LinkOp(rawValue: try o.str("op", max: 20)) else { throw FreyaParseError.badValue("op") }
       let restMs: Int64? = try o.c.decodeNil(forKey: AnyKey("rest")) ? nil : try o.ranged("rest", endsAtRange)
-      let c = LinkCommand(op: op, sessionId: try o.matching("sessionId", anyUUID), seq: try o.ranged("seq", 1...1_000_000),
+      let owner = try o.str("owner", max: 40)
+      guard FreyaID.isOwner(owner) else { throw FreyaParseError.badValue("owner") }
+      let seq: Int? = try o.c.decodeNil(forKey: AnyKey("seq")) ? nil : try o.ranged("seq", 1...1_000_000)
+      let c = LinkCommand(op: op, owner: owner, sessionId: try o.matching("sessionId", anyUUID), seq: seq,
                           setKey: try o.matchingOpt("setKey", setKeyPattern),
                           values: try o.objOpt("values", WireValues.self)?.v, rest: restMs,
                           paused: try o.boolOpt("paused"), saveToHealth: try o.boolOpt("saveToHealth"),
@@ -292,6 +310,17 @@ private struct Wire: Codable {
     }
   }
 
+  /// 1–120 Unicode scalars (as the phone counts runes), no control characters: a name for the screen.
+  static func exercise(_ o: StrictObject) throws -> String? {
+    guard let v = try o.strOpt("exercise", max: 120) else { return nil }
+    // Control characters only (Cc, as the phone checks); a joiner inside an emoji is a name's own business.
+    guard !v.isEmpty, v.unicodeScalars.count <= 120,
+          !v.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
+      throw FreyaParseError.badValue("exercise")
+    }
+    return v
+  }
+
   static func version(_ o: StrictObject) throws {
     guard try o.int("v") == LinkMessage.version else { throw FreyaParseError.badValue("v") }
   }
@@ -306,9 +335,10 @@ private struct Wire: Codable {
       try w.opt("setKey", l.setKey); try w.opt("draft", l.draft.map(WireValues.init)); try w.put("canLog", l.canLog)
       try w.opt("rest", l.rest.map(WireRest.init)); try w.put("paused", l.paused); try w.put("phase", l.phase.rawValue)
       try w.put("done", l.done); try w.put("lastSeq", l.lastSeq); try w.put("unsent", l.unsent)
+      try w.put("workoutStart", l.workoutStart); try w.put("sentAt", l.sentAt); try w.opt("exercise", l.exercise)
     case .cmd(let c):
-      try w.put("kind", "cmd"); try w.put("op", c.op.rawValue); try w.put("sessionId", c.sessionId)
-      try w.put("seq", c.seq); try w.opt("setKey", c.setKey); try w.opt("values", c.values.map(WireValues.init))
+      try w.put("kind", "cmd"); try w.put("op", c.op.rawValue); try w.put("owner", c.owner)
+      try w.put("sessionId", c.sessionId); try w.opt("seq", c.seq); try w.opt("setKey", c.setKey); try w.opt("values", c.values.map(WireValues.init))
       try w.opt("rest", c.rest); try w.opt("paused", c.paused); try w.opt("saveToHealth", c.saveToHealth)
       try w.opt("at", c.at)
     case .end(let x):
