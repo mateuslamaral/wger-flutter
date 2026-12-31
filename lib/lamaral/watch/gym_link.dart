@@ -20,8 +20,8 @@
 // gym mode drives the watch. At gym mode's start (opted in, signed in) the phone opens the watch app
 // (`startWatchApp`), sends `live` on every change (with the application-context backup) and answers the watch's
 // `status` and `cmd` with a new `live`; the watch's commands and the phone's own taps share one queue
-// (commands.dart). At the finish it sends `end` by message, by queue and in the context. Off until the watch's follow
-// mode ([freyaTogetherProvider]). Step 3c: the reviewer's fixes; the switch stays off.
+// (commands.dart). At the finish it sends `end` by message, by queue and in the context. One switch
+// ([freyaTogetherProvider]) gates it all; on since the switch PR.
 
 import 'dart:async';
 import 'dart:convert';
@@ -59,54 +59,26 @@ import 'package:wger/features/routines/providers/workout_session_repository.dart
 import 'package:wger/features/routines/screens/gym_mode.dart';
 import 'package:wger/lamaral/gym_ui/dashboard/freya_stored_workout.dart';
 import 'package:wger/lamaral/gym_ui/freya_end_page.dart';
-import 'package:wger/lamaral/strings.dart';
 import 'package:wger/lamaral/watch/added_exercises.dart' show freyaAddedExercisesKey;
 import 'package:wger/lamaral/watch/channel.dart';
 import 'package:wger/lamaral/watch/commands.dart';
 import 'package:wger/lamaral/watch/export_sync.dart';
 import 'package:wger/lamaral/watch/ledger.dart';
 import 'package:wger/lamaral/watch/link.dart';
+import 'package:wger/lamaral/watch/link_state.dart';
 import 'package:wger/lamaral/watch/paths.dart';
 import 'package:wger/lamaral/watch/review.dart' show watchKeepLateCommand, watchLateCommandItems;
 import 'package:wger/lamaral/watch/stored_rest.dart' show freyaStoredRestKey;
-import 'package:wger/lamaral/watch/strings.dart';
+
+// The link's state moved to link_state.dart (the gym UI reads it); its users here keep importing it from the link.
+export 'package:wger/lamaral/watch/link_state.dart';
 
 final _logger = Logger('FreyaGymLink');
 
-/// Whether gym mode leads the watch (Together). Off until the watch's follow mode: the watch of today
-/// starts a Watch alone workout on `startWatchApp`, has no handler for `live`, and drops an application context with
-/// more than one key, so nothing here may reach it before then. A later step turns it on together with the watch side.
-final freyaTogetherProvider = Provider<bool>((ref) => false);
-
-/// Where the link stands, for gym mode's chip.
-enum FreyaLinkState {
-  /// No Together session (gym mode closed, not opted in, or Together off).
-  off,
-
-  /// The watch app was asked to follow; no `live` from it yet.
-  starting,
-
-  /// The watch answered with this session's `live`: "Relógio acompanhando".
-  following,
-
-  /// The watch answered with another session's `live`: its own workout runs ("Treino em andamento no relógio"),
-  /// and the phone stops sending (§4.2 "A workout started on both").
-  watchBusy,
-
-  /// The watch didn't start or doesn't answer: Phone alone. The phone's own rest alerts work as always.
-  alone,
-}
-
-class FreyaLinkStateNotifier extends Notifier<FreyaLinkState> {
-  @override
-  FreyaLinkState build() => FreyaLinkState.off;
-
-  void set(FreyaLinkState s) => state = s;
-}
-
-final freyaLinkStateProvider = NotifierProvider<FreyaLinkStateNotifier, FreyaLinkState>(
-  FreyaLinkStateNotifier.new,
-);
+/// Whether gym mode leads the watch (Together). On since the switch PR (FOLLOW-PLAN.md, step 4 and part 2): the
+/// watch app of this build follows. Turned back off, gym mode never reaches the watch and the link's context keys
+/// leave it at the next launch (the way back for a build that must not link).
+final freyaTogetherProvider = Provider<bool>((ref) => true);
 
 /// The Together session's command handler, for gym mode's own writes (80_watch hook in `logCurrentSet`): null when
 /// none runs, else a future that completes once the session is open (null when it didn't open).
@@ -1565,47 +1537,3 @@ final freyaGymLinkProvider = Provider<FreyaGymLink>((ref) {
   link.start();
   return link;
 });
-
-/// Gym mode's chip: "Relógio acompanhando" while the watch follows, "Treino em andamento no relógio" while it runs
-/// its own workout; nothing otherwise.
-Widget freyaLinkChip(Widget child) => FreyaLinkChip(child: child);
-
-class FreyaLinkChip extends ConsumerWidget {
-  const FreyaLinkChip({required this.child, super.key});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final s = ref.watch(freyaLinkStateProvider);
-    final pt = freyaIsPt(Localizations.maybeLocaleOf(context));
-    final text = switch (s) {
-      FreyaLinkState.following => watchFollowing(pt),
-      FreyaLinkState.watchBusy => watchSessionOpen(pt),
-      _ => null,
-    };
-    if (text == null) {
-      return child;
-    }
-    return Stack(
-      children: [
-        child,
-        Positioned(
-          top: 4,
-          left: 0,
-          right: 0,
-          child: Center(
-            child: Chip(
-              key: const ValueKey('freya-link-chip'),
-              avatar: Icon(
-                s == FreyaLinkState.following ? Icons.watch : Icons.watch_off_outlined,
-                size: 18,
-              ),
-              label: Text(text),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}

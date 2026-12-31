@@ -61,4 +61,40 @@ void main() {
     await t.pumpAndSettle();
     expect(await alphaAtTheEdge(), 255);
   });
+
+  testWidgets('FreyaTopBar: the chip for the time, the status, both or none', (t) async {
+    final semantics = t.ensureSemantics();
+    const status = ValueKey('freya-top-bar-status');
+    Future<void> pump({String? elapsed, IconData? icon}) => t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FreyaTopBar(
+            elapsed: elapsed,
+            elapsedLabel: elapsed == null ? null : 'Treino, 12 minutos',
+            status: icon,
+            statusLabel: icon == null ? null : 'Relógio acompanhando',
+            actions: const [],
+          ),
+        ),
+      ),
+    );
+
+    await pump(elapsed: '12:00');
+    expect(find.text('12:00'), findsOneWidget);
+    expect(find.byKey(status), findsNothing);
+    expect(find.bySemanticsLabel('Treino, 12 minutos'), findsOneWidget);
+
+    await pump(elapsed: '12:00', icon: Icons.watch);
+    expect(find.byKey(status), findsOneWidget);
+    expect(find.bySemanticsLabel('Treino, 12 minutos. Relógio acompanhando'), findsOneWidget);
+
+    await pump(icon: Icons.watch);
+    expect(find.byKey(status), findsOneWidget, reason: 'the time hidden: the status alone');
+    expect(find.byType(Text), findsNothing);
+    expect(find.bySemanticsLabel('Relógio acompanhando'), findsOneWidget);
+
+    await pump();
+    expect(find.byType(Container), findsNothing, reason: 'no chip');
+    semantics.dispose();
+  });
 }

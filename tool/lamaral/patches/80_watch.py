@@ -171,19 +171,17 @@ replace(TIMER,
 LINK_IMPORT = "import 'package:wger/lamaral/watch/gym_link.dart'; // lamaral:watch:link-import-{}\n"
 insert_before(GYMW, "import 'exercise_overview.dart';\n",
               REST_IMPORT.format('gym') + "\n", 'lamaral:watch:rest-import-gym')
-insert_before(GYMW, REST_IMPORT.format('gym'), LINK_IMPORT.format('gym'), 'lamaral:watch:link-import-gym')
+# (No link import in gym_mode.dart since the switch PR: the watch's status shows in the Freya top bar, not over it.)
 replace(GYMW,
         "            child: PageView(\n"
         "              controller: _controller,\n"
         "              children: children,\n"
         "            ),\n",
-        "            // lamaral:watch:rest-alarm one rest-end vibration for gym mode, on any page; the watch's chip\n"
+        "            // lamaral:watch:rest-alarm one rest-end vibration for gym mode, on any page\n"
         "            child: freyaRestAlarm(\n"
-        "              freyaLinkChip(\n"
-        "                PageView(\n"
-        "                  controller: _controller,\n"
-        "                  children: children,\n"
-        "                ),\n"
+        "              PageView(\n"
+        "                controller: _controller,\n"
+        "                children: children,\n"
         "              ),\n"
         "            ),\n",
         'lamaral:watch:rest-alarm')

@@ -248,11 +248,11 @@ void main() {
   /// The late watch sets waiting in Revisar.
   Future<List<WatchHeldCommand>> held() => ledger.heldCommands(_owner);
 
-  group('Together is off until the watch follows (a later step)', () {
-    test('the switch is off by default', () {
+  group('the switch: on in this build, and off still keeps gym mode from the watch', () {
+    test('the switch is on by default', () {
       final c = ProviderContainer.test();
       addTearDown(c.dispose);
-      expect(c.read(freyaTogetherProvider), isFalse);
+      expect(c.read(freyaTogetherProvider), isTrue);
     });
 
     test(
@@ -2156,28 +2156,6 @@ void main() {
       update: () async => fail('a new set is added'),
     );
     expect(writes, 1);
-  });
-
-  testWidgets("gym mode's chip names what the watch does", (tester) async {
-    final c = ProviderContainer.test();
-    addTearDown(c.dispose);
-    await pumpApp(
-      tester,
-      Scaffold(body: freyaLinkChip(const SizedBox(width: 300, height: 300))),
-      container: c,
-      locale: const Locale('pt'),
-      size: const Size(400, 400),
-    );
-    expect(find.byKey(const ValueKey('freya-link-chip')), findsNothing);
-    c.read(freyaLinkStateProvider.notifier).set(FreyaLinkState.following);
-    await tester.pump();
-    expect(find.text('Relógio acompanhando'), findsOneWidget);
-    c.read(freyaLinkStateProvider.notifier).set(FreyaLinkState.watchBusy);
-    await tester.pump();
-    expect(find.text('Treino em andamento no relógio'), findsOneWidget);
-    c.read(freyaLinkStateProvider.notifier).set(FreyaLinkState.alone);
-    await tester.pump();
-    expect(find.byKey(const ValueKey('freya-link-chip')), findsNothing);
   });
 }
 

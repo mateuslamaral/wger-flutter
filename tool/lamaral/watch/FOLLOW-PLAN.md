@@ -4,6 +4,10 @@ Base: lamaral `a1d0f2ef`, branch `freya-link/step4-follow`. The switch (`freyaTo
 on is its own PR. Design source: health `runbooks/freya-phone-watch-interaction-REVIEW.md` §4.1–§4.3, and PROTOCOL §8
 as built in steps 2–3c.
 
+**Switch PR (Dec 31):** the switch is **on**. Mateus chose the internal TestFlight build for the device test, at the
+gym on Jan 4 (the device list below was written for a local build). Workouts started on the Watch stay as they are;
+the iPhone following them is step 5.
+
 Revision 2 took in the review of revision 1 (`383d1ace`). Revision 3 takes in the nine edits from the review of
 revision 2 (`add149dc`), the seq-less swipe, the owner on each command and three more device checks. The tables at the
 end map each review point to where it landed.
@@ -27,7 +31,7 @@ rate and the phone's start time.
   exists only as a command.
 - Watch alone and Phone alone stay as they are today.
 - No mirroring (rank 16), no hiding of the phone's forwarded rest notification before T1 passes, no phone chip UI
-  (it belongs to the switch PR).
+  (it belongs to the switch PR: built there as the watch icon in gym mode's top bar, PROTOCOL.md "Replies").
 
 ## When the phone leads
 The phone leads once gym mode is **past its start page or has a set done** (`freyaLinkLeads`, read from gym state

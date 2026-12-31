@@ -32,8 +32,11 @@ import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/features/routines/widgets/gym_mode/elapsed_time.dart';
 import 'package:wger/features/routines/widgets/gym_mode/workout_menu.dart';
 import 'package:wger/lamaral/gym_ui/strings.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 import 'package:wger/lamaral/gym_ui/toast.dart';
+import 'package:wger/lamaral/watch/link_state.dart';
+import 'package:wger/lamaral/watch/strings.dart' show watchFollowing, watchSessionOpen;
 
 import 'freya_end_page.dart';
 import 'freya_log_page.dart';
@@ -122,9 +125,24 @@ class _FreyaGymTopBarState extends ConsumerState<FreyaGymTopBar> {
     final gymState = ref.watch(gymStateProvider);
     final elapsed = clock.now().difference(gymState.workoutStart);
     final shown = elapsed.isNegative ? Duration.zero : elapsed;
+    // The watch link: following, or running its own workout; nothing otherwise (no link, starting, Phone alone).
+    final pt = FreyaTexts.of(context).pt;
+    final c = FreyaColors.of(context);
+    final (status, statusColor, statusLabel) = switch (ref.watch(freyaLinkStateProvider)) {
+      FreyaLinkState.following => (Icons.watch_rounded, c.accentBright, watchFollowing(pt)),
+      FreyaLinkState.watchBusy => (
+        Icons.watch_off_outlined,
+        c.secondaryLabel,
+        watchSessionOpen(pt),
+      ),
+      _ => (null, null, null),
+    };
     final bar = FreyaTopBar(
       elapsed: gymState.showWorkoutDuration ? ElapsedWorkoutTimer.format(shown) : null,
       elapsedLabel: FreyaTexts.of(context).elapsed(shown.inMinutes),
+      status: status,
+      statusColor: statusColor,
+      statusLabel: statusLabel,
       actions: [
         FreyaSquareButton(
           icon: Icons.more_horiz_rounded,

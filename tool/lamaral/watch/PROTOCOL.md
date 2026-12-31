@@ -276,9 +276,10 @@ gives what `restsAfter` gave before.
   carries the routine day). A late set is dated when the phone held it: `cmd` carries no time of its own. A held
   payload that can't be read is shown with only Descartar; a late `log` of another account's plan isn't held.
 
-**Gym mode drives the watch** (Together, step 3b; `lib/lamaral/watch/gym_link.dart`). **Off** (`freyaTogetherProvider`
-is false) until the device test of step 4 passes; the watch's follow mode (below) is built and waits for it. One switch gates all of it (start, `live`, `end`, the
-context keys and the chip), so with it off gym mode never reaches the watch; at launch with it off, `freya_live` and
+**Gym mode drives the watch** (Together, step 3b; `lib/lamaral/watch/gym_link.dart`). **On** (`freyaTogetherProvider`
+is true) since the switch PR: Mateus, Dec 31, for the internal TestFlight build tested at the gym on Jan 4. One switch
+gates all of it (start, `live`, `end`, the context keys and the top bar's watch status), so turned off gym mode never
+reaches the watch; at launch with it off, `freya_live` and
 `freya_end` are taken out of the context (a context that would not change is never sent).
 - **Start:** gym mode shown and initialized, iOS, opted in, signed in, and the phone **leads** (`freyaLinkLeads`,
   step 4): its page is past the start page, or a set is done. That covers Começar treino, the Dashboard, Continuar, a
@@ -300,7 +301,10 @@ context keys and the chip), so with it off gym mode never reaches the watch; at 
   logged or planned values; `rest` the stored rest (`total` capped to 3600); `paused` false (gym mode has no pause);
   `phase` `endPrompt` on the session page; `lastSeq` the handler's; `unsent` 0.
 - **Replies:** a `live` of this session → following ("Relógio acompanhando"); of another session → the watch runs its
-  own workout ("Treino em andamento no relógio") and the phone stops sending; `idle` or no reply → sent again.
+  own workout ("Treino em andamento no relógio") and the phone stops sending; `idle` or no reply → sent again. Gym
+  mode's top bar shows it on the set and rest pages: a watch icon after the workout's time inside its chip (crimson
+  while following, grey with a stroke while the watch runs its own), its words read by VoiceOver after the time and
+  shown on a long press (`FreyaGymTopBar`, the link's state in `link_state.dart`); nothing for Phone alone.
 - **Watch → phone:** `status` and Together `cmd` (by message, or queued and drained on `commandsChanged` and at the
   start) are answered with this session's `live`; another session's `cmd` goes to Revisar. A watch `log` marks the
   page done with that row, dated by its `at`, and gym mode moves on when it shows that set; `skipRest` /
