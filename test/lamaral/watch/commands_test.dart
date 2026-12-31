@@ -1203,14 +1203,22 @@ void main() {
         queue('200-b.json', '{"v":2,"kind":"cmd"}');
         queue('250-x.json', encodeWatchLink(const WatchLinkStatus()));
         final routed = <int>[];
+        final done = <int>[];
         expect(
-          await drainQueuedWatchCommands(paths, (c) async {
-            routed.add(c.seq!);
-            return true;
-          }),
+          await drainQueuedWatchCommands(
+            paths,
+            (c) async {
+              routed.add(c.seq!);
+              return c.seq == 1;
+            },
+            onDone: (c) => done.add(c.seq!),
+          ),
           2,
         );
         expect(routed, [1, 3]);
+        expect(done, [1], reason: 'only what the route finished is confirmed to the watch (M5)');
+        expect(paths.cmdInbox.listSync().map((e) => e.path.split('/').last), ['300-c.json']);
+        expect(await drainQueuedWatchCommands(paths, (c) async => true), 1);
         expect(paths.cmdInbox.listSync(), isEmpty);
         expect(paths.quarantine.listSync().map((e) => e.path.split('/').last).toSet(), {
           '200-b.json',
@@ -1221,8 +1229,39 @@ void main() {
 
     test('a command the route did not finish (full) stays queued', () async {
       queue('100-a.json', encodeWatchLink(_log(1, '102:1')));
-      expect(await drainQueuedWatchCommands(paths, (c) async => false), 1);
+      final done = <int>[];
+      expect(
+        await drainQueuedWatchCommands(paths, (c) async => false, onDone: (c) => done.add(c.seq!)),
+        1,
+      );
       expect(paths.cmdInbox.listSync(), hasLength(1));
+      expect(done, isEmpty, reason: 'not confirmed: the watch keeps it');
+    });
+
+    test('acks (M5): one per account and session, each seq once, at most 500 seqs each', () {
+      const other = '0193f1a2-7b00-7c3d-8e4f-00000000000b';
+      final acks = watchLinkAcksFor([
+        _log(2, '102:1'),
+        _log(1, '102:1'),
+        _log(2, '102:1'),
+        _log(1, '102:1', session: other),
+        _log(5, '102:1', owner: '9@aaaaaaaa'),
+        const WatchLinkCommand.select(owner: _owner, sessionId: _sid, setKey: '102:1'),
+        for (var i = 10; i < 512; i++) _log(i, '102:1'),
+      ]);
+      String key(WatchLinkAck a) => '${a.owner} ${a.sessionId}';
+      expect(acks.map(key).toList(), [
+        '$_owner $_sid',
+        '$_owner $_sid',
+        '$_owner $other',
+        '9@aaaaaaaa $_sid',
+      ]);
+      expect(acks[0].seqs, [1, 2, for (var i = 10; i < 508; i++) i]);
+      expect(acks[0].seqs, hasLength(watchLinkAckMaxSeqs));
+      expect(acks[1].seqs, [508, 509, 510, 511]);
+      expect(acks[2].seqs, [1]);
+      expect(acks[3].seqs, [5]);
+      expect(watchLinkAcksFor([]), isEmpty);
     });
 
     test('the logout wipe deletes queued commands too', () async {

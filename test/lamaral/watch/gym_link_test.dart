@@ -1379,6 +1379,22 @@ void main() {
         await c.read(freyaGymLinkProvider).drain();
         expect(File('${paths.commands.path}/end-$id.json').existsSync(), isTrue);
         expect(await ledger.heldCommands(_owner), isEmpty, reason: 'not in Revisar');
+        expect(
+          [
+            for (final (m, a) in sent)
+              if (m == 'transferLinkAck') jsonDecode(a! as String),
+          ],
+          [
+            {
+              'v': 2,
+              'kind': 'ack',
+              'owner': _owner,
+              'sessionId': id,
+              'seqs': [1],
+            },
+          ],
+          reason: 'kept on the phone: confirmed to the watch, which then lets it go (M5)',
+        );
         startGym(c);
         await until(() => !c.read(gymStateProvider).isInitialized);
         expect((await sessionRow()).datetimeEnd?.isAtSameMomentAs(tap), isTrue);

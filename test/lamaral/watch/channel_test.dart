@@ -147,7 +147,7 @@ void main() {
   });
 
   group('Together backups (PROTOCOL §8)', () {
-    test('updateLinkContext and transferEnd reach native with their payloads', () async {
+    test('the backups and the ack (M5) reach native with their payloads', () async {
       final sent = <Object?>[];
       messenger.setMockMethodCallHandler(channel, (call) async {
         sent
@@ -159,6 +159,7 @@ void main() {
       expect(await c.updateLinkContext(live: '{"live"}'), isTrue);
       expect(await c.updateLinkContext(end: '{"end"}'), isTrue);
       expect(await c.transferEnd('{"end"}'), isTrue);
+      expect(await c.transferLinkAck('{"ack"}'), isTrue);
       expect(sent, [
         'updateLinkContext',
         {'live': '{"live"}', 'end': null},
@@ -166,6 +167,8 @@ void main() {
         {'live': null, 'end': '{"end"}'},
         'transferEnd',
         '{"end"}',
+        'transferLinkAck',
+        '{"ack"}',
       ]);
     });
 
@@ -177,9 +180,11 @@ void main() {
       final c = FreyaWatchChannel();
       expect(await c.updateLinkContext(live: 'x'), isFalse);
       expect(await c.transferEnd('x'), isFalse);
+      expect(await c.transferLinkAck('x'), isFalse);
       messenger.setMockMethodCallHandler(channel, null);
       expect(await c.updateLinkContext(live: 'x'), isFalse);
       expect(await c.transferEnd('x'), isFalse);
+      expect(await c.transferLinkAck('x'), isFalse);
     });
   });
 }

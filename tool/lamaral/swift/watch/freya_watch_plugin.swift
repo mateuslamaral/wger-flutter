@@ -138,6 +138,11 @@ final class FreyaWatchBridge: NSObject, WCSessionDelegate {
     WCSession.default.transferUserInfo(["freya_end": json])
   }
 
+  /// Queued commands handled here (switch review M5), under their own key: an older watch ignores it.
+  func transferLinkAck(_ json: String) {
+    WCSession.default.transferUserInfo(["freya_ack": json])
+  }
+
   func transferAck(_ json: String) {
     WCSession.default.transferUserInfo(["freya": json])
   }
@@ -247,6 +252,12 @@ final class FreyaWatchPlugin: NSObject, FlutterPlugin {
         return result(FlutterError(code: "BAD_ARGS", message: "json string expected", details: nil))
       }
       bridge.transferEnd(json)
+      result(nil)
+    case "transferLinkAck":
+      guard let json = call.arguments as? String else {
+        return result(FlutterError(code: "BAD_ARGS", message: "json string expected", details: nil))
+      }
+      bridge.transferLinkAck(json)
       result(nil)
     case "startWatchApp":
       // `{"led": true}` from gym mode; no arguments (the settings tile, older callers) is not led.

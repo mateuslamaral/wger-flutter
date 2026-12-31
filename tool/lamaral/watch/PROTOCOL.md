@@ -135,6 +135,7 @@ activated by hook H8 before the engine starts). Dart = `lib/lamaral/watch/channe
     `freya_end` (null removes one) and keeps `freya` (`FreyaWatchContext.with`, host-tested in `inbox_test.swift`).
   - `transferEnd` (arg: String json, kind end) → null; `transferUserInfo(["freya_end": json])`.
   - `transferAck` (arg: String json, kind ack) → null.
+  - `transferLinkAck` (arg: String json, a link ack) → null; `transferUserInfo(["freya_ack": json])` (switch review M5).
   - `watchQueue` → the watch's `freya_queue` string or null (none, or WC not activated within 1 s); Dart parses it
     strictly (`parseWatchQueueReport`).
   - `watchFollows` → true only when the watch's context holds `freya_follow` = `"1"`; false for an older watch app,
@@ -168,7 +169,13 @@ and the events stay `"v": 1`.
 
 **Wire.** `sendMessage` and its reply: one string under `freya` (`["freya": "<json>"]`). Context backup (Together):
 `freya_live`, `freya_end` next to the copy's `freya`, all three sent together. Queued commands (Together):
-`transferUserInfo(["freya_cmd": "<json>"])`. Each string ≤ 16 KiB.
+`transferUserInfo(["freya_cmd": "<json>"])`. The phone's ack of queued commands it handled (switch review M5):
+`transferUserInfo(["freya_ack": "<json>"])`, its own key, so an older watch ignores it. Each string ≤ 16 KiB.
+
+```
+ack    { "v": 2, "kind": "ack", "owner": "7@3f2a9c1e", "sessionId": "<uuid>", "seqs": [<int 1–1000000>, …] }
+         1–500 distinct seqs, whole numbers; one per account and workout, at most 500 seqs each
+```
 
 ```
 live   { "v": 2, "kind": "live", "owner": "7@3f2a9c1e", "sessionId": "<uuid>", "routineId": 3, "dayId": 11,
@@ -365,8 +372,11 @@ reason, is `tool/lamaral/watch/FOLLOW-PLAN.md` (revision 3).
 - **Commands:** `log`, `skipRest`, `addRest` and `end` are sent by message and queued (`freya_cmd`) with the next seq
   (above the highest sent, the phone's `lastSeq`, the outbox, the ones WatchConnectivity holds and the highest this
   watch ever sent in that session, kept 2 days). They wait until a
-  `live` covers them; a closed session's are cleared as each queued transfer finishes. They count in `unsent` and in
-  the Desligar check. Waiting more than 24 h without a transfer, they are queued again. `select` is sent only while
+  `live` covers them; a closed session's wait for the phone's `ack` naming their seq. A finished transfer is not
+  enough: WatchConnectivity calls it delivered even when the phone failed to store it (switch review M5). The phone
+  acks each queued command once its drain has handled it (applied, held in Revisar, or already had); a delivered one
+  no ack named is queued again every 24 h and given up 7 days after it was first queued. They count in `unsent` and
+  in the Desligar check. Waiting more than 24 h without a transfer, they are queued again. `select` is sent only while
   reachable, without a seq. Registrar hides while the phone shows no set.
 - **End:** the phone's `end` (the followed id only) or the 60 min timeout put the
   session in `ending` until HealthKit saved or discarded it; nothing else saves meanwhile, and a led start waits its
