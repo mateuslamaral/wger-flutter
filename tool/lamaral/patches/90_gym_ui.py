@@ -458,3 +458,19 @@ insert_before(STATE, "  void clear() {\n    _logger.fine('Clearing state');\n",
               "    }\n"
               "  }\n\n",
               'lamaral:gym_ui:targets-state')
+
+# --- toasts above the pages' buttons -----------------------------------------------------------------------------------
+SCREEN = 'lib/features/routines/screens/gym_mode.dart'
+TOAST = "import 'package:wger/lamaral/gym_ui/toast.dart'; // lamaral:gym_ui:%s\n"
+insert_after(SCREEN, "import 'package:wger/features/routines/widgets/gym_mode/gym_mode.dart';\n",
+             TOAST % 'toast-import', 'lamaral:gym_ui:toast-import')
+replace(SCREEN, "    return Scaffold(\n",
+        "    // lamaral:gym_ui:toast one place for every toast (lib/lamaral/gym_ui/toast.dart)\n"
+        "    return FreyaGymScaffold(\n",
+        'lamaral:gym_ui:toast')
+# The overview page's only buttons are the footer's
+OVERVIEW = 'lib/features/routines/widgets/gym_mode/exercise_overview.dart'
+insert_after(OVERVIEW, "import 'package:wger/features/routines/widgets/gym_mode/navigation.dart';\n",
+             TOAST % 'overview-toast-import', 'lamaral:gym_ui:overview-toast-import')
+insert_before(OVERVIEW, "        NavigationFooter(_controller),\n",
+              "        const FreyaToastFloor(), // lamaral:gym_ui:overview-toast\n", 'lamaral:gym_ui:overview-toast')

@@ -1,0 +1,229 @@
+/*
+ * This file is part of wger Workout Manager <https://github.com/wger-project>.
+ * Copyright (c) 2026 wger Team
+ *
+ * wger Workout Manager is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+// Freya (lamaral fork) — see tool/lamaral and health runbooks/freya-direction-A-PLAN.md
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+import 'package:wger/core/snackbar.dart';
+import 'package:wger/features/routines/providers/gym_state_notifier.dart';
+import 'package:wger/features/routines/widgets/gym_mode/exercise_overview.dart';
+import 'package:wger/features/routines/widgets/gym_mode/gym_mode.dart';
+import 'package:wger/l10n/generated/app_localizations.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
+import 'package:wger/lamaral/gym_ui/toast.dart';
+import 'package:wger/lamaral/watch/gym_link.dart';
+
+import '../../helpers/fake_connectivity.dart';
+import '../../helpers/pump_app.dart';
+import 'progression/gym_harness.dart';
+import 'progression/harness.dart';
+
+/// Under the clock, the menu and the close button.
+const _headerBottom = 119.0;
+
+void main() {
+  installFakeConnectivity();
+  setUpAll(loadRealFonts);
+  setUp(
+    () => SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty(),
+  );
+
+  FakeWger straight() => FakeWger([
+    entryJson(exercise: 5, weight: 60, reps: 8, sets: 4, rest: 90),
+    entryJson(id: 2, slot: 2, exercise: 6, weight: 40, reps: 10, sets: 4, rest: 90),
+  ]);
+  FakeWger superset() => FakeWger([
+    entryJson(exercise: 4, weight: 40, reps: 8, sets: 3),
+    entryJson(id: 2, slot: 1, exercise: 7, weight: 40, reps: 10, sets: 3, rest: 90),
+  ])..supersets = {1};
+
+  BuildContext page(WidgetTester t) => t.element(find.byType(GymMode));
+
+  Rect toast(WidgetTester t) => t.getRect(
+    find.descendant(of: find.byType(SnackBar), matching: find.byType(Material)).first,
+  );
+
+  final pageButtons = find.byWidgetPredicate(
+    (w) =>
+        w is FreyaPrimaryButton ||
+        w is FreyaSecondaryButton ||
+        w is FreyaSquareButton ||
+        w is IconButton,
+  );
+
+  /// The toast on screen covers no button of the page and nothing of its header.
+  void expectClear(WidgetTester t, String where) {
+    final box = toast(t);
+    expect(pageButtons, findsWidgets, reason: where);
+    for (final e in pageButtons.evaluate()) {
+      final button = t.getRect(find.byElementPredicate((x) => x == e));
+      expect(box.overlaps(button), isFalse, reason: '$where: ${e.widget} $button under $box');
+    }
+    expect(box.top, greaterThanOrEqualTo(_headerBottom), reason: where);
+  }
+
+  /// Shows a plain toast, then the watch's question with its button, on the page that is open.
+  Future<void> check(GymHarness g, String where) async {
+    final messenger = ScaffoldMessenger.of(page(g.t));
+    final l = AppLocalizations.of(page(g.t));
+    for (final show in [
+      () => showSnackbar(page(g.t), l.errorCouldNotConnectToServer),
+      () => freyaAskEndHere(messenger, pt: l.localeName.startsWith('pt'), onEnd: () {}),
+    ]) {
+      show();
+      await g.settle();
+      expectClear(g.t, where);
+      messenger.removeCurrentSnackBar();
+      await g.settle();
+    }
+  }
+
+  for (final (name, size, scale, locale) in [
+    ('PT', const Size(393, 852), 1.0, const Locale('pt', 'BR')),
+    ('EN on a small iPhone', const Size(375, 667), 1.0, const Locale('en')),
+    ('PT with 200 % text', const Size(393, 852), 2.0, const Locale('pt', 'BR')),
+    ('EN with the largest text', const Size(393, 852), 3.1, const Locale('en')),
+  ]) {
+    testGym('No toast covers a button of a gym page ($name)', (t) async {
+      final g = await GymHarness.open(t, straight(), size: size, textScale: scale, locale: locale);
+      final gym = g.h.container.read(gymStateProvider.notifier);
+      await check(g, 'set');
+      await g.log(8, 62.5);
+      await check(g, 'rest');
+      gymNow = gymNow.add(const Duration(seconds: 120));
+      await t.pump(const Duration(seconds: 2));
+      await check(g, 'rest over');
+      gym.setCurrentPage(1);
+      await g.settle();
+      await check(g, 'done set');
+      gym.setCurrentPage(0);
+      await g.settle();
+      await check(g, 'start');
+      gym.goTo(g.state.pageIndexOf('session')!);
+      await g.settle();
+      await check(g, 'end');
+      await g.close();
+    });
+
+    testGym('No toast covers a button of a superset page ($name)', (t) async {
+      final g = await GymHarness.open(t, superset(), size: size, textScale: scale, locale: locale);
+      await check(g, 'set');
+      await g.log(8, 42.5);
+      await check(g, 'second exercise');
+      await g.log(10, 45);
+      await check(g, 'rest');
+      await g.close();
+    });
+  }
+
+  testGym("The page's button and the toast's own button both take a tap", (t) async {
+    final g = await GymHarness.open(t, straight());
+    var ended = 0;
+    freyaAskEndHere(ScaffoldMessenger.of(page(t)), pt: true, onEnd: () => ended++);
+    await g.settle();
+    await t.tap(find.byTooltip('Próximo'));
+    await g.settle();
+    expect(g.state.currentPage, 2);
+    expect(find.byType(SnackBar), findsOneWidget);
+    expectClear(t, 'after the page change');
+
+    await t.tap(find.text('Encerrar'));
+    await g.settle();
+    expect(ended, 1);
+    await g.close();
+  });
+
+  testGym('A corrected set says so above the buttons of the next page', (t) async {
+    final g = await GymHarness.open(t, straight());
+    await g.log(8, 60);
+    g.h.container.read(gymStateProvider.notifier).setCurrentPage(1);
+    await g.settle();
+    await t.tap(find.byKey(const ValueKey('save-log-button')));
+    await g.settle();
+    expect(find.text('Salvo'), findsOneWidget);
+    expectClear(t, 'corrected');
+    await t.pump(const Duration(seconds: 3));
+    await g.settle();
+    await g.close();
+  });
+
+  testGym('With the keyboard open a toast stays above the button and on screen', (t) async {
+    final g = await GymHarness.open(t, straight());
+    t.view.viewInsets = const FakeViewPadding(bottom: 336);
+    await g.settle();
+    await check(g, 'keyboard');
+    t.view.viewInsets = FakeViewPadding.zero;
+    await g.settle();
+    await check(g, 'keyboard gone');
+    await g.close();
+  });
+
+  testGym("A toast leaves the arrows of an exercise's own page free", (t) async {
+    final g = await GymHarness.open(t, straight());
+    g.h.container.read(gymStateProvider.notifier)
+      ..setShowExercisePages(true)
+      ..setCurrentPage(1);
+    await g.settle();
+    expect(find.byType(ExerciseOverview), findsOneWidget);
+    await check(g, 'overview');
+    await g.close();
+  });
+
+  testWidgets('Only the toast stops growing at 200 % text', (t) async {
+    t.platformDispatcher.textScaleFactorTestValue = 3;
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    await pumpApp(t, const FreyaGymScaffold(body: Text('page')), size: const Size(393, 852));
+    showSnackbar(t.element(find.text('page')), 'toast');
+    await t.pumpAndSettle();
+    double scale(String s) => MediaQuery.textScalerOf(t.element(find.text(s))).scale(10);
+    expect(scale('page'), 30);
+    expect(scale('toast'), 20);
+  });
+
+  testWidgets('A toast follows the mark, and goes to the bottom without one', (t) async {
+    Widget app(double? height) => testApp(
+      FreyaGymScaffold(
+        body: Column(
+          children: [
+            const Expanded(child: Text('page')),
+            if (height != null) FreyaToastFloor(child: SizedBox(height: height)),
+          ],
+        ),
+      ),
+    );
+    setTestViewSize(t, const Size(393, 852));
+    await t.pumpWidget(app(100));
+    await t.pumpAndSettle();
+    showSnackbar(t.element(find.text('page')), 'toast');
+    await t.pumpAndSettle();
+    expect(toast(t).bottom, 852 - 100 - 4);
+
+    await t.pumpWidget(app(200));
+    await t.pump();
+    await t.pump();
+    expect(toast(t).bottom, 852 - 200 - 4);
+
+    await t.pumpWidget(app(null));
+    await t.pump();
+    await t.pump();
+    expect(toast(t).bottom, 852 - 10);
+  });
+}

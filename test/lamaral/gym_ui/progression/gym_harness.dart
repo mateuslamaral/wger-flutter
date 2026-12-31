@@ -103,6 +103,8 @@ class GymHarness {
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = size;
     t.view.padding = const FakeViewPadding(top: 59, bottom: 34);
+    // A Scaffold places its toasts by this one
+    t.view.viewPadding = const FakeViewPadding(top: 59, bottom: 34);
     addTearDown(t.view.reset);
     final gym = GymHarness._(t, server).._locale = locale;
     await SharedPreferencesAsync().setBool(PREFS_SHOW_EXERCISES, false);
