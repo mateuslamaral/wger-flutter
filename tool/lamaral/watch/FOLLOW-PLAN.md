@@ -501,7 +501,9 @@ always syncing and on the same exercise and on the same rep", "end in one, it sy
 | (third review) A second switch while a part is held or saved | It waits (`partSaving`, `heldPart`); a later `live` brings it again. A relaunch mid-save: the session back → held and asked; gone → never saved again |
 | (third review) No session at the switch: the old start fell back to its end | The switch carries the old part's `healthStart` |
 
-### Same set, same values (part 2: its own PR, after #28 is merged)
+### Same set, same values (part 2: built in its own PR after #28; the wire in PROTOCOL.md §8)
+As built: the unit travels as the copy's `weightUnitId` (`Values.weightUnit`), which covers kg, lb and the other
+wger units (plates); a watch edit's base is one `base` object in `cmd`.
 What doesn't hold today, as the review found:
 - `live.draft` sends the plan's numbers (`Log.fromSetConfigData`), not the phone form's: with "keep last values" on
   they differ before any edit. RIR changes on the form don't notify. No unit (kg/lb) travels with the numbers.

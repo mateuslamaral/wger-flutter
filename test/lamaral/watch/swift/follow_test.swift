@@ -12,11 +12,23 @@ func at(_ seconds: TimeInterval) -> Date { t0.addingTimeInterval(seconds) }
 
 func live(_ sid: String = sidA, sentAt: Date = t0, setKey: String? = "101:1", done: [String] = [], lastSeq: Int = 0,
           rest: LinkRest? = nil, dayId: Int = 11, owner o: String = owner, phase: LinkPhase = .active,
-          exercise: String? = "Supino reto", start: Date = at(-600), draft: LinkValues? = nil) -> LinkLive {
+          exercise: String? = "Supino reto", start: Date = at(-600), draft: LinkValues? = nil,
+          epoch: String? = nil, rev: Int = 0, watchEdit: Int = 0, doneValues: [String: LinkValues] = [:]) -> LinkLive {
   LinkLive(owner: o, sessionId: sid, routineId: 3, dayId: dayId, iteration: 1, setKey: setKey, draft: draft, canLog: true,
            rest: rest, paused: false, phase: phase, done: done, lastSeq: lastSeq, workoutStart: ms(start),
-           sentAt: ms(sentAt), exercise: exercise)
+           sentAt: ms(sentAt), exercise: exercise, draftEpoch: epoch, draftRev: rev, watchEdit: watchEdit,
+           doneValues: doneValues)
 }
+
+let ep1 = "aaaaaaaa", ep2 = "bbbbbbbb"
+func vals(_ r: Double, _ w: Double, _ rir: Double? = nil, unit: Int? = 1) -> LinkValues {
+  LinkValues(reps: r, weight: w, rir: rir, weightUnit: unit)
+}
+func draftOf(_ f: FollowData) -> SetValues {
+  let v = f.current!.view
+  return SessionEngine.draft(v, at: v.index)
+}
+func cmd(_ json: String?) -> NSDictionary { json.map(jsonObject) ?? [:] }
 
 let copy = basicCopy()
 
@@ -244,6 +256,27 @@ struct FollowTests {
       check(f.receive(live(sentAt: at(20)), copy: copy, now: at(20)) == .ignored, "a later live of an ended session")
     }
 
+    run("ended on the phone while the watch was out of reach or asleep: ended when it hears, without a question") {
+      // Out of reach: a set logged here waits, 20 min pass, "Treino no iPhone terminou?" shows.
+      var f = following()
+      let (logJSON, _) = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(60), outstanding: [])!
+      check(f.timeout(now: at(60 + 20 * 60), reachable: false) == .prompt, "no contact: the prompt shows")
+      f.statusUnanswered()
+      // Asleep: the app comes back from its file and then reads the phone's end (context or userInfo).
+      var g = try JSONDecoder().decode(FollowData.self, from: JSONEncoder().encode(f))
+      check(g.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(30 * 60)), now: at(90 * 60))
+              == .finish(save: true, endedAt: at(30 * 60)), "saved as the phone ended it, at its time")
+      check(g.current?.prompt == false, "the question is gone")
+      check(g.timeout(now: at(90 * 60), reachable: false) == FollowTimeout.none, "and never comes back")
+      check(g.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(30 * 60)), now: at(90 * 60)) == .ignored,
+            "the end's second copy: one workout in Health")
+      _ = g.finished(ok: true)
+      check(g.current == nil, "ended")
+      check(g.outbox.map(\.json) == [logJSON], "the set logged meanwhile still goes to the phone (Revisar there)")
+      g.transferFinished(json: logJSON, ok: true)
+      check(g.outbox.isEmpty, "until its transfer finished")
+    }
+
     run("timers: 20 min asks the phone, no answer shows the prompt, 60 min saves at the later of contact and use") {
       var f = following()
       check(f.timeout(now: at(19 * 60), reachable: true) == FollowTimeout.none, "19 min")
@@ -417,6 +450,227 @@ struct FollowTests {
       _ = q.receive(live(sidB, sentAt: at(40), start: at(35)), copy: copy, now: at(41))
       q.recoverPart(hkRecovered: false)
       check(q.heldPart == nil && q.partSaving == nil, "without the session: never saved again")
+    }
+
+    run("part 2: the phone's numbers win over the watch's own last set; without them the watch's last set is used") {
+      var f = following(live(setKey: "102:1"))
+      _ = try f.log(SetValues(reps: 8, weight: 70, rir: nil), now: at(5), outstanding: [])
+      _ = f.receive(live(sentAt: at(10), setKey: "102:2", done: ["102:1"], lastSeq: 1, draft: vals(10, 62.5, 2),
+                         epoch: ep1), copy: copy, now: at(10))
+      check(draftOf(f) == SetValues(reps: 10, weight: 62.5, rir: 2), "the phone's numbers", "\(draftOf(f))")
+      _ = f.receive(live(sentAt: at(15), setKey: "102:2", done: ["102:1"], lastSeq: 1, draft: vals(10, 140, 2, unit: 2),
+                         epoch: ep1), copy: copy, now: at(15))
+      check(f.current!.view.page.weightUnitId == 2, "the phone's unit on a copy's set")
+      let (lj, _) = try f.log(SetValues(reps: 10, weight: 140, rir: 2), now: at(16), outstanding: [])!
+      check((cmd(lj)["values"] as? NSDictionary)?["weightUnit"] as? Int == 2, "logged in the phone's unit")
+      var g = following(live(setKey: "102:1"))
+      _ = try g.log(SetValues(reps: 8, weight: 70, rir: nil), now: at(5), outstanding: [])
+      _ = g.receive(live(sentAt: at(20), setKey: "102:3", done: ["102:1"], lastSeq: 1, epoch: ep1), copy: copy,
+                    now: at(20))
+      check(draftOf(g) == SetValues(reps: 8, weight: 70, rir: 2), "no numbers ever sent: the watch's last set (plan RIR)",
+            "\(draftOf(g))")
+    }
+
+    run("part 2: done sets show the phone's logged values; a set undone on the phone leaves") {
+      var f = following(live(setKey: "102:1"))
+      _ = f.receive(live(sentAt: at(5), setKey: "102:1", done: ["101:1"], doneValues: ["101:1": vals(12, 55, 1)]),
+                    copy: copy, now: at(5))
+      let l = f.current!.view.logs["101:1"]
+      check(l?.repetitions == 12 && l?.weight == 55 && l?.rir == 1, "the phone's values, not the plan's")
+      _ = f.receive(live(sentAt: at(6), setKey: "102:1", done: ["101:1"], doneValues: ["101:1": vals(11, 55, 1)]),
+                    copy: copy, now: at(6))
+      check(f.current!.view.logs["101:1"]?.repetitions == 11, "edited on the phone after it was done")
+      _ = f.receive(live(sentAt: at(8), setKey: "101:1", done: []), copy: copy, now: at(8))
+      check(f.current!.view.logs["101:1"] == nil, "undone on the phone: not done here either")
+    }
+
+    run("part 2: sets of an exercise added on the phone show from the live alone and can be logged") {
+      var f = following(live(setKey: "101:1"))
+      _ = f.receive(live(sentAt: at(5), setKey: "x1:2", done: ["x1:1"], exercise: "Remada curvada",
+                         draft: vals(12, 40, unit: 2), epoch: ep1, doneValues: ["x1:1": vals(12, 40, unit: 2)]),
+                    copy: copy, now: at(5))
+      let v = f.current!.view
+      check(v.pages.contains { $0.key == "x1:1" } && v.page.key == "x1:2", "added pages, on the phone's set")
+      check(v.page.exerciseName == "Remada curvada" && v.page.weightUnitId == 2, "its name and unit")
+      check(v.logs["x1:1"]?.weight == 40, "its done set with the phone's values")
+      let (json, _) = try f.log(SetValues(reps: 12, weight: 40, rir: nil), now: at(6), outstanding: [])!
+      let c = cmd(json)
+      check(c["setKey"] as? String == "x1:2", "logged under its own key")
+      check((c["values"] as? NSDictionary)?["weightUnit"] as? Int == 2, "in its unit")
+    }
+
+    run("part 2: watch edits are sent with their base; a live that includes them, or a phone change, decides") {
+      var f = following(live(setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 1))
+      let j1 = try f.edit(SetValues(reps: 11, weight: 60, rir: nil), now: at(1))
+      let c1 = cmd(j1)
+      check(c1["op"] as? String == "draft" && c1["seq"] is NSNull, "a draft command, no seq")
+      check(c1["base"] as? NSDictionary == ["epoch": ep1, "rev": 1, "edit": 1], "its base", "\(c1)")
+      check(draftOf(f) == SetValues(reps: 11, weight: 60, rir: nil), "shown at once")
+      let c2 = cmd(try f.edit(SetValues(reps: 12, weight: 60, rir: nil), now: at(2)))
+      check((c2["base"] as? NSDictionary)?["edit"] as? Int == 2 && (c2["base"] as? NSDictionary)?["rev"] as? Int == 1,
+            "a fast second turn: the next edit on the same rev")
+      _ = f.receive(live(sentAt: at(3), setKey: "101:1", draft: vals(11, 60), epoch: ep1, rev: 1, watchEdit: 1),
+                    copy: copy, now: at(3))
+      check(draftOf(f).reps == 12, "a live with only the first edit doesn't overwrite the second")
+      _ = f.receive(live(sentAt: at(4), setKey: "101:1", draft: vals(12, 60), epoch: ep1, rev: 1, watchEdit: 2),
+                    copy: copy, now: at(4))
+      check(f.current!.draft!.pending.isEmpty, "included: nothing pending")
+      _ = try f.edit(SetValues(reps: 13, weight: 60, rir: nil), now: at(5))
+      _ = f.receive(live(sentAt: at(6), setKey: "101:1", draft: vals(9, 65), epoch: ep1, rev: 2, watchEdit: 2),
+                    copy: copy, now: at(6))
+      check(draftOf(f) == SetValues(reps: 9, weight: 65, rir: nil) && f.current!.draft!.pending.isEmpty,
+            "a phone change wins; the watch's edit is dropped")
+      _ = try f.edit(SetValues(reps: 14, weight: 65, rir: nil), now: at(7))
+      _ = f.receive(live(sentAt: at(8), setKey: "101:1", draft: vals(9, 65), epoch: ep2, rev: 2, watchEdit: 0),
+                    copy: copy, now: at(8))
+      check(draftOf(f).reps == 9 && f.current!.draft!.pending.isEmpty, "a phone restart (new epoch) wins")
+      let c3 = cmd(try f.edit(SetValues(reps: 15, weight: 65, rir: nil), now: at(9)))
+      check((c3["base"] as? NSDictionary)?["edit"] as? Int == 5, "the counter never goes back", "\(c3)")
+    }
+
+    run("part 2: the edit counter continues from live.watchEdit; edits only for the phone's open set") {
+      var f = following(live(setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 1, watchEdit: 7))
+      let c = cmd(try f.edit(SetValues(reps: 11, weight: 60, rir: nil), now: at(1)))
+      check((c["base"] as? NSDictionary)?["edit"] as? Int == 8, "after a watch restart: above the phone's", "\(c)")
+      var g = following(live(setKey: "101:1", draft: vals(10, 60)))
+      check(try g.edit(SetValues(reps: 11, weight: 60, rir: nil), now: at(1)) == nil, "no phone version: not sent")
+      var h = following(live(setKey: "102:1", done: ["101:1"], draft: vals(10, 60), epoch: ep1))
+      _ = try h.select(index: 0, now: at(1), reachable: true)
+      check(try h.edit(SetValues(reps: 11, weight: 60, rir: nil), now: at(2)) == nil, "a done set: not sent")
+    }
+
+    run("part 2: with the phone on the overview (no draft) an edit isn't sent but waits; an edit it dropped shows no more") {
+      // The phone on the exercise's overview: it names set 101:1 as the next one, without a draft.
+      var f = following(live(setKey: "101:1", epoch: ep1, rev: 1))
+      check(try f.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(1)) == nil, "not sent")
+      check(draftOf(f).weight == 65 && f.current?.draft?.pending.isEmpty == true
+              && f.current?.draft?.waiting?["101:1"]?.weight == 65, "it waits, shown", "\(draftOf(f))")
+      // Edited while the phone showed the set, which went to the overview before the edit came: dropped there.
+      var g = following(live(setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 1))
+      _ = try g.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(1))
+      check(draftOf(g).weight == 65, "shown while the phone takes edits")
+      _ = g.receive(live(sentAt: at(5), setKey: "101:1", epoch: ep1, rev: 1, watchEdit: 0), copy: copy, now: at(5))
+      check(draftOf(g) == SetValues(reps: 10, weight: 60, rir: nil), "the phone's 60 again, not 65", "\(draftOf(g))")
+      check(g.current?.draft?.pending.isEmpty == true, "the edit is gone")
+      g.editUnanswered(key: "101:1")
+      _ = g.reachableAgain()
+      check(try g.resendEdit() == nil, "and never sent again")
+      // Two edits, then dropped: the numbers from before the first.
+      var h = following(live(setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 1))
+      _ = try h.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(1))
+      _ = try h.edit(SetValues(reps: 10, weight: 70, rir: nil), now: at(2))
+      _ = h.receive(live(sentAt: at(5), setKey: "101:1", epoch: ep1, rev: 1, watchEdit: 0), copy: copy, now: at(5))
+      check(draftOf(h).weight == 60, "before the first edit", "\(draftOf(h))")
+      // The phone took the first in (its live says 65), then went to the overview before the second: 65.
+      var i = following(live(setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 1))
+      _ = try i.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(1))
+      _ = i.receive(live(sentAt: at(3), setKey: "101:1", draft: vals(10, 65), epoch: ep1, rev: 1, watchEdit: 1),
+                    copy: copy, now: at(3))
+      _ = try i.edit(SetValues(reps: 10, weight: 70, rir: nil), now: at(4))
+      _ = i.receive(live(sentAt: at(5), setKey: "101:1", epoch: ep1, rev: 1, watchEdit: 1), copy: copy, now: at(5))
+      check(draftOf(i).weight == 65, "the phone's last one", "\(draftOf(i))")
+    }
+
+    run("part 2: Ajustar without the phone's draft asks the phone to the set; the edit waits until it is sent or logged") {
+      // The phone on the exercise's overview (101:1 next, no draft); Ajustar opens on 101:1.
+      var f = following(live(setKey: "101:1", epoch: ep1, rev: 1))
+      let i1 = f.current!.view.pages.firstIndex { $0.key == "101:1" }!
+      let i2 = f.current!.view.pages.firstIndex { $0.key == "102:1" }!
+      check(f.phoneTakesNoEdit(index: i1), "no draft: the phone is asked to go to the set")
+      let sel = cmd(try f.select(index: i1, now: at(1), reachable: true))
+      check(sel["op"] as? String == "select" && sel["setKey"] as? String == "101:1", "select, even for the shown set")
+      _ = try f.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(2))
+      // Going back (Ajustar closed) and a live still without the draft: the edit stays.
+      _ = f.receive(live(sentAt: at(3), setKey: "101:1", epoch: ep1, rev: 1), copy: copy, now: at(3))
+      check(draftOf(f).weight == 65 && f.current?.draft?.waiting?["101:1"] != nil, "kept after going back",
+            "\(draftOf(f))")
+      let used = f.current!.lastUse
+      check(try f.sendWaiting(now: at(3)) == nil && f.current!.lastUse == used,
+            "the phone takes no edit yet: nothing sent, and a live is no use of the watch")
+      // The phone reaches the set first, with its 60: the watch's 65 shows and goes as an edit of that version.
+      _ = f.receive(live(sentAt: at(4), setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 2), copy: copy, now: at(4))
+      check(draftOf(f).weight == 65, "the phone's number doesn't replace it", "\(draftOf(f))")
+      check(!f.phoneTakesNoEdit(index: i1), "the phone has the set's draft now")
+      let c = cmd(try f.sendWaiting(now: at(4)))
+      check(c["op"] as? String == "draft" && (c["values"] as? NSDictionary)?["weight"] as? Double == 65
+              && c["base"] as? NSDictionary == ["epoch": ep1, "rev": 2, "edit": 1], "sent on the phone's version", "\(c)")
+      check(f.current?.draft?.waiting?["101:1"] == nil && f.current?.draft?.pending["101:1"]?.before == vals(10, 60),
+            "pending now, the phone's 60 before it")
+      check(try f.sendWaiting(now: at(4)) == nil, "sent once")
+      _ = f.receive(live(sentAt: at(5), setKey: "101:1", draft: vals(10, 65), epoch: ep1, rev: 2, watchEdit: 1),
+                    copy: copy, now: at(5))
+      check(draftOf(f).weight == 65 && f.current?.draft?.pending.isEmpty == true, "the phone took it in")
+
+      // The watch moves on to the next set before the phone reached 101:1: the edit stays with 101:1, never 102:1's.
+      var g = following(live(setKey: "101:1", epoch: ep1, rev: 1))
+      _ = try g.select(index: i1, now: at(1), reachable: true)
+      _ = try g.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(2))
+      _ = try g.select(index: i2, now: at(3), reachable: true)
+      _ = g.receive(live(sentAt: at(4), setKey: "102:1", draft: vals(8, 50), epoch: ep1, rev: 3), copy: copy, now: at(4))
+      check(try g.sendWaiting(now: at(4)) == nil && draftOf(g).weight == 50, "102:1 keeps the phone's numbers")
+      check(SessionEngine.draft(g.current!.view, at: i1).weight == 65, "101:1 still shows the edit")
+      _ = try g.select(index: i1, now: at(5), reachable: true)
+      _ = g.receive(live(sentAt: at(6), setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 4), copy: copy, now: at(6))
+      let back = cmd(try g.sendWaiting(now: at(6)))
+      check((back["values"] as? NSDictionary)?["weight"] as? Double == 65 && back["setKey"] as? String == "101:1",
+            "back on 101:1 with the phone there: sent", "\(back)")
+
+      // Logged on the watch: the log carries the values, nothing waits.
+      var h = following(live(setKey: "101:1", epoch: ep1, rev: 1))
+      _ = try h.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(1))
+      _ = try h.log(SetValues(reps: 10, weight: 65, rir: nil), now: at(2), outstanding: [])
+      check(h.current?.draft?.waiting?.isEmpty == true, "logged here: gone")
+      // Logged on the phone: gone too, and never sent.
+      var k = following(live(setKey: "101:1", epoch: ep1, rev: 1))
+      _ = try k.edit(SetValues(reps: 10, weight: 65, rir: nil), now: at(1))
+      _ = k.receive(live(sentAt: at(2), setKey: "102:1", done: ["101:1"], draft: vals(8, 50), epoch: ep1, rev: 2,
+                         doneValues: ["101:1": vals(10, 60)]), copy: copy, now: at(2))
+      check(k.current?.draft?.waiting?.isEmpty == true, "logged on the phone: gone")
+      check(k.current!.view.logs["101:1"]?.weight == 60, "the phone's logged 60 stands")
+    }
+
+    run("part 2: an edit without a reply is asked again with status and sent once more only on the same version") {
+      var f = following(live(setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 1))
+      let j = try f.edit(SetValues(reps: 11, weight: 60, rir: nil), now: at(1))!
+      f.editUnanswered(key: "101:1")
+      check(f.reachableAgain(), "reachable again: ask status")
+      _ = f.receive(live(sentAt: at(5), setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 1, watchEdit: 0),
+                    copy: copy, now: at(5))
+      check(try f.resendEdit() == j, "same version: the newest edit again")
+      check(try f.resendEdit() == nil, "only once")
+      f.editUnanswered(key: "101:1")
+      _ = f.reachableAgain()
+      _ = f.receive(live(sentAt: at(6), setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 1, watchEdit: 0),
+                    copy: copy, now: at(6))
+      check(try f.resendEdit() == nil, "a second failure after the resend: not sent again")
+      var g = following(live(setKey: "101:1", draft: vals(10, 60), epoch: ep1, rev: 1))
+      _ = try g.edit(SetValues(reps: 11, weight: 60, rir: nil), now: at(1))
+      g.editUnanswered(key: "101:1")
+      _ = g.receive(live(sentAt: at(5), setKey: "101:1", draft: vals(9, 60), epoch: ep1, rev: 2), copy: copy, now: at(5))
+      check(try g.resendEdit() == nil && draftOf(g).reps == 9, "the phone changed it meanwhile: its values win")
+    }
+
+    run("part 2: a swipe out of reach asks status when the phone is back, once") {
+      var f = following(live(setKey: "101:1"))
+      check(try f.select(index: 2, now: at(1), reachable: false) == nil, "not sent")
+      check(f.reachableAgain(), "asks status")
+      check(!f.reachableAgain(), "once")
+      f.sendFailed()
+      check(f.reachableAgain(), "a failed send asks too")
+    }
+
+    run("part 2: a switch that waits behind a held part gets idle, not the old session's live") {
+      var f = following()
+      _ = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(30), outstanding: [])
+      check(!f.switchWaits(live(sidB, sentAt: at(40))), "nothing held: the switch goes on")
+      _ = f.receive(live(sidB, sentAt: at(40), start: at(35)), copy: copy, now: at(41))
+      let sidC = "0193f1a2-7b00-7c3d-8e4f-00000000000c"
+      check(f.switchWaits(live(sidC, sentAt: at(50))), "the old part is being saved: idle")
+      check(!f.switchWaits(live(sidB, sentAt: at(50))), "the current session's own live: the follow's live")
+      _ = f.partSaveFailed(start: at(-600), endedAt: at(30), nextStart: at(35), denied: false)
+      check(f.switchWaits(live(sidC, sentAt: at(60))), "held: idle")
+      f.partSaved()
+      check(!f.switchWaits(live(sidC, sentAt: at(70))), "answered: the switch goes on")
     }
 
     run("a wipe while waiting ends the led start's session; a led start during the summary waits its turn") {

@@ -20,6 +20,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+import 'package:wger/features/routines/providers/gym_log_notifier.dart';
 import 'package:wger/lamaral/lamaral.dart';
 
 import '../../helpers/fake_connectivity.dart';
@@ -72,6 +73,29 @@ void main() {
       expect(saved(g), [('log1', 8, 60), ('log2', 9, 60)]);
       expect(g.logs.map((l) => l.exerciseId), everyElement(5));
       await t.pump(const Duration(seconds: 3));
+      await g.close();
+    });
+  }, skip: !FreyaFeatures.gymUi);
+
+  // The watch link listens to the form (gymLogProvider): a change of RIR alone has to reach it like reps and weight.
+  group('RIR', () {
+    testGym("set, changed and cleared on the form, it goes through gym mode's form state", (
+      t,
+    ) async {
+      final g = await GymHarness.open(t, FakeWger([entryJson(exercise: 5, weight: 60, reps: 8)]));
+      final seen = <num?>[];
+      final sub = g.h.container.listen(gymLogProvider, (_, l) => seen.add(l?.rir));
+      addTearDown(sub.close);
+      await g.tap('Repetições em reserva'); // the plan has no RIR: open it
+      await g.tap('2 repetições em reserva');
+      expect(g.draft.rir, 2);
+      expect(seen, [2]);
+      await g.tap('Mais meia repetição em reserva');
+      expect(g.draft.rir, 2.5);
+      expect(seen, [2, 2.5]);
+      await g.tap('2 repetições em reserva'); // the chip that is on: cleared
+      expect(g.draft.rir, isNull);
+      expect(seen, [2, 2.5, null]);
       await g.close();
     });
   }, skip: !FreyaFeatures.gymUi);

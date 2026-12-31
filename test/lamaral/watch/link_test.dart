@@ -51,7 +51,7 @@ void main() {
     'number forms: ids, seq and times are whole JSON integers on both sides (fixtures/link_number_forms.json)',
     () {
       final cases = (_json('link_number_forms')! as List).cast<Map<String, Object?>>();
-      expect(cases, hasLength(16));
+      expect(cases, hasLength(22));
       for (final c in cases) {
         final src = _fixture(c['fixture']! as String);
         final from = c['from']! as String;
@@ -69,13 +69,26 @@ void main() {
       expect(l.sessionId, _sid);
       expect((l.routineId, l.dayId, l.iteration), (3, 11, 2));
       expect(l.setKey, '102:2');
-      expect(l.draft, const WatchLinkValues(reps: 10, weight: 62.5, rir: 2));
+      expect(l.draft, const WatchLinkValues(reps: 10, weight: 62.5, rir: 2, weightUnit: 1));
       expect(l.canLog, isTrue);
       expect(l.rest, const WatchLinkRest(endsAt: 1797509250123, total: 90));
       expect(l.paused, isFalse);
       expect(l.phase, WatchLinkPhase.active);
       expect(l.done, ['101:1', '102:1']);
       expect(l.lastSeq, 4);
+      expect((l.draftEpoch, l.draftRev, l.watchEdit), ('9f3c2a1b7d4e6f80', 3, 2));
+      expect(l.doneValues, {
+        '101:1': const WatchLinkValues(reps: 10, weight: 60, rir: 2, weightUnit: 1),
+        '102:1': const WatchLinkValues(reps: 9, weight: 62.5, rir: 1.5, weightUnit: 1),
+      });
+    });
+
+    test('live of a set in an exercise added on the phone (x<id>:<n>)', () {
+      final l = _ok<WatchLinkLive>('link_live_added');
+      expect(l.setKey, 'x1:2');
+      expect(l.done.last, 'x1:1');
+      expect(l.doneValues.keys, ['x1:1']);
+      expect(l.draft?.weightUnit, 2);
     });
 
     test('live of an ended workout', () {
@@ -95,12 +108,28 @@ void main() {
     test('the Together commands', () {
       final log = _ok<WatchLinkCommand>('link_cmd_log');
       expect((log.op, log.sessionId, log.seq, log.setKey), (WatchLinkOp.log, _sid, 5, '102:2'));
-      expect(log.values, const WatchLinkValues(reps: 10, weight: 62.5, rir: null));
-      expect((log.rest, log.paused, log.saveToHealth), (null, null, null));
+      expect(log.values, const WatchLinkValues(reps: 10, weight: 62.5, rir: null, weightUnit: 1));
+      expect((log.rest, log.paused, log.saveToHealth, log.base), (null, null, null, null));
       expect(_ok<WatchLinkCommand>('link_cmd_skip_rest').rest, 1797509250123);
       expect(_ok<WatchLinkCommand>('link_cmd_add_rest').op, WatchLinkOp.addRest);
       expect(_ok<WatchLinkCommand>('link_cmd_select').setKey, '103:1');
       expect(_ok<WatchLinkCommand>('link_cmd_pause').paused, isTrue);
+    });
+
+    test("the watch's edit (cmd draft): no seq, its values with the unit, and its base", () {
+      final d = _ok<WatchLinkCommand>('link_cmd_draft');
+      expect((d.op, d.seq, d.setKey), (WatchLinkOp.draft, null, '102:2'));
+      expect(d.values, const WatchLinkValues(reps: 11, weight: 65, rir: 2, weightUnit: 2));
+      expect(d.base, const WatchLinkDraftBase(epoch: '9f3c2a1b7d4e6f80', rev: 3, edit: 4));
+      expect((d.rest, d.paused, d.saveToHealth, d.at), (null, null, null, null));
+      const built = WatchLinkCommand.draft(
+        owner: '7@3f2a9c1e',
+        sessionId: _sid,
+        setKey: '102:2',
+        values: WatchLinkValues(reps: 11, weight: 65, rir: 2, weightUnit: 2),
+        base: WatchLinkDraftBase(epoch: '9f3c2a1b7d4e6f80', rev: 3, edit: 4),
+      );
+      expect(jsonDecode(encodeWatchLink(built)), _json('link_cmd_draft'));
     });
   });
 
@@ -135,7 +164,7 @@ void main() {
       dayId: 11,
       iteration: 2,
       setKey: '102:2',
-      draft: WatchLinkValues(reps: 10, weight: 62.5, rir: 2),
+      draft: WatchLinkValues(reps: 10, weight: 62.5, rir: 2, weightUnit: 1),
       canLog: true,
       rest: WatchLinkRest(endsAt: 1797509250123, total: 90),
       paused: false,
@@ -146,6 +175,34 @@ void main() {
       workoutStart: 1797508800000,
       sentAt: 1797509160000,
       exercise: 'Supino reto',
+      draftEpoch: '9f3c2a1b7d4e6f80',
+      draftRev: 3,
+      watchEdit: 2,
+      doneValues: {
+        '101:1': WatchLinkValues(reps: 10, weight: 60, rir: 2, weightUnit: 1),
+        '102:1': WatchLinkValues(reps: 9, weight: 62.5, rir: 1.5, weightUnit: 1),
+      },
+    );
+    const added = WatchLinkLive(
+      owner: '7@3f2a9c1e',
+      sessionId: _sid,
+      routineId: 3,
+      dayId: 11,
+      iteration: 2,
+      setKey: 'x1:2',
+      draft: WatchLinkValues(reps: 12, weight: 40, rir: null, weightUnit: 2),
+      canLog: true,
+      rest: WatchLinkRest(endsAt: 1797509250123, total: 90),
+      paused: false,
+      phase: WatchLinkPhase.active,
+      done: ['101:1', '102:1', '102:2', 'x1:1'],
+      lastSeq: 6,
+      unsent: 0,
+      workoutStart: 1797508800000,
+      sentAt: 1797509160000,
+      exercise: 'Remada curvada',
+      draftEpoch: '9f3c2a1b7d4e6f80',
+      doneValues: {'x1:1': WatchLinkValues(reps: 12, weight: 40, rir: null, weightUnit: 2)},
     );
     const ended = WatchLinkLive(
       owner: '7@3f2a9c1e',
@@ -169,6 +226,7 @@ void main() {
     final sent = <String, WatchLinkMessage>{
       'link_live_active': live,
       'link_live_ended': ended,
+      'link_live_added': added,
       'link_status': const WatchLinkStatus(),
       'link_cmd_log': const WatchLinkCommand.log(
         owner: '7@3f2a9c1e',
@@ -176,7 +234,7 @@ void main() {
         sessionId: _sid,
         seq: 5,
         setKey: '102:2',
-        values: WatchLinkValues(reps: 10, weight: 62.5, rir: null),
+        values: WatchLinkValues(reps: 10, weight: 62.5, rir: null, weightUnit: 1),
       ),
       'link_cmd_skip_rest': const WatchLinkCommand.skipRest(
         owner: '7@3f2a9c1e',
@@ -242,7 +300,7 @@ void main() {
       'pause without its target': ('link_cmd_pause', (m) => m['paused'] = null),
       'select with values': (
         'link_cmd_select',
-        (m) => m['values'] = {'reps': 1, 'weight': null, 'rir': null},
+        (m) => m['values'] = {'reps': 1, 'weight': null, 'rir': null, 'weightUnit': null},
       ),
       'status with a key': ('link_status', (m) => m['sessionId'] = _sid),
       'idle with a key': ('link_idle', (m) => m['owner'] = '7@3f2a9c1e'),
@@ -257,10 +315,78 @@ void main() {
       'watch end without a seq': ('link_cmd_end_watch', (m) => m['seq'] = null),
       'watch end with the Health choice': ('link_cmd_end_watch', (m) => m['saveToHealth'] = true),
       'watch end with a setKey': ('link_cmd_end_watch', (m) => m['setKey'] = '102:2'),
+      // Part 2: the watch's edit, the phone's version and the unit.
+      'draft with a seq': ('link_cmd_draft', (m) => m['seq'] = 12),
+      'draft without its base': ('link_cmd_draft', (m) => m['base'] = null),
+      'draft without values': ('link_cmd_draft', (m) => m['values'] = null),
+      'draft without a setKey': ('link_cmd_draft', (m) => m['setKey'] = null),
+      'draft with a time': ('link_cmd_draft', (m) => m['at'] = 1797509190000),
+      'draft edit 0': ('link_cmd_draft', (m) => (m['base'] as Map)['edit'] = 0),
+      'draft rev above the range': ('link_cmd_draft', (m) => (m['base'] as Map)['rev'] = 1000001),
+      'draft epoch too short': ('link_cmd_draft', (m) => (m['base'] as Map)['epoch'] = '9f3c2a1'),
+      'draft epoch in capitals': (
+        'link_cmd_draft',
+        (m) => (m['base'] as Map)['epoch'] = '9F3C2A1B7D4E6F80',
+      ),
+      'base with an extra key': ('link_cmd_draft', (m) => (m['base'] as Map)['seq'] = 1),
+      'base on a log': (
+        'link_cmd_log',
+        (m) => m['base'] = {'epoch': '9f3c2a1b7d4e6f80', 'rev': 3, 'edit': 4},
+      ),
+      'cmd without the base key': ('link_cmd_log', (m) => m.remove('base')),
+      'values without the unit key': (
+        'link_cmd_log',
+        (m) => (m['values'] as Map).remove('weightUnit'),
+      ),
+      'weightUnit 0': ('link_cmd_log', (m) => (m['values'] as Map)['weightUnit'] = 0),
+      'weightUnit a decimal': ('link_cmd_log', (m) => (m['values'] as Map)['weightUnit'] = 1.5),
+      'live with a bad epoch': ('link_live_active', (m) => m['draftEpoch'] = 'xyz12345'),
+      'live epoch too long': ('link_live_active', (m) => m['draftEpoch'] = 'a' * 33),
+      'live negative draftRev': ('link_live_active', (m) => m['draftRev'] = -1),
+      'live watchEdit above the range': ('link_live_active', (m) => m['watchEdit'] = 1000001),
+      'live without doneValues': ('link_live_active', (m) => m.remove('doneValues')),
+      'doneValues null': ('link_live_active', (m) => m['doneValues'] = null),
+      'doneValues key not in done': (
+        'link_live_active',
+        (m) => (m['doneValues'] as Map)['103:1'] = {
+          'reps': 1,
+          'weight': null,
+          'rir': null,
+          'weightUnit': null,
+        },
+      ),
+      'doneValues with a null set': (
+        'link_live_active',
+        (m) => (m['doneValues'] as Map)['101:1'] = null,
+      ),
+      'more than 100 doneValues': (
+        'link_live_active',
+        (m) {
+          final keys = [for (var i = 1; i <= 101; i++) '$i:1'];
+          m['done'] = keys;
+          m['doneValues'] = {
+            for (final k in keys) k: {'reps': 1, 'weight': null, 'rir': null, 'weightUnit': null},
+          };
+        },
+      ),
+      'added key with letters after x': ('link_live_active', (m) => m['setKey'] = 'xa:1'),
+      'added key with two x': ('link_live_active', (m) => m['setKey'] = 'xx1:1'),
     };
     for (final MapEntry(key: name, value: (fixture, mutate)) in rejected.entries) {
       test(name, () => expect(_mutated(fixture, mutate).error, isNotNull));
     }
+
+    test('100 doneValues are accepted (the cap, not one less)', () {
+      final r = _mutated('link_live_active', (m) {
+        final keys = [for (var i = 1; i <= 100; i++) '$i:1'];
+        m['done'] = keys;
+        m['doneValues'] = {
+          for (final k in keys) k: {'reps': 1, 'weight': null, 'rir': null, 'weightUnit': null},
+        };
+      });
+      expect(r.error, isNull);
+      expect((r.message! as WatchLinkLive).doneValues, hasLength(100));
+    });
 
     test('a newer version is reported as such, so it can wait for an update', () {
       expect(_mutated('link_live_active', (m) => m['v'] = 3).error, WatchParseError.version);
@@ -289,6 +415,87 @@ void main() {
     expect(watchLinkSetKey('102:2'), isNull);
     expect(watchLinkSetKey('timer:102:2'), isNull);
     expect(watchLinkSetKey('log:abc:2'), isNull);
+  });
+
+  test('an exercise added on the phone: its sets are x<id>:<n>, by its id, and back', () {
+    expect(watchLinkSetKey('added:1:log:2'), 'x1:2');
+    expect(watchLinkSetKey('added:3:log:1', addedBase: 2), 'x5:1');
+    expect(watchLinkSetKey('added:1'), isNull, reason: 'the exercise, not a set');
+    expect(watchLinkSetKey('added:1:timer:2'), isNull);
+    expect(watchLinkPageKey('x5:1', addedBase: 2), 'added:3:log:1');
+    expect(
+      watchLinkPageKey('x2:1', addedBase: 2),
+      isNull,
+      reason: 'an earlier workout of the session',
+    );
+    expect(watchLinkPageKey('102:2'), 'log:102:2');
+    expect(watchLinkPageKey('log:102:2'), isNull);
+    // Every key the phone makes is one the parsers accept.
+    expect(
+      parseWatchLink(
+        _fixture('link_live_added').replaceAll('x1:2', watchLinkSetKey('added:7:log:2')!),
+      ).error,
+      isNull,
+    );
+  });
+
+  group('a live under 16 KiB: the oldest doneValues go first, never a done key', () {
+    WatchLinkLive big(int n, {String exercise = 'Supino reto'}) {
+      final keys = [for (var i = 1; i <= n; i++) '${1000000000 + i}:${1000 + i}'];
+      return WatchLinkLive(
+        owner: '7@3f2a9c1e',
+        sessionId: _sid,
+        routineId: 3,
+        dayId: 11,
+        iteration: 2,
+        setKey: null,
+        draft: null,
+        canLog: true,
+        rest: null,
+        paused: false,
+        phase: WatchLinkPhase.active,
+        done: [...keys, for (var i = 1; i <= 400; i++) '${2000000000 + i}:${1000 + i}'],
+        lastSeq: 4,
+        unsent: 0,
+        workoutStart: 1797508800000,
+        sentAt: 1797509160000,
+        exercise: exercise,
+        draftEpoch: '9f3c2a1b7d4e6f80',
+        doneValues: {
+          for (final k in keys)
+            k: const WatchLinkValues(reps: 12.25, weight: 102.5, rir: 2.5, weightUnit: 1),
+        },
+      );
+    }
+
+    test('too big: the oldest values are dropped until it fits, and it still parses', () {
+      final live = big(100);
+      expect(utf8.encode(jsonEncode(live.toJson())).length, greaterThan(watchLinkMaxBytes));
+      final text = encodeWatchLink(live);
+      expect(utf8.encode(text).length, lessThanOrEqualTo(watchLinkMaxBytes));
+      final back = parseWatchLink(text).message! as WatchLinkLive;
+      expect(back.done, live.done, reason: 'every done key stays');
+      expect(back.doneValues, isNotEmpty);
+      expect(back.doneValues.length, lessThan(100));
+      final kept = live.doneValues.keys.toList();
+      expect(back.doneValues.keys, kept.sublist(kept.length - back.doneValues.length));
+      // As many as fit: one more of the dropped ones would pass the cap.
+      final oneMore = {...back.doneValues};
+      final next = kept[kept.length - back.doneValues.length - 1];
+      final withOneMore = {
+        ...live.toJson(),
+        'doneValues': {
+          next: live.doneValues[next]!.toJson(),
+          for (final e in oneMore.entries) e.key: e.value.toJson(),
+        },
+      };
+      expect(utf8.encode(jsonEncode(withOneMore)).length, greaterThan(watchLinkMaxBytes));
+    });
+
+    test('small enough: nothing dropped', () {
+      final live = big(10);
+      expect(jsonDecode(encodeWatchLink(live)), jsonDecode(jsonEncode(live.toJson())));
+    });
   });
 
   test('rest rule: the shared cases (fixtures/rest_rule.json)', () {

@@ -245,16 +245,32 @@ Future<List<WatchReviewItem>> loadWatchReview(WatchImporter imp, String owner) a
       ),
     );
   }
-  // Several late edits of one set are one item, its newest values (one set → one row).
+  items.addAll(await watchLateCommandItems(imp.ledger, imp.paths, owner));
+  final newer = await imp.newerVersionCount(owner);
+  if (newer > 0) {
+    items.add(WatchNewerVersionItem(newer));
+  }
+  items.addAll(await loadWatchDuplicates(imp, owner));
+  return items;
+}
+
+/// [owner]'s late watch sets waiting in Revisar: several late edits of one set are one item, its newest values (one
+/// set → one row). A held row whose file is gone is dropped.
+Future<List<WatchLateCommandItem>> watchLateCommandItems(
+  WatchLedger ledger,
+  WatchPaths paths,
+  String owner,
+) async {
+  final out = <WatchLateCommandItem>[];
   final late = <String, (WatchHeldCommand, WatchHeldOk)>{};
   final older = <String, List<WatchHeldCommand>>{};
-  for (final h in await imp.ledger.heldCommands(owner)) {
-    switch (await readHeldWatchCommand(imp.paths, h)) {
+  for (final h in await ledger.heldCommands(owner)) {
+    switch (await readHeldWatchCommand(paths, h)) {
       case WatchHeldMissing():
         // A row without its file (a crash before the file was written): nothing to show or keep.
-        await dropHeldWatchCommand(imp.ledger, imp.paths, h);
+        await dropHeldWatchCommand(ledger, paths, h);
       case WatchHeldUnreadable():
-        items.add(WatchLateCommandItem(h, null, null, null));
+        out.add(WatchLateCommandItem(h, null, null, null));
       case final WatchHeldOk ok:
         final key = '${h.sessionId}|${ok.command.setKey}';
         final prev = late[key];
@@ -269,7 +285,7 @@ Future<List<WatchReviewItem>> loadWatchReview(WatchImporter imp, String owner) a
     }
   }
   for (final MapEntry(:key, value: (h, ok)) in late.entries) {
-    items.add(
+    out.add(
       WatchLateCommandItem(
         h,
         ok.command.setKey,
@@ -280,12 +296,7 @@ Future<List<WatchReviewItem>> loadWatchReview(WatchImporter imp, String owner) a
       ),
     );
   }
-  final newer = await imp.newerVersionCount(owner);
-  if (newer > 0) {
-    items.add(WatchNewerVersionItem(newer));
-  }
-  items.addAll(await loadWatchDuplicates(imp, owner));
-  return items;
+  return out;
 }
 
 // --- actions ----------------------------------------------------------------------------------------------------
@@ -345,15 +356,24 @@ Future<void> watchActCopyToToday(WatchImporter imp, WatchHeldItem item) async {
 /// Late command `Manter`. When the phone already has a row for this set (the watch logged it live, this is a later
 /// edit), that row takes the new values; otherwise a new row from the set's plan goes into the workout it belongs
 /// to, or the session of that day, dated when the watch logged it.
-Future<void> watchActKeepLateCommand(WatchImporter imp, WatchLateCommandItem item) async {
+Future<void> watchActKeepLateCommand(WatchImporter imp, WatchLateCommandItem item) =>
+    watchKeepLateCommand(imp.db, imp.ledger, imp.paths, item);
+
+/// [watchActKeepLateCommand] on the link's own database, ledger and files (gym_link.dart: a late `end` first keeps
+/// its session's late sets).
+Future<void> watchKeepLateCommand(
+  DriftPowersyncDatabase db,
+  WatchLedger ledger,
+  WatchPaths paths,
+  WatchLateCommandItem item,
+) async {
   final plan = item.plan;
   final values = item.values;
   if (plan == null || values == null || item.setKey == null) {
     return;
   }
-  final db = imp.db;
   final at = item.loggedAt ?? item.held.firstSeen;
-  final known = await imp.ledger.linkRow(item.held.sessionId, item.setKey!);
+  final known = await ledger.linkRow(item.held.sessionId, item.setKey!);
   await db.transaction(() async {
     final row = known == null
         ? null
@@ -364,6 +384,8 @@ Future<void> watchActKeepLateCommand(WatchImporter imp, WatchLateCommandItem ite
           repetitions: Value(values.reps?.toDouble()),
           weight: Value(values.weight?.toDouble()),
           rir: Value(values.rir?.toDouble()),
+          // The unit the watch logged it in, never converted (none sent: the row keeps its own).
+          weightUnitId: values.weightUnit == null ? const Value.absent() : Value(values.weightUnit),
         ),
       );
       return;
@@ -377,14 +399,14 @@ Future<void> watchActKeepLateCommand(WatchImporter imp, WatchLateCommandItem ite
         await _sessionOfDay(db, at, routineId, routineId == null ? null : plan.dayId);
     // Recorded as this set's row (one set → one row): a later late edit of it updates this row.
     final id = known ?? ps.uuid.v7();
-    await imp.ledger.setLinkRow(item.held.sessionId, item.setKey!, id, clock.now());
+    await ledger.setLinkRow(item.held.sessionId, item.setKey!, id, clock.now());
     final log = plan.toLog(sessionId: sessionId, values: values, date: at)..id = id;
     if (routineId == null) {
       log.routineId = null;
     }
     await db.into(db.workoutLogTable).insert(log.toCompanion());
   });
-  await _dropLate(imp, item);
+  await _dropLate(ledger, paths, item);
 }
 
 Future<int?> _routineIfKnown(DriftPowersyncDatabase db, int routineId) async =>
@@ -426,21 +448,21 @@ Future<String> _sessionOfDay(
 
 /// Resolved: exactly these seqs are done, so a later copy of one (the watch's queued copy) is a replay, never a
 /// second item. An earlier seq still on its way is not decided on: it stays new and is held when it arrives.
-Future<void> _dropLate(WatchImporter imp, WatchLateCommandItem item) async {
+Future<void> _dropLate(WatchLedger ledger, WatchPaths paths, WatchLateCommandItem item) async {
   final all = [item.held, ...item.older];
-  await imp.ledger.markLinkDone(
+  await ledger.markLinkDone(
     item.held.sessionId,
     all.map((h) => h.seq),
     item.held.owner,
     clock.now(),
   );
   for (final h in all) {
-    await dropHeldWatchCommand(imp.ledger, imp.paths, h);
+    await dropHeldWatchCommand(ledger, paths, h);
   }
 }
 
 Future<void> watchActDiscardLateCommand(WatchImporter imp, WatchLateCommandItem item) =>
-    _dropLate(imp, item);
+    _dropLate(imp.ledger, imp.paths, item);
 
 Future<void> watchActDiscardQuarantine(WatchImporter imp, WatchQuarantineItem item) async {
   final f = File(p.join(imp.paths.quarantine.path, item.fileName));

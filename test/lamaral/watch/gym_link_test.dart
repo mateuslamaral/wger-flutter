@@ -34,6 +34,8 @@ import 'package:wger/core/network/auth_notifier.dart';
 import 'package:wger/core/shared_preferences.dart';
 import 'package:wger/database/powersync/database.dart';
 import 'package:wger/features/exercises/models/exercise.dart';
+import 'package:wger/features/exercises/providers/exercises_notifier.dart';
+import 'package:wger/features/routines/models/added_exercise.dart';
 import 'package:wger/features/routines/models/day.dart';
 import 'package:wger/features/routines/models/day_data.dart';
 import 'package:wger/features/routines/models/log.dart';
@@ -47,13 +49,15 @@ import 'package:wger/features/routines/notifications/workout_notification_contro
 import 'package:wger/features/routines/providers/gym_log_notifier.dart';
 import 'package:wger/features/routines/providers/gym_state.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
+import 'package:wger/features/routines/providers/routines_notifier.dart';
 import 'package:wger/features/routines/providers/workout_logs_repository.dart';
 import 'package:wger/features/routines/providers/workout_session_repository.dart';
 import 'package:wger/features/routines/screens/gym_mode.dart';
 import 'package:wger/lamaral/gym_ui/dashboard/freya_stored_workout.dart';
 import 'package:wger/lamaral/gym_ui/freya_end_page.dart';
+import 'package:wger/lamaral/watch/added_exercises.dart';
 import 'package:wger/lamaral/watch/channel.dart';
-import 'package:wger/lamaral/watch/commands.dart' show WatchCommandHandler;
+import 'package:wger/lamaral/watch/commands.dart' show WatchCommandHandler, holdLateWatchCommand;
 import 'package:wger/lamaral/watch/export_sync.dart';
 import 'package:wger/lamaral/watch/gym_link.dart';
 import 'package:wger/lamaral/watch/ledger.dart';
@@ -251,6 +255,9 @@ void main() {
 
   WatchLinkLive lastLive() => sentLinks().whereType<WatchLinkLive>().last;
 
+  /// The late watch sets waiting in Revisar.
+  Future<List<WatchHeldCommand>> held() => ledger.heldCommands(_owner);
+
   group('Together is off until the watch follows (a later step)', () {
     test('the switch is off by default', () {
       final c = ProviderContainer.test();
@@ -287,7 +294,7 @@ void main() {
         final live = lastLive();
         expect((live.owner, live.routineId, live.dayId, live.iteration), (_owner, 1, 1, 1));
         expect(live.setKey, '1:1');
-        expect((live.draft?.reps, live.draft?.weight), (8, 40));
+        expect(live.draft, isNull, reason: "the form hasn't loaded the set's values yet");
         expect(live.phase, WatchLinkPhase.active);
         final context =
             sent.lastWhere((s) => s.$1 == 'updateLinkContext').$2! as Map<String, Object?>;
@@ -296,16 +303,36 @@ void main() {
       },
     );
 
-    test('a watch that did not start leaves the phone alone: nothing is sent to it', () async {
-      startReply = 'notInstalled';
-      final c = containerWith();
-      addTearDown(c.dispose);
-      startGym(c);
-      await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.alone);
-      await idle();
-      expect(methods(), ['startWatchApp']);
-      expect(c.read(freyaLinkStateProvider), FreyaLinkState.alone);
-    });
+    test(
+      'a watch not reached at the start: no message, but the context live stays current and status is answered',
+      () async {
+        startReply = 'unavailable';
+        final c = containerWith();
+        addTearDown(c.dispose);
+        startGym(c);
+        await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.alone);
+        await idle();
+        expect(methods(), ['startWatchApp', 'updateLinkContext']);
+        WatchLinkLive contextLive() =>
+            parseWatchLink(
+                  (sent.lastWhere((s) => s.$1 == 'updateLinkContext').$2! as Map)['live']!
+                      as String,
+                ).message!
+                as WatchLinkLive;
+        expect(contextLive().setKey, '1:1');
+        // A change: the context follows (Acompanhar needs it), never a message.
+        c.read(gymStateProvider.notifier).setCurrentPage(3);
+        await until(() => contextLive().setKey == '1:2');
+        expect(methods(), isNot(contains('sendLink')));
+        expect(c.read(freyaLinkStateProvider), FreyaLinkState.alone);
+        // The watch's status is still answered with this session's live.
+        final status = await fromNative('linkMessage', '{"v":2,"kind":"status"}');
+        expect(
+          (parseWatchLink(status! as String).message! as WatchLinkLive).sessionId,
+          contextLive().sessionId,
+        );
+      },
+    );
 
     test(
       'a watch with its own workout answers with its session: the phone stops sending',
@@ -1403,6 +1430,74 @@ void main() {
         expect(c.read(freyaLinkQueueProvider), isNull, reason: 'no handler opened');
       });
 
+      test(
+        "part 2: the watch's late sets still waiting in Revisar go into the workout first",
+        () async {
+          final id = await stopped();
+          final loggedAt = tap.subtract(const Duration(minutes: 5));
+          await holdLateWatchCommand(
+            ledger: ledger,
+            paths: paths,
+            command: WatchLinkCommand.log(
+              owner: _owner,
+              sessionId: id,
+              seq: 1,
+              setKey: '1:2',
+              values: const WatchLinkValues(reps: 7, weight: 40, rir: null, weightUnit: 2),
+              at: loggedAt.millisecondsSinceEpoch,
+            ),
+            now: tap,
+          );
+          expect(await held(), hasLength(1));
+          final c = containerWith();
+          addTearDown(c.dispose);
+          File('${paths.cmdInbox.path}/100-a.json').writeAsStringSync(watchEnd(id, seq: 2));
+          await c.read(freyaGymLinkProvider).drain();
+          final row = (await db.select(db.workoutLogTable).get()).single;
+          expect((row.sessionId, row.repetitions, row.weightUnitId), (id, 7, 2));
+          expect(row.date.isAtSameMomentAs(loggedAt), isTrue);
+          expect(await held(), isEmpty, reason: 'none left in Revisar');
+          expect((await sessionRow()).datetimeEnd?.isAtSameMomentAs(tap), isTrue);
+        },
+      );
+
+      test(
+        'part 2: a late set of one the phone saved after the watch logged it stays in Revisar, no row changed',
+        () async {
+          final id = await stopped();
+          final loggedAt = tap.subtract(const Duration(minutes: 5));
+          Future<void> late(int seq, String key) => holdLateWatchCommand(
+            ledger: ledger,
+            paths: paths,
+            command: WatchLinkCommand.log(
+              owner: _owner,
+              sessionId: id,
+              seq: seq,
+              setKey: key,
+              values: const WatchLinkValues(reps: 7, weight: 40, rir: null),
+              at: loggedAt.millisecondsSinceEpoch,
+            ),
+            now: tap,
+          );
+          await late(1, '1:1');
+          await late(2, '1:2');
+          // Gym mode saved set 1 a minute after the watch logged it; set 2 never.
+          await ledger.notePhoneSetSaved(id, '1:1', loggedAt.add(const Duration(minutes: 1)));
+          final c = containerWith();
+          addTearDown(c.dispose);
+          File('${paths.cmdInbox.path}/100-a.json').writeAsStringSync(watchEnd(id, seq: 3));
+          await c.read(freyaGymLinkProvider).drain();
+          final rows = await db.select(db.workoutLogTable).get();
+          expect(rows, hasLength(1), reason: 'set 2 only');
+          expect(
+            [for (final h in await held()) h.seq],
+            [1],
+            reason: "set 1's older values wait for a tap",
+          );
+          expect((await sessionRow()).datetimeEnd?.isAtSameMomentAs(tap), isTrue);
+        },
+      );
+
       test('kept before the app stopped, it applies at the start', () async {
         final id = await stopped();
         File('${paths.commands.path}/end-$id.json').writeAsStringSync(watchEnd(id));
@@ -1448,6 +1543,507 @@ void main() {
         expect(ui, isEmpty);
       });
     });
+  });
+
+  group('part 2: same set, same values', () {
+    Future<String> following(ProviderContainer c) async {
+      await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.following);
+      return lastLive().sessionId;
+    }
+
+    String draft(
+      String id,
+      String setKey,
+      WatchLinkValues values, {
+      required String epoch,
+      required int rev,
+      required int edit,
+      String owner = _owner,
+    }) => encodeWatchLink(
+      WatchLinkCommand.draft(
+        owner: owner,
+        sessionId: id,
+        setKey: setKey,
+        values: values,
+        base: WatchLinkDraftBase(epoch: epoch, rev: rev, edit: edit),
+      ),
+    );
+
+    Future<WatchLinkLive> reply(String json) async =>
+        parseWatchLink((await fromNative('linkMessage', json))! as String).message!
+            as WatchLinkLive;
+
+    /// Gym mode shows the set of [pageKey] and its form has its values.
+    Future<void> show(ProviderContainer c, String pageKey) async {
+      final n = c.read(gymStateProvider.notifier);
+      n.setCurrentPage(n.state.pageIndexOf(pageKey)!);
+      await until(() => c.read(freyaLinkFormProvider) == (pageKey: pageKey, loaded: true));
+    }
+
+    test(
+      "the draft is the form's values once they are in, with their unit, never the plan's",
+      () async {
+        // Keep last values on: the form takes the exercise's last logged set (in lb) after the plan's numbers.
+        await WorkoutLogRepository(db).addLocalDrift(
+          Log(
+            exerciseId: exercises[0].id,
+            repetitions: 11,
+            weight: 45,
+            weightUnitId: 2,
+            date: workoutStart.subtract(const Duration(days: 3)),
+          ),
+        );
+        final c = containerWith();
+        addTearDown(c.dispose);
+        startGym(c);
+        final n = c.read(gymStateProvider.notifier);
+        n.state = n.state.copyWith(stickySetValues: true);
+        await following(c);
+        await show(c, 'log:1:1');
+        await until(() => lastLive().draft != null);
+        expect(
+          lastLive().draft,
+          const WatchLinkValues(reps: 11, weight: 45, rir: null, weightUnit: 2),
+        );
+        expect(lastLive().draftRev, 0, reason: 'loading the form is no change of the phone');
+        expect(
+          sentLinks().whereType<WatchLinkLive>().map((l) => l.draft).nonNulls.map((d) => d.reps),
+          everyElement(11),
+          reason: "the plan's 8 x 40 never went out",
+        );
+      },
+    );
+
+    test(
+      "a change on the phone's form (RIR too) sends a new live and raises that set's draftRev",
+      () async {
+        final c = containerWith();
+        addTearDown(c.dispose);
+        startGym(c);
+        await following(c);
+        await show(c, 'log:1:1');
+        await until(() => lastLive().draft?.reps == 8);
+        final epoch = lastLive().draftEpoch;
+        expect(epoch, matches(RegExp(r'^[0-9a-f]{16}$')));
+        final form = c.read(gymLogProvider.notifier);
+        form.editLog(c.read(gymLogProvider)!.copyWith(rir: 2));
+        await until(() => lastLive().draft?.rir == 2);
+        expect(lastLive().draftRev, 1);
+        form.setWeight(42.5);
+        await until(() => lastLive().draft?.weight == 42.5);
+        expect((lastLive().draftRev, lastLive().draftEpoch), (2, epoch));
+        // Another set: its own counter.
+        await show(c, 'log:1:2');
+        await until(() => lastLive().setKey == '1:2' && lastLive().draft != null);
+        expect(lastLive().draftRev, 0);
+        // Back to the first set: its form loads anew (the plan's 40 again), which is no change of the phone's.
+        await show(c, 'log:1:1');
+        await until(() => lastLive().setKey == '1:1' && lastLive().draft?.weight == 40);
+        expect(lastLive().draftRev, 2);
+      },
+    );
+
+    test("a watch edit of the set on screen goes into the form; the reply says it's in", () async {
+      final c = containerWith();
+      addTearDown(c.dispose);
+      startGym(c);
+      final id = await following(c);
+      await show(c, 'log:1:1');
+      await until(() => lastLive().draft?.reps == 8);
+      final epoch = lastLive().draftEpoch!;
+      final live = await reply(
+        draft(
+          id,
+          '1:1',
+          const WatchLinkValues(reps: 10, weight: 50, rir: 1, weightUnit: 2),
+          epoch: epoch,
+          rev: 0,
+          edit: 1,
+        ),
+      );
+      final log = c.read(gymLogProvider)!;
+      expect((log.repetitions, log.weight, log.rir, log.weightUnitId), (10, 50, 1, 2));
+      expect(log.weightUnitObj, isNull, reason: 'no unit object for an id the app has not loaded');
+      expect(live.draft, const WatchLinkValues(reps: 10, weight: 50, rir: 1, weightUnit: 2));
+      expect((live.watchEdit, live.draftRev), (1, 0), reason: "a watch edit doesn't raise the rev");
+      expect(await db.select(db.workoutLogTable).get(), isEmpty, reason: 'an edit is never a set');
+    });
+
+    test(
+      'fast watch edits on the same base all apply, in edit order; an older one is dropped',
+      () async {
+        final c = containerWith();
+        addTearDown(c.dispose);
+        startGym(c);
+        final id = await following(c);
+        await show(c, 'log:1:1');
+        await until(() => lastLive().draft?.reps == 8);
+        final epoch = lastLive().draftEpoch!;
+        WatchLinkValues w(num weight) =>
+            WatchLinkValues(reps: 8, weight: weight, rir: null, weightUnit: 1);
+        for (final (edit, weight) in [(1, 41), (2, 42), (3, 43)]) {
+          await reply(draft(id, '1:1', w(weight), epoch: epoch, rev: 0, edit: edit));
+          expect(c.read(gymLogProvider)!.weight, weight);
+        }
+        final late = await reply(draft(id, '1:1', w(41.5), epoch: epoch, rev: 0, edit: 2));
+        expect(c.read(gymLogProvider)!.weight, 43, reason: 'edit 2 came after edit 3');
+        expect(late.watchEdit, 3);
+      },
+    );
+
+    test(
+      'a watch edit is dropped: another epoch, a phone change since, a set not on screen or done, '
+      'another account or session',
+      () async {
+        final c = containerWith();
+        addTearDown(c.dispose);
+        startGym(c);
+        final id = await following(c);
+        await show(c, 'log:1:1');
+        await until(() => lastLive().draft?.reps == 8);
+        final epoch = lastLive().draftEpoch!;
+        const v = WatchLinkValues(reps: 3, weight: 99, rir: null, weightUnit: 1);
+        Future<void> dropped(String json, String why) async {
+          await fromNative('linkMessage', json);
+          expect(c.read(gymLogProvider)!.repetitions, isNot(3), reason: why);
+        }
+
+        await dropped(draft(id, '1:1', v, epoch: 'aaaaaaaa', rev: 0, edit: 1), 'another epoch');
+        c.read(gymLogProvider.notifier).setRepetitions(7);
+        await until(() => lastLive().draftRev == 1);
+        await dropped(draft(id, '1:1', v, epoch: epoch, rev: 0, edit: 1), 'the phone changed it');
+        await dropped(draft(id, '1:2', v, epoch: epoch, rev: 0, edit: 1), 'not on screen');
+        await dropped(
+          draft(id, '1:1', v, epoch: epoch, rev: 1, edit: 1, owner: '8@3f2a9c1e'),
+          'another account',
+        );
+        await dropped(
+          draft('0193f1a2-7b00-7c3d-8e4f-00000000beef', '1:1', v, epoch: epoch, rev: 1, edit: 1),
+          'another session',
+        );
+        c
+            .read(gymStateProvider.notifier)
+            .markSlotPageAsDone(
+              'log:1:1',
+              isDone: true,
+              log: Log(id: 'r1', exerciseId: 1, date: DateTime.now()),
+            );
+        await dropped(draft(id, '1:1', v, epoch: epoch, rev: 1, edit: 1), 'done');
+        // The same edit on the current base applies once the set is not done.
+        c.read(gymStateProvider.notifier).markSlotPageAsDone('log:1:1', isDone: false);
+        await fromNative('linkMessage', draft(id, '1:1', v, epoch: epoch, rev: 1, edit: 1));
+        expect(c.read(gymLogProvider)!.repetitions, 3);
+        expect(await held(), isEmpty, reason: 'an edit never goes to Revisar');
+      },
+    );
+
+    test(
+      "on the exercise's overview the form's set has no draft, so the watch can't edit it; a stray edit is "
+      'dropped and the reply still has none; a select of that set (Ajustar on the watch) brings the set back',
+      () async {
+        final c = containerWith();
+        addTearDown(c.dispose);
+        startGym(c);
+        final n = c.read(gymStateProvider.notifier)..setShowExercisePages(true);
+        final id = await following(c);
+        await show(c, 'log:1:1');
+        await until(() => lastLive().draft?.reps == 8);
+        final epoch = lastLive().draftEpoch!;
+        // Back to the overview before set 1, which names set 1 as the one that comes next.
+        n.setCurrentPage(n.state.pageIndexOf('log:1:1')! - 1);
+        expect(n.state.getSlotEntryPageByIndex()!.type, SlotPageType.exerciseOverview);
+        await until(() => lastLive().draft == null);
+        expect(lastLive().setKey, '1:1', reason: 'the overview names the set that comes next');
+        final live = await reply(
+          draft(
+            id,
+            '1:1',
+            const WatchLinkValues(reps: 8, weight: 65, rir: null, weightUnit: 1),
+            epoch: epoch,
+            rev: 0,
+            edit: 1,
+          ),
+        );
+        expect(c.read(gymLogProvider)!.weight, isNot(65));
+        expect((live.draft, live.watchEdit), (null, 0), reason: 'the watch drops its edit on this');
+        // Ajustar opened on the watch asks the phone to that set (`select` of the set it already names): the
+        // overview gives way to the set, whose draft then takes an edit.
+        await fromNative(
+          'linkMessage',
+          encodeWatchLink(WatchLinkCommand.select(owner: _owner, sessionId: id, setKey: '1:1')),
+        );
+        expect(n.state.currentPage, n.state.pageIndexOf('log:1:1'));
+        await until(() => lastLive().draft?.reps == 8);
+        expect(lastLive().setKey, '1:1');
+      },
+    );
+
+    test('a queued edit (it never should be) is dropped, not applied or kept', () async {
+      final c = containerWith();
+      addTearDown(c.dispose);
+      startGym(c);
+      final id = await following(c);
+      await show(c, 'log:1:1');
+      await until(() => lastLive().draft?.reps == 8);
+      File('${paths.cmdInbox.path}/100-a.json').writeAsStringSync(
+        draft(
+          id,
+          '1:1',
+          const WatchLinkValues(reps: 3, weight: 9, rir: null),
+          epoch: lastLive().draftEpoch!,
+          rev: 0,
+          edit: 1,
+        ),
+      );
+      await c.read(freyaGymLinkProvider).drain();
+      expect(c.read(gymLogProvider)!.repetitions, 8);
+      expect(paths.cmdInbox.listSync(), isEmpty);
+    });
+
+    test("doneValues: the logged sets' values, the most recent 100; a set undone leaves done", () {
+      final n = ProviderContainer.test();
+      addTearDown(n.dispose);
+      final gym = n.read(gymStateProvider.notifier);
+      gym.state = GymModeState(
+        showExercisePages: false,
+        showTimerPages: false,
+        dayId: 1,
+        iteration: 1,
+        routine: _routine([for (var i = 0; i < 102; i++) _config(1, exercises[0])]),
+        isInitialized: true,
+        workoutStart: workoutStart,
+      );
+      gym.calculatePages();
+      // Saved in page order, but logged the other way round: set 102 the oldest, set 1 the newest.
+      for (var i = 1; i <= 102; i++) {
+        gym.markSlotPageAsDone(
+          'log:1:$i',
+          isDone: true,
+          log: Log(
+            id: 'r$i',
+            exerciseId: 1,
+            repetitions: i,
+            weight: 40,
+            weightUnitId: 2,
+            date: workoutStart.add(Duration(minutes: 200 - i)),
+          ),
+        );
+      }
+      gym.markSlotPageAsDone('log:1:50', isDone: false);
+      final live = freyaLive(
+        gym.state,
+        owner: _owner,
+        sessionId: '0193f1a2-7b00-7c3d-8e4f-1a2b3c4d5e6f',
+        lastSeq: 0,
+        sentAt: 1797509160000,
+      )!;
+      expect(live.done, hasLength(101));
+      expect(live.done, isNot(contains('1:50')));
+      expect(live.doneValues, hasLength(100));
+      expect(live.doneValues.keys.first, '1:101', reason: 'the oldest of the 100 most recent');
+      expect(live.doneValues.keys.last, '1:1', reason: 'the newest last');
+      expect(live.doneValues.keys, isNot(contains('1:102')));
+      expect(
+        live.doneValues['1:7'],
+        const WatchLinkValues(reps: 7, weight: 40, rir: null, weightUnit: 2),
+      );
+      expect(parseWatchLink(encodeWatchLink(live)).error, isNull);
+    });
+
+    test(
+      'the watch answers idle (it holds the part of a switch): not busy, the next change goes to it',
+      () async {
+        watchReply = (_) => '{"v":2,"kind":"idle","unsent":0}';
+        final c = ProviderContainer.test(
+          overrides: [
+            freyaTogetherProvider.overrideWithValue(true),
+            driftPowerSyncDatabase.overrideWithValue(db),
+            freyaLinkAccountProvider.overrideWithValue(() => account),
+            freyaGymLinkProvider.overrideWith((ref) {
+              final l = FreyaGymLink(
+                ref,
+                resendEvery: const Duration(milliseconds: 1),
+                resendTries: 2,
+              );
+              ref.onDispose(l.dispose);
+              l.start();
+              return l;
+            }),
+            freyaLinkBackendProvider.overrideWithValue(
+              () async => FreyaLinkBackend(
+                owner: _owner,
+                ledger: ledger,
+                paths: paths,
+                repo: WorkoutLogRepository(db),
+                ensureSession: (s) async => ensured.add(s),
+                openSession: (routineId, at) =>
+                    freyaOpenWorkoutSession(db, routineId: routineId, at: at),
+              ),
+            ),
+          ],
+        );
+        addTearDown(c.dispose);
+        c.read(freyaGymLinkProvider);
+        startGym(c);
+        await until(() => methods().where((m) => m == 'sendLink').length >= 2);
+        await idle();
+        expect(
+          c.read(freyaLinkStateProvider),
+          FreyaLinkState.starting,
+          reason: 'not busy, not alone',
+        );
+        final before = methods().where((m) => m == 'sendLink').length;
+        c.read(gymStateProvider.notifier).setCurrentPage(3);
+        await until(() => methods().where((m) => m == 'sendLink').length > before);
+        expect(lastLive().setKey, '1:2');
+      },
+    );
+
+    group('an exercise added on the phone', () {
+      void addExercise(ProviderContainer c) {
+        final n = c.read(gymStateProvider.notifier);
+        n.state = n.state.copyWith(
+          addedExercises: [
+            AddedExercise(
+              afterPageKey: n.state.pages[1].key,
+              exercise: exercises[1],
+              slotEntryId: 1,
+              weightUnit: testWeightUnit2,
+            ),
+          ],
+        );
+        n.calculatePages();
+      }
+
+      test('its sets are x<id>:<n> on the link and in the plan the watch logs by', () async {
+        final c = containerWith();
+        addTearDown(c.dispose);
+        startGym(c);
+        final id = await following(c);
+        addExercise(c);
+        await show(c, 'added:1:log:2');
+        await until(() => lastLive().setKey == 'x1:2' && lastLive().draft != null);
+        expect(lastLive().exercise, isNotNull);
+        expect(lastLive().draft?.weightUnit, 2);
+        await fromNative(
+          'linkMessage',
+          encodeWatchLink(
+            WatchLinkCommand.log(
+              owner: _owner,
+              sessionId: id,
+              seq: 1,
+              setKey: 'x1:1',
+              values: const WatchLinkValues(reps: 12, weight: 30, rir: null, weightUnit: 2),
+              at: DateTime.now().millisecondsSinceEpoch,
+            ),
+          ),
+        );
+        final row = (await db.select(db.workoutLogTable).get()).single;
+        expect((row.exerciseId, row.sessionId, row.weightUnitId), (exercises[1].id, id, 2));
+        expect(c.read(gymStateProvider).progressOf('added:1:log:1').done, isTrue);
+        await until(() => lastLive().done.contains('x1:1'));
+        expect(await held(), isEmpty, reason: 'in the plan: not a set the plan lacks');
+      });
+
+      test(
+        "the phone's own set of it goes through the link: its row and save time are noted",
+        () async {
+          final c = containerWith();
+          addTearDown(c.dispose);
+          startGym(c);
+          final id = await following(c);
+          addExercise(c);
+          await show(c, 'added:1:log:1');
+          await c.read(gymStateProvider.notifier).logCurrentSet();
+          final row = (await db.select(db.workoutLogTable).get()).single;
+          expect(row.sessionId, id);
+          expect(await ledger.linkRow(id, 'x1:1'), row.id);
+          expect(await ledger.phoneSavedAt(id), isNotNull);
+        },
+      );
+
+      test('saved with the workout, it comes back after a restart, under the same keys', () async {
+        final c = containerWith(together: false);
+        addTearDown(c.dispose);
+        startGym(c);
+        addExercise(c);
+        final n = c.read(gymStateProvider.notifier);
+        n.setCurrentPage(n.state.pageIndexOf('added:1:log:1')!);
+        await idle();
+        expect(await PreferenceHelper.asyncPref.getString(freyaAddedExercisesKey), isNotNull);
+        final restarted = ProviderContainer.test(
+          overrides: [
+            driftPowerSyncDatabase.overrideWithValue(db),
+            exercisesProvider.overrideWith(() => _FixedExercises(exercises)),
+            routineWeightUnitProvider.overrideWith((ref) => Stream.value(testWeightUnits)),
+          ],
+        );
+        addTearDown(restarted.dispose);
+        final again = restarted.read(gymStateProvider.notifier);
+        final page = await again.open(
+          _routine([for (var i = 0; i < 2; i++) _config(1, exercises[0])]),
+          1,
+          1,
+        );
+        expect(again.state.addedExercises.single.exercise.id, exercises[1].id);
+        expect(again.state.addedExercises.single.weightUnit?.id, 2);
+        expect(again.state.getSlotEntryPageByIndex(page)?.key, 'added:1:log:1');
+        expect(freyaLinkPlan(again.state).keys, containsAll(['1:1', '1:2', 'x1:1', 'x1:4']));
+      });
+    });
+
+    test(
+      'another workout in the same link session names its added exercises after the earlier ones',
+      () async {
+        final c = containerWith();
+        addTearDown(c.dispose);
+        startGym(c);
+        final id = await following(c);
+        final n = c.read(gymStateProvider.notifier);
+        n.state = n.state.copyWith(
+          addedExercises: [
+            AddedExercise(
+              afterPageKey: n.state.pages[1].key,
+              exercise: exercises[1],
+              slotEntryId: 1,
+            ),
+          ],
+        );
+        n.calculatePages();
+        await db
+            .into(db.workoutSessionTable)
+            .insert(
+              WorkoutSession(
+                id: id,
+                routineId: 1,
+                dayId: 1,
+                datetimeStart: DateTime.now().subtract(const Duration(minutes: 30)),
+              ).toCompanion(),
+            );
+        // The workout expired and gym mode started afresh (no added exercises), still in the same workout session:
+        // the link session goes on.
+        n.state = n.state.copyWith(validUntil: DateTime.now().subtract(const Duration(minutes: 1)));
+        await idle();
+        n.state = n.state.copyWith(workoutStart: DateTime.now(), addedExercises: const []);
+        n.calculatePages();
+        await until(() => c.read(freyaLinkAddedBaseProvider) == 1);
+        n.state = n.state.copyWith(
+          addedExercises: [
+            AddedExercise(
+              afterPageKey: n.state.pages[1].key,
+              exercise: exercises[0],
+              slotEntryId: 1,
+            ),
+          ],
+        );
+        n.calculatePages();
+        await show(c, 'added:1:log:1');
+        await until(() => lastLive().setKey == 'x2:1');
+        expect(lastLive().sessionId, id);
+        expect(c.read(freyaLinkAddedBaseProvider), 1);
+        await idle(); // the new plan's files are written before the folder goes
+      },
+    );
   });
 
   testWidgets('leaving gym mode pops the gym screen and what is above it, nothing below', (
@@ -1529,4 +2125,14 @@ void main() {
     await tester.pump();
     expect(find.byKey(const ValueKey('freya-link-chip')), findsNothing);
   });
+}
+
+/// The exercises of a test, as the app's exercise list.
+class _FixedExercises extends Exercises {
+  _FixedExercises(this._list);
+
+  final List<Exercise> _list;
+
+  @override
+  Stream<ExerciseState> build() => Stream.value(ExerciseState(_list));
 }

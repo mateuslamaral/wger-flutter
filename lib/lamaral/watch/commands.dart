@@ -96,7 +96,8 @@ class WatchSetPlan {
     'dayId': dayId,
   };
 
-  /// A new phone row for this set (Drift mints its id unless the caller sets one).
+  /// A new phone row for this set (Drift mints its id unless the caller sets one), in the unit [values] carry when
+  /// they carry one (never converted), else the plan's.
   Log toLog({
     required String? sessionId,
     required WatchLinkValues values,
@@ -112,7 +113,7 @@ class WatchSetPlan {
     repetitionsUnitId: repetitionsUnitId,
     weight: values.weight,
     weightTarget: weightTarget,
-    weightUnitId: weightUnitId,
+    weightUnitId: values.weightUnit ?? weightUnitId,
     rir: values.rir,
     rirTarget: rirTarget,
     date: date,
@@ -284,6 +285,12 @@ class WatchSetBook {
         ..repetitions = values.reps
         ..weight = values.weight
         ..rir = values.rir;
+      // The unit the values were logged in, never converted (none sent: the row keeps its own).
+      if (values.weightUnit case final unit? when unit != existing.weightUnitId) {
+        existing
+          ..weightUnitObj = null
+          ..weightUnitId = unit;
+      }
       await _repo.updateLocalDrift(existing);
       return existing;
     }
@@ -314,6 +321,9 @@ enum WatchCommandOutcome {
 
   /// A `log` for a set key the plan doesn't have: held for Revisar (only Descartar, there is no plan to keep it by).
   unknownSet,
+
+  /// A `log` of a set gym mode saved after the watch logged it: the phone's values stay, the watch's wait in Revisar.
+  phoneNewer,
 
   /// More commands ahead of a gap than the phone keeps: not kept, the watch's queued copy brings it again.
   full,
@@ -450,14 +460,18 @@ class WatchCommandHandler {
   });
 
   /// Sets gym mode logged that the link doesn't know yet (saved without it while it opened, restored meanwhile): a
-  /// later watch log of one of them updates that row. A row the link already knows stays.
+  /// later watch log of one of them updates that row. A row the link already knows stays. Such a set counts as saved
+  /// by the phone now (its save came at the latest now), so a watch log of it from before waits in Revisar
+  /// ([WatchCommandOutcome.phoneNewer]) and never replaces the phone's numbers.
   Future<void> notePhoneRows(Map<String, String> rows) => _serial.run(() async {
     if (_closed) {
       return;
     }
     for (final MapEntry(:key, :value) in rows.entries) {
       if (session.sets.containsKey(key) && await _ledger.linkRow(session.sessionId, key) == null) {
-        await _ledger.setLinkRow(session.sessionId, key, value, _now());
+        final now = _now();
+        await _ledger.setLinkRow(session.sessionId, key, value, now);
+        await _ledger.notePhoneSetSaved(session.sessionId, key, now);
       }
     }
   });
@@ -471,7 +485,8 @@ class WatchCommandHandler {
   /// row. A new row's id is minted and recorded as the set's row before the row is written (as for the watch's logs),
   /// so after a crash in between the next log of that set writes it under the same id. [log] gets the session's id.
   /// The link's own storage failing never stops the phone's write: the set is then saved as without the link. The
-  /// time of the call is noted as the session's latest phone save (the watch's end asks when one came after its tap).
+  /// time of the call is noted as the session's latest phone save (the watch's end asks when one came after its tap),
+  /// and as that set's (an older watch log of it never replaces it, [WatchCommandOutcome.phoneNewer]).
   Future<void> phoneWrite(
     String setKey,
     Log log, {
@@ -487,6 +502,12 @@ class WatchCommandHandler {
       await _phoneWrite(setKey, log, extra: extra, add: add, update: update);
       try {
         await _ledger.notePhoneSaved(session.sessionId, savedAt);
+        // The set's own row (a new one, or an edit of it), never another set added after it.
+        if (session.sets.containsKey(setKey) &&
+            log.id != null &&
+            await _ledger.linkRow(session.sessionId, setKey) == log.id) {
+          await _ledger.notePhoneSetSaved(session.sessionId, setKey, savedAt);
+        }
       } catch (e) {
         _logger.warning('watch link: phone save not noted (${e.runtimeType})');
       }
@@ -552,7 +573,8 @@ class WatchCommandHandler {
     }
     final seq = c.seq;
     if (seq == null) {
-      // A swipe: outside the sequence, at once, and only while the workout runs on the phone for this account.
+      // A swipe: outside the sequence, at once, and only while the workout runs on the phone for this account. A
+      // watch edit (`draft`) is gym mode's (gym_link.dart), never a set: nothing here.
       if (!_closed && c.owner == session.owner && c.op == WatchLinkOp.select) {
         _gym.select(c.setKey!);
       }
@@ -623,13 +645,42 @@ class WatchCommandHandler {
     return n;
   });
 
+  /// A watch log of a set was applied: its older logs of that set waiting in Revisar (held because the phone saved the
+  /// set after them) are done, so Manter can't bring their numbers back over the newer ones. Every held command of a
+  /// running session is below the one applied (the rest leave Revisar when the handler opens). A failure here leaves
+  /// them in Revisar and never undoes the log.
+  Future<void> _dropOlderHeld(WatchLinkCommand c) async {
+    try {
+      for (final h in await _ledger.heldCommands(c.owner)) {
+        if (h.sessionId != c.sessionId) {
+          continue;
+        }
+        if (await readHeldWatchCommand(_paths, h) case WatchHeldOk(
+          :final command,
+        ) when command.setKey == c.setKey) {
+          await _ledger.markLinkDone(h.sessionId, [h.seq], h.owner, _now());
+          await dropHeldWatchCommand(_ledger, _paths, h);
+        }
+      }
+    } catch (e) {
+      _logger.warning('watch link: older held sets not dropped (${e.runtimeType})');
+    }
+  }
+
   Future<WatchCommandOutcome> _apply(WatchLinkCommand c) async {
     switch (c.op) {
       case WatchLinkOp.log:
-        // Dated when the watch logged it, not when the phone got to it.
-        final log = await book._log(c.setKey!, c.values!, c.loggedAt ?? _now());
+        // Dated when the watch logged it, not when the phone got to it. Gym mode saved that set since: the newer
+        // values stay, the watch's wait in Revisar (Manter takes them).
+        final at = c.loggedAt ?? _now();
+        if (await watchPhoneSavedSetAfter(_ledger, session.sessionId, c.setKey!, at)) {
+          await _holdForReview(_ledger, _paths, c, _now());
+          return WatchCommandOutcome.phoneNewer;
+        }
+        final log = await book._log(c.setKey!, c.values!, at);
         if (log != null) {
           _gym.logged(c.setKey!, log);
+          await _dropOlderHeld(c);
           return WatchCommandOutcome.applied;
         }
         // The watch counts it as saved once lastSeq passes it: never dropped silently.
@@ -644,6 +695,8 @@ class WatchCommandHandler {
       case WatchLinkOp.select:
         _gym.select(c.setKey!);
         return WatchCommandOutcome.applied;
+      case WatchLinkOp.draft:
+        return WatchCommandOutcome.replay; // never sequenced: not reached
       case WatchLinkOp.pause:
         _gym.setPaused(c.paused!);
         return WatchCommandOutcome.applied;
@@ -696,6 +749,22 @@ Future<bool> watchPhoneSavedAfter(WatchLedger ledger, String sessionId, DateTime
     return (await ledger.phoneSavedAt(sessionId))?.isAfter(at) ?? false;
   } catch (e) {
     _logger.warning('watch link: phone saves not read (${e.runtimeType})');
+    return false;
+  }
+}
+
+/// Whether gym mode saved the set [setKey] of [sessionId] after [at] (when the watch logged it). Unknown (the ledger
+/// can't be read) counts as no.
+Future<bool> watchPhoneSavedSetAfter(
+  WatchLedger ledger,
+  String sessionId,
+  String setKey,
+  DateTime at,
+) async {
+  try {
+    return (await ledger.phoneSetSavedAt(sessionId, setKey))?.isAfter(at) ?? false;
+  } catch (e) {
+    _logger.warning('watch link: phone set saves not read (${e.runtimeType})');
     return false;
   }
 }
