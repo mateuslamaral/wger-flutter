@@ -55,6 +55,7 @@ import 'package:wger/features/routines/providers/workout_session_repository.dart
 import 'package:wger/features/routines/screens/gym_mode.dart';
 import 'package:wger/lamaral/gym_ui/dashboard/freya_stored_workout.dart';
 import 'package:wger/lamaral/gym_ui/freya_end_page.dart';
+import 'package:wger/lamaral/surfaces.dart' show freyaGymQuietProvider;
 import 'package:wger/lamaral/watch/added_exercises.dart';
 import 'package:wger/lamaral/watch/channel.dart';
 import 'package:wger/lamaral/watch/commands.dart' show WatchCommandHandler, holdLateWatchCommand;
@@ -1744,6 +1745,11 @@ void main() {
         await idle();
         final f = c.read(watchFollowProvider)!;
         expect((f.live.sessionId, f.live.lastSeq, f.led), (ownSid, 2, true));
+        expect(
+          c.read(freyaGymQuietProvider),
+          isTrue,
+          reason: "no notification or Live Activity of the phone's own gym state",
+        );
         expect(methods(), [
           'sendLink',
           'watchLed',
@@ -1841,6 +1847,7 @@ void main() {
       await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.watchLeads);
       c.read(freyaGymLinkProvider).closeWatchFollow();
       expect(c.read(watchFollowProvider), isNull);
+      expect(c.read(freyaGymQuietProvider), isFalse);
       expect(c.read(freyaLinkStateProvider), FreyaLinkState.off);
       expect(c.read(gymStateProvider).isInitialized, isFalse);
       expect(ui, ['leave']);

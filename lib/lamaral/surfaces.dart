@@ -78,16 +78,33 @@ abstract class FreyaWorkoutSurface {
   bool get ownsRestActivity => false;
 }
 
+/// Gym mode shows another device's workout (step 5: the phone follows a workout started on the watch): the phone's
+/// own gym state is not the workout then, so no surface shows it (every surface sees `visible: false`), the rest
+/// activity stays off and the workout notification goes (the watch patch in the notification controller).
+class FreyaGymQuiet extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void set(bool quiet) => state = quiet;
+}
+
+final freyaGymQuietProvider = NotifierProvider<FreyaGymQuiet, bool>(FreyaGymQuiet.new);
+
 /// Fan-out of the gym-mode state to every running module's surface (H2's target).
 class FreyaWorkoutSurfaces {
   /// Default: one surface per running module whose createWorkoutSurface(ref) is non-null (roster order).
   /// H2 builds it lazily in the controller (`late final`) so it can pass the controller's Ref.
   FreyaWorkoutSurfaces(Ref ref, {List<FreyaWorkoutSurface>? surfaces})
-    : _surfaces = surfaces ?? _fromModules(ref) {
+    : _ref = ref,
+      _surfaces = surfaces ?? _fromModules(ref) {
     debugLastCreated = this;
   }
 
+  final Ref _ref;
   final List<FreyaWorkoutSurface> _surfaces;
+
+  /// [freyaGymQuietProvider]: gym mode shows another device's workout.
+  bool get quiet => _ref.read(freyaGymQuietProvider);
 
   /// Tests only: the most recently built fan-out (e.g. the controller's lazily built `_freya`).
   @visibleForTesting
@@ -112,9 +129,19 @@ class FreyaWorkoutSurfaces {
 
   /// Each surface in order; a throwing surface is logged and does not stop the others.
   void onState(FreyaGymSnapshot s) {
+    final shown = quiet
+        ? FreyaGymSnapshot(
+            state: s.state,
+            visible: false,
+            inForeground: s.inForeground,
+            resumed: s.resumed,
+            i18n: s.i18n,
+            locale: s.locale,
+          )
+        : s;
     for (final surface in _surfaces) {
       try {
-        surface.onState(s);
+        surface.onState(shown);
       } catch (e, st) {
         _logger.warning('surface onState failed', e, st);
       }
@@ -125,7 +152,7 @@ class FreyaWorkoutSurfaces {
   /// running surface owns the rest activity. H2's text never varies by feature; with no surfaces (all features
   /// off) this is a passthrough.
   bool restVisible(bool upstreamVisible) =>
-      upstreamVisible && !_surfaces.any((s) => s.ownsRestActivity);
+      upstreamVisible && !quiet && !_surfaces.any((s) => s.ownsRestActivity);
 
   /// Awaits all surfaces, each for at most [freyaSurfaceFlushTimeout]; never throws (errors and timeouts are
   /// logged), so handleAction always reaches actionHandled.
