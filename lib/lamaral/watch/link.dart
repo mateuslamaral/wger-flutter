@@ -35,7 +35,7 @@ const int watchLinkMaxBytes = 16 * 1024;
 enum WatchLinkPhase { active, endPrompt, ended }
 
 /// Together: `log`, `skipRest`, `addRest`, `select`, `draft`, `pause`, `end` (watch → phone; its `end` carries `at`).
-/// Watch-led: `log`, `skipRest`, `addRest`, `pause`, `end` (phone → watch; its `end` carries `saveToHealth`).
+/// Watch-led: `log`, `skipRest`, `addRest`, `pause`, `end` (phone → watch, step 5; its `end` carries `at` too).
 enum WatchLinkOp { log, skipRest, addRest, select, draft, pause, end }
 
 /// A set's values: the draft in `live`, the logged values in a `log` command and in `doneValues`, a watch edit in a

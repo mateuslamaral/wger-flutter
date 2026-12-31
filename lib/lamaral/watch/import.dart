@@ -694,9 +694,22 @@ class WatchImporter {
         if (s.end == null && s.impression == null) {
           return;
         }
+        // Never an earlier end than the stored one (step 5 §2.4): the phone's sets may have joined this session and
+        // its end page ended it later; the later end keeps every set inside the workout.
+        final stored = s.end == null
+            ? null
+            : await (db.selectOnly(db.workoutSessionTable)
+                    ..addColumns([db.workoutSessionTable.datetimeEnd])
+                    ..where(db.workoutSessionTable.id.equals(s.id)))
+                  .map((r) => r.readWithConverter(db.workoutSessionTable.datetimeEnd))
+                  .getSingleOrNull();
+        final end = s.end == null || (stored != null && stored.isAfter(s.end!)) ? null : s.end;
+        if (end == null && s.impression == null) {
+          return;
+        }
         await (db.update(db.workoutSessionTable)..where((t) => t.id.equals(s.id))).write(
           WorkoutSessionTableCompanion(
-            datetimeEnd: s.end == null ? const Value.absent() : Value(s.end),
+            datetimeEnd: end == null ? const Value.absent() : Value(end),
             impression: s.impression == null
                 ? const Value.absent()
                 : Value(WorkoutImpression.fromWire(s.impression!)),

@@ -119,6 +119,15 @@ final class FreyaWatchBridge: NSObject, WCSessionDelegate {
     }
   }
 
+  /// True when the watch app said it applies the phone's commands to its own workout (`freya_led`, step 5); false
+  /// for an older watch app, no report yet, or WCSession not activated within 1 s.
+  func watchLed(_ done: @escaping (Bool) -> Void) {
+    whenActivated(timeout: 1) {
+      guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return done(false) }
+      done(WCSession.default.receivedApplicationContext["freya_led"] as? String == "1")
+    }
+  }
+
   /// The copy or a wipe under `freya`; a Together `live`/`end` already in the context stays (PROTOCOL §8).
   func updateContext(_ json: String) throws {
     try WCSession.default.updateApplicationContext(
@@ -224,6 +233,8 @@ final class FreyaWatchPlugin: NSObject, FlutterPlugin {
       bridge.watchQueue { result($0) }
     case "watchFollows":
       bridge.watchFollows { result($0) }
+    case "watchLed":
+      bridge.watchLed { result($0) }
     case "updateContext":
       guard let json = call.arguments as? String else {
         return result(FlutterError(code: "BAD_ARGS", message: "json string expected", details: nil))
