@@ -29,6 +29,9 @@ import 'package:wger/core/widgets/dashboard/calendar.dart';
 import 'package:wger/core/widgets/legacy_material_scope.dart';
 import 'package:wger/features/routines/models/session.dart';
 import 'package:wger/features/routines/providers/routines_notifier.dart';
+import 'package:wger/lamaral/gym_ui/strings.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_facts.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 
@@ -41,7 +44,10 @@ bool get freyaDrawsCalendar => true;
 /// The frame of upstream's loading and error states.
 Widget? freyaCalendarShell(Widget body) => FreyaDashCard(
   children: [
-    Semantics(header: true, child: const _Title('Calendário')),
+    Semantics(
+      header: true,
+      child: Builder(builder: (context) => _Title(FreyaTexts.of(context).calendar)),
+    ),
     const SizedBox(height: 8),
     body,
   ],
@@ -100,9 +106,19 @@ class FreyaCalendarCard extends ConsumerWidget {
     return !d.isBefore(cut(rangeStart!)) && !d.isAfter(cut(rangeEnd ?? rangeStart!));
   }
 
+  /// The day or days picked, each written by [name].
+  String _picked(String Function(DateTime day) name) =>
+      switch ((selectedDay, rangeStart, rangeEnd)) {
+        (final DateTime d, _, _) => name(d),
+        (_, final DateTime a, final DateTime b) => '${name(a)} – ${name(b)}',
+        (_, final DateTime a, _) => name(a),
+        _ => '',
+      };
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = FreyaColors.of(context);
+    final t = FreyaTexts.of(context);
     final text = Theme.of(context).textTheme;
     final quiet = text.bodyMedium!.copyWith(color: c.secondaryLabel);
     final locale = formatLocale(context).toString();
@@ -122,10 +138,12 @@ class FreyaCalendarCard extends ConsumerWidget {
     final routines = ref.watch(routinesRiverpodProvider).value?.routines ?? const [];
     // Upstream lists a range only once it has an end.
     final entries = rangeStart != null && rangeEnd == null ? eventsOf(rangeStart!) : selectedEvents;
-    final rows = <(String, String)>[
+    // An icon or, for a measurement, its name; what it says; for VoiceOver the icon's word.
+    final rows = <(IconData?, String, String)>[
       for (final s in sessions.where((s) => _inSelection(s.localDayIn(zone))))
         (
-          'Treino',
+          Icons.fitness_center_rounded,
+          t.workout,
           [
             ?freyaSessionDayName(s, routines),
             if (freyaDurationOf(s) case final Duration d) freyaDurationText(d),
@@ -133,10 +151,12 @@ class FreyaCalendarCard extends ConsumerWidget {
         ),
       for (final e in entries)
         ...switch (e.type) {
-          EventType.session => const <(String, String)>[],
-          EventType.weight => [('Peso', e.description)],
-          EventType.caloriesDiary => [('Diário', _kcal(e.description, locale))],
-          EventType.measurement => [_measurement(e.description)],
+          EventType.session => const <(IconData?, String, String)>[],
+          EventType.weight => [(Icons.monitor_weight_outlined, t.weight, e.description)],
+          EventType.caloriesDiary => [
+            (Icons.restaurant_rounded, t.diary, _kcal(e.description, locale)),
+          ],
+          EventType.measurement => [_measurement(t, e.description)],
         },
     ];
 
@@ -154,26 +174,32 @@ class FreyaCalendarCard extends ConsumerWidget {
                   children: [
                     _Title(
                       freyaCapital(
-                        DateFormat(
-                          focusedDay.year == now.year ? 'MMMM' : "MMMM 'de' y",
-                          locale,
-                        ).format(focusedDay),
+                        (focusedDay.year == now.year
+                                ? DateFormat.MMMM(locale)
+                                : DateFormat.yMMMM(locale))
+                            .format(focusedDay),
                       ),
                     ),
-                    Text(freyaCount(inMonth, 'treino', 'treinos'), style: quiet),
+                    FreyaFact(
+                      '$inMonth',
+                      icon: Icons.check_rounded,
+                      color: c.success,
+                      style: quiet,
+                      label: t.workouts(inMonth),
+                    ),
                   ],
                 ),
               ),
             ),
             FreyaSquareButton(
               icon: Icons.chevron_left_rounded,
-              tooltip: 'Mês anterior',
+              tooltip: t.previousMonth,
               onPressed: () => month(-1),
             ),
             const SizedBox(width: 8),
             FreyaSquareButton(
               icon: Icons.chevron_right_rounded,
-              tooltip: 'Próximo mês',
+              tooltip: t.nextMonth,
               onPressed: () => month(1),
             ),
           ],
@@ -220,9 +246,9 @@ class FreyaCalendarCard extends ConsumerWidget {
                   button: true,
                   selected: _inSelection(day),
                   label: [
-                    if (isSameDay(day, now)) 'hoje',
-                    if (trained) 'treino feito',
-                    if (trained && other) 'outros registros' else if (other) 'com registros',
+                    if (isSameDay(day, now)) t.today,
+                    if (trained) t.workoutLogged,
+                    if (trained && other) t.otherEntries else if (other) t.withEntries,
                   ].join(', '),
                   child: const SizedBox.expand(),
                 );
@@ -242,18 +268,13 @@ class FreyaCalendarCard extends ConsumerWidget {
         Divider(height: 1, thickness: 1, color: c.separator),
         const SizedBox(height: 12),
         Text(
-          switch ((selectedDay, rangeStart, rangeEnd)) {
-            (final DateTime d, _, _) => freyaLongDate(context, d),
-            (_, final DateTime a, final DateTime b) =>
-              '${freyaLongDate(context, a, short: true)} – ${freyaLongDate(context, b, short: true)}',
-            (_, final DateTime a, _) => freyaLongDate(context, a),
-            _ => '',
-          },
+          _picked((d) => freyaLongDate(context, d)),
+          semanticsLabel: _picked((d) => freyaSpokenDate(context, d)),
           style: text.titleMedium,
         ),
         const SizedBox(height: 4),
-        if (rows.isEmpty) Text('Nada registrado.', style: quiet),
-        for (final (label, value) in rows)
+        if (rows.isEmpty) Text('–', semanticsLabel: t.nothingLogged, style: quiet),
+        for (final (icon, label, value) in rows)
           MergeSemantics(
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
@@ -261,7 +282,10 @@ class FreyaCalendarCard extends ConsumerWidget {
                 alignment: WrapAlignment.spaceBetween,
                 spacing: 12,
                 children: [
-                  Text(label, style: quiet),
+                  if (icon != null)
+                    FreyaIcon(icon, size: 20, color: c.secondaryLabel, semanticLabel: label)
+                  else
+                    Text(label, style: quiet),
                   if (value.isNotEmpty)
                     Text(value, style: text.bodyMedium!.copyWith(fontWeight: FontWeight.w600)),
                 ],
@@ -279,11 +303,11 @@ class FreyaCalendarCard extends ConsumerWidget {
   );
 
   /// Upstream's "Cintura: 84 cm" in two.
-  static (String, String) _measurement(String description) {
+  static (IconData?, String, String) _measurement(FreyaTexts t, String description) {
     final at = description.lastIndexOf(': ');
     return at < 0
-        ? ('Medida', description)
-        : (description.substring(0, at), description.substring(at + 2));
+        ? (null, t.measurement, description)
+        : (null, description.substring(0, at), description.substring(at + 2));
   }
 }
 
@@ -340,7 +364,7 @@ class _Day extends StatelessWidget {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                if (trained) Icon(Icons.check_rounded, size: 14, color: c.success),
+                if (trained) FreyaIcon(max: 1.3, Icons.check_rounded, size: 14, color: c.success),
                 if (trained && other) const SizedBox(width: 3),
                 if (other)
                   Container(

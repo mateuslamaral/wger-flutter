@@ -33,6 +33,8 @@ import 'package:wger/lamaral/gym_ui/progression/progression.dart';
 import 'package:wger/lamaral/gym_ui/progression/queue.dart';
 import 'package:wger/lamaral/gym_ui/progression/rules.dart';
 import 'package:wger/lamaral/gym_ui/progression/target_rows.dart';
+import 'package:wger/lamaral/gym_ui/strings.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 
@@ -60,14 +62,15 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
     super.dispose();
   }
 
-  Future<void> _run(Future<String?> Function(FreyaProgression p) action) async {
+  /// [action] returns what went wrong. It gets the texts: the page can be gone when it ends.
+  Future<void> _run(Future<String?> Function(FreyaProgression p, FreyaTexts t) action) async {
     if (_busy || (_settling?.isActive ?? false)) {
       return;
     }
     setState(() => _busy = true);
     String? message;
     try {
-      message = await action(ref.read(freyaProgressionProvider));
+      message = await action(ref.read(freyaProgressionProvider), FreyaTexts.of(context));
     } finally {
       if (mounted) {
         _settling = Timer(const Duration(milliseconds: 500), () {});
@@ -115,18 +118,53 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
 
   // --- the three kinds of row --------------------------------------------------------------------------------------
 
-  /// One line for the offer and for what came of it, so nothing moves on a tap.
+  /// The offer and what came of it, in one place: an icon and the number. With several, the names stand before them.
   Widget _line({
     required IconData icon,
     required Color iconColor,
-    required Widget text,
-    String? above,
-    String? below,
+    required String number,
+    String? words,
+    String? name,
     Widget? end,
     VoidCallback? onTap,
     String? label,
+    String? spokenNumber,
   }) {
     final c = FreyaColors.of(context);
+    final big = freyaBigText(context);
+    final value = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        FreyaIcon(icon, size: 26, color: iconColor),
+        const SizedBox(width: 8),
+        Flexible(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: words == null
+                ? Text(
+                    number,
+                    semanticsLabel: spokenNumber,
+                    style: freyaNumberStyle(24, color: c.label),
+                  )
+                : Flex(
+                    // Large text puts the number under the words, so neither gets small
+                    direction: big ? Axis.vertical : Axis.horizontal,
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: big ? CrossAxisAlignment.start : CrossAxisAlignment.center,
+                    children: [
+                      Text(
+                        '$words:',
+                        style: Theme.of(context).textTheme.bodyLarge!.copyWith(color: c.label),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(number, style: freyaNumberStyle(24, color: c.label)),
+                    ],
+                  ),
+          ),
+        ),
+      ],
+    );
+    final title = name == null ? null : _quiet(name);
     return Semantics(
       container: true,
       explicitChildNodes: label == null,
@@ -139,28 +177,34 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
         child: InkWell(
           onTap: onTap,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 60),
+            // As high as with the undo button, so nothing moves on a tap
+            constraints: BoxConstraints(
+              minHeight: 16 + 44 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.3),
+            ),
             child: Padding(
-              padding: EdgeInsets.fromLTRB(16, 8, end == null ? 16 : 8, 8),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
               child: Row(
                 children: [
-                  ExcludeSemantics(child: Icon(icon, size: 26, color: iconColor)),
-                  const SizedBox(width: 12),
+                  // As wide as the button at the end, so the number stays in the middle and doesn't move on a tap
+                  if (name == null && words == null)
+                    const SizedBox(width: 48)
+                  else
+                    const SizedBox(width: 8),
                   Expanded(
                     child: ExcludeSemantics(
                       excluding: label != null,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (above != null && above.isNotEmpty) _quiet(above),
-                          text,
-                          if (below != null && below.isNotEmpty) _quiet(below),
-                        ],
-                      ),
+                      child: title == null
+                          ? Center(child: value)
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [title, value],
+                            ),
                     ),
                   ),
-                  if (end != null) ...[const SizedBox(width: 10), end],
+                  if (end != null)
+                    Padding(padding: const EdgeInsets.only(left: 8), child: end)
+                  else
+                    SizedBox(width: name == null && words == null ? 48 : 8),
                 ],
               ),
             ),
@@ -170,89 +214,76 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
     );
   }
 
-  Widget _goalText(String word, String number) {
-    final c = FreyaColors.of(context);
-    if (freyaBigText(context)) {
-      // The number on its own line, a little smaller rather than broken before its unit
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (word.isNotEmpty) _text([(word, false)]),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(number, style: freyaNumberStyle(22, color: c.label)),
-          ),
-        ],
-      );
-    }
-    return Text.rich(
-      TextSpan(
-        children: [
-          if (word.isNotEmpty) TextSpan(text: '$word  '),
-          TextSpan(
-            text: number,
-            style: freyaNumberStyle(22, color: c.label),
-          ),
-        ],
-      ),
-      style: Theme.of(
-        context,
-      ).textTheme.bodyLarge!.copyWith(color: c.label, fontWeight: FontWeight.w600),
-    );
-  }
-
   Widget _offer(FreyaOfferRow row, {required bool many}) {
+    final t = FreyaTexts.of(context);
     final offer = row.offer;
     final next = switch ((offer.reps, offer.weight)) {
       (final reps?, final weight?) => _target(row, reps, weight),
-      (final reps?, null) => _reps(reps),
+      (final reps?, null) => _num(reps),
       (_, final weight) => _weight(row, weight!),
     };
     final plan = offer.entries.first;
     final down = offer.weight != null
         ? !offer.heavier && offer.weight != plan.shownWeight
         : (offer.reps ?? 0) < (plan.shownReps ?? 0);
-    final verb = down ? 'Baixar' : 'Subir';
-    final note = _note(row);
+    final words = t.update(reps: offer.reps != null, weight: offer.weight != null);
+    // A drop-set has several loads: the old number says which one
+    final from = row.dropNr == null
+        ? ''
+        : _from(
+            reps: offer.reps == null ? null : plan.shownReps,
+            weight: offer.weight == null ? null : plan.shownWeight,
+          );
     return _line(
       icon: down ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded,
       iconColor: FreyaColors.of(context).accentBright,
-      above: many ? _name(row) : null,
-      text: _goalText('$verb meta para', next),
-      below: [if (_load(row) case final load?) 'só a $load', ?note].join(' · '),
-      label:
-          '$verb meta de ${_name(row)}${row.dropNr == null ? '' : ', ${_load(row)},'} para $next, nas próximas séries e treinos. '
-          'Agora é ${_goal(row, plan.shownReps, plan.shownWeight)}.${note == null ? '' : ' $note.'}',
+      name: many ? _name(row) : null,
+      words: words,
+      number: '$from$next',
+      label: [
+        '$words: $next',
+        _spokenName(row),
+        [
+          t.updateReach,
+          t.updateNow(_goal(row, plan.shownReps, plan.shownWeight)),
+          ?_note(row),
+        ].join(' '),
+      ].join('. '),
       onTap: _busy
           ? null
-          : () => _run((p) async {
+          : () => _run((p, t) async {
               final id = await p.accept(offer, sessionId: row.sessionId);
               if (id == null) {
-                return 'A meta não mudou. Tente de novo.';
+                return t.notUpdatedTryAgain;
               }
               unawaited(HapticFeedback.mediumImpact());
               if (mounted) {
-                _say('Nova meta: $next');
+                _say('${t.planChanged}: $next');
               }
               return null;
             }),
     );
   }
 
-  /// What the button changes besides the number he sees, or why it isn't the number he did.
+  /// "25 → ", or "8 × 25 → " when both change.
+  String _from({num? reps, num? weight}) =>
+      '${[?reps, ?weight].map(_num).join('\u00A0×\u00A0')} → ';
+
+  /// What the button changes besides the number on it, or why that isn't the number done.
   String? _note(FreyaOfferRow row) {
+    final t = FreyaTexts.of(context);
     final offer = row.offer;
     final plan = offer.entries.first;
     final goal = plan.shownReps;
     final next = offer.reps ?? goal;
     if (offer.heavier && next != null && offer.doneReps < next && !plan.repsRange) {
-      return next == offer.startReps ? 'mínimo: ${_reps(next)}' : 'com ${_reps(next)}';
+      return next == offer.startReps ? t.updateMinimum(_reps(next)) : t.updateWithReps(_reps(next));
     }
     if (offer.reps != null && goal != null && offer.reps! < goal) {
       return null;
     }
     if (offer.reps != null && offer.reps! < offer.doneReps) {
-      return 'menor série de hoje';
+      return t.updateLowest;
     }
     final done = offer.doneWeight;
     final step = plan.weightRounding;
@@ -260,44 +291,53 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
         done != null &&
         step != null &&
         !freyaSameNumber(offer.weight, done)) {
-      return 'de ${_num(step)} em ${_weight(row, step)}';
+      return t.updateSteps(_num(step), _weight(row, step));
     }
     return null;
   }
 
   Widget _taken(FreyaTakenRow row, {required bool many}) {
+    final t = FreyaTexts.of(context);
     final c = FreyaColors.of(context);
-    final goal = _goal(row, row.set.repetitions, row.set.weight);
+    final now = row.change.now, was = row.change.replaced;
+    final weight = now.weight == was.weight ? null : now.weight;
+    final reps = now.reps == was.reps ? null : now.reps;
     final kept =
         row.delivery == ProgressionDelivery.offline || row.delivery == ProgressionDelivery.waiting;
+    final next = reps != null && weight != null
+        ? _target(row, reps, weight)
+        : reps != null
+        ? _reps(reps)
+        : _weight(row, weight ?? now.weight ?? 0);
     return _line(
       icon: Icons.check_rounded,
       iconColor: c.success,
-      above: many ? _name(row) : null,
-      text: _goalText('Meta', goal),
-      below: [
-        ?_load(row),
-        if (kept)
-          'envia depois'
-        else if (row.left == 0)
-          'nos próximos treinos'
-        else if (freyaBigText(context))
-          'e próximos'
-        else
-          'e nos próximos treinos',
-      ].join(' · '),
+      name: many ? _name(row) : null,
+      number:
+          '${row.dropNr == null ? '' : _from(
+                  reps: reps == null ? null : was.reps,
+                  weight: weight == null ? null : was.weight,
+                )}$next',
+      spokenNumber: [
+        '${t.planChanged}: $next',
+        if (row.dropNr case final nr?) t.dropLoad(nr),
+        t.updateReach,
+      ].join('. '),
       end: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (kept) ...[
-            ExcludeSemantics(
-              child: Icon(Icons.cloud_off_rounded, size: 22, color: c.secondaryLabel),
+            FreyaIcon(
+              Icons.cloud_off_rounded,
+              size: 22,
+              color: c.secondaryLabel,
+              semanticLabel: t.sendsLater,
             ),
             const SizedBox(width: 10),
           ],
           FreyaSquareButton(
             icon: Icons.undo_rounded,
-            tooltip: 'Desfazer',
+            tooltip: t.undo,
             onPressed: () => _undo(row.change.id),
           ),
         ],
@@ -305,17 +345,18 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
     );
   }
 
-  void _undo(String changeId) => _run((p) async {
+  void _undo(String changeId) => _run((p, t) async {
     if (!await p.undo(changeId)) {
-      return 'Não consegui desfazer. Mude a meta na rotina.';
+      return t.notUndoneInRoutine;
     }
     if (mounted) {
-      _say('Desfeito');
+      _say(t.undone);
     }
     return null;
   });
 
   Widget _problem(FreyaProblemRow row) {
+    final t = FreyaTexts.of(context);
     final job = row.job;
     final id = row.change.id;
     // Only the numbers this change writes
@@ -327,48 +368,55 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
       number(ProgressionField.weight, of),
     );
     final wanted = numbers((r) => r.newValue);
-    Widget button(String label, VoidCallback onPressed) => FreyaSecondaryButton(
+    final reps = job.rows.any((r) => r.field == ProgressionField.reps);
+    final weight = job.rows.any((r) => r.field == ProgressionField.weight);
+    final failed = t.notUpdated(reps: reps, weight: weight);
+    Widget button(String label, VoidCallback onPressed, [IconData? icon]) => FreyaSecondaryButton(
       compact: true,
+      icon: icon,
+      iconOnly: icon == Icons.check_rounded,
       label: label,
       onPressed: _busy ? null : onPressed,
     );
 
     if (!job.inConflict) {
       final again = button(
-        'Tentar de novo',
-        () => _run((p) async {
+        t.resend,
+        () => _run((p, t) async {
           await p.retry();
-          return p.deliveryOf(id) == ProgressionDelivery.refused ? 'Não deu de novo.' : null;
+          return p.deliveryOf(id) == ProgressionDelivery.refused ? t.failedAgain : null;
         }),
+        Icons.refresh_rounded,
       );
       return _trouble(
         row,
-        job.undo ? 'Não consegui desfazer' : 'Meta de $wanted não foi salva',
+        job.undo ? t.notUndone : '$failed: $wanted',
         [
           again,
           if (job.undo)
-            button('Manter ${numbers((r) => r.oldValue)}', () => _leave(id))
+            button(
+              t.keep(numbers((r) => r.oldValue)),
+              () => _leave(id),
+            )
           else
-            button('Desfazer', () => _undo(id)),
+            button(t.undo, () => _undo(id), Icons.undo_rounded),
         ],
       );
     }
     if (!job.canOverwrite) {
       return _trouble(
         row,
-        job.undo
-            ? 'O plano mudou. Não consegui desfazer'
-            : 'O plano mudou. Meta de $wanted não foi salva',
-        [button('OK', () => _dismiss(id))],
+        job.undo ? '${t.routineChanged} ${t.notUndone}' : '${t.routineChanged} $failed: $wanted',
+        [button(FreyaTexts.ok, () => _dismiss(id), Icons.check_rounded)],
       );
     }
     final found = numbers((r) => r.state == RowState.conflict ? r.found : null);
-    return _trouble(row, 'A meta mudou em outro lugar', [
-      button('Manter $found', () => _dismiss(id)),
+    return _trouble(row, t.changedElsewhere(reps: reps, weight: weight), [
+      button(t.keep(found), () => _dismiss(id)),
       button(
-        'Usar $wanted',
+        t.use(wanted),
         () => _run(
-          (p) async => await p.overwriteConflict(id) ? null : 'A meta não mudou. Tente de novo.',
+          (p, t) async => await p.overwriteConflict(id) ? null : t.notUpdatedTryAgain,
         ),
       ),
     ]);
@@ -385,7 +433,7 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
           child: Row(
             children: [
               ExcludeSemantics(
-                child: Icon(
+                child: FreyaIcon(
                   Icons.warning_amber_rounded,
                   size: 26,
                   color: FreyaColors.of(context).accentBright,
@@ -396,8 +444,14 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _quiet([_name(row), ?_load(row)].join(' · ')),
-                    _text([(what, true)]),
+                    _quiet(_name(row), spoken: _spokenName(row)),
+                    Text(
+                      what,
+                      style: Theme.of(context).textTheme.bodyLarge!.copyWith(
+                        color: FreyaColors.of(context).label,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -417,12 +471,12 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
     ),
   );
 
-  void _dismiss(String changeId) => _run((p) async {
+  void _dismiss(String changeId) => _run((p, t) async {
     await p.dismissConflict(changeId);
     return null;
   });
 
-  void _leave(String changeId) => _run((p) async {
+  void _leave(String changeId) => _run((p, t) async {
     await p.leaveRefusedUndo(changeId);
     return null;
   });
@@ -432,12 +486,15 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
   String _name(FreyaTargetRow row) =>
       row.set.exercise.getTranslation(Localizations.localeOf(context).languageCode).name;
 
-  /// "2ª carga" of a drop-set.
-  String? _load(FreyaTargetRow row) => row.dropNr == null ? null : '${row.dropNr}ª carga';
+  /// A drop-set's load has no name on screen, only its number.
+  String _spokenName(FreyaTargetRow row) => [
+    _name(row),
+    if (row.dropNr case final nr?) FreyaTexts.of(context).dropLoad(nr),
+  ].join(', ');
 
   String _num(num value) => freyaNum(context, value);
-  String _unit(FreyaTargetRow row) => row.set.weightUnit?.name ?? 'kg';
-  String _reps(num reps) => '${_num(reps)}\u00A0rep.';
+  String _unit(FreyaTargetRow row) => row.set.weightUnit?.name ?? FreyaTexts.kg;
+  String _reps(num reps) => FreyaTexts.reps(reps, _num(reps));
   String _weight(FreyaTargetRow row, num weight) => '${_num(weight)}\u00A0${_unit(row)}';
 
   /// "8 × 62,5 kg", or the one number there is.
@@ -456,22 +513,9 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
         : goal.replaceFirst(_num(reps), '${_num(reps)}–${_num(most)}');
   }
 
-  Widget _text(List<(String, bool)> parts) => Text.rich(
-    TextSpan(
-      children: [
-        for (final (text, bold) in parts)
-          TextSpan(
-            text: text,
-            style: bold ? const TextStyle(fontWeight: FontWeight.w700) : null,
-          ),
-      ],
-    ),
-    style: Theme.of(context).textTheme.bodyLarge!.copyWith(color: FreyaColors.of(context).label),
-  );
-
-  Widget _quiet(String text, {bool center = false}) => Text(
+  Widget _quiet(String text, {String? spoken}) => Text(
     text,
-    textAlign: center ? TextAlign.center : TextAlign.start,
+    semanticsLabel: spoken,
     style: Theme.of(
       context,
     ).textTheme.bodyMedium!.copyWith(color: FreyaColors.of(context).secondaryLabel),

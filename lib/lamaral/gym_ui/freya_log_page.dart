@@ -26,9 +26,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:wger/core/formatting/formatting.dart';
 import 'package:wger/core/snackbar.dart';
 import 'package:wger/features/routines/models/log.dart';
+import 'package:wger/features/routines/models/set_config_data.dart';
 import 'package:wger/features/routines/models/slot_entry.dart';
 import 'package:wger/features/routines/providers/gym_log_notifier.dart';
 import 'package:wger/features/routines/providers/gym_state.dart';
@@ -40,6 +40,9 @@ import 'package:wger/features/routines/widgets/gym_mode/log_page.dart' show Logs
 import 'package:wger/features/routines/widgets/gym_mode/navigation.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/lamaral/gym_ui/progression/target_card.dart';
+import 'package:wger/lamaral/gym_ui/progression/target_rows.dart';
+import 'package:wger/lamaral/gym_ui/strings.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 
@@ -65,6 +68,7 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
 
   @override
   Widget build(BuildContext context) {
+    final t = FreyaTexts.of(context);
     final i18n = AppLocalizations.of(context);
     final c = FreyaColors.of(context);
     final text = Theme.of(context).textTheme;
@@ -137,9 +141,23 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
             Text.rich(
               TextSpan(
                 children: [
-                  const TextSpan(text: 'Meta  '),
+                  if (_changed(gymState, data)) ...[
+                    WidgetSpan(
+                      alignment: PlaceholderAlignment.middle,
+                      child: FreyaIcon(
+                        Icons.event_repeat_rounded,
+                        // The text around it makes it larger already
+                        max: 1,
+                        semanticLabel: t.planChanged,
+                        size: 18,
+                        color: c.success,
+                      ),
+                    ),
+                    const TextSpan(text: ' '),
+                  ],
                   TextSpan(
                     text: target,
+                    semanticsLabel: t.plannedSet(target),
                     style: freyaNumberStyle(17, color: c.label, weight: FontWeight.w600),
                   ),
                   if (data.type != SlotEntryType.normal) TextSpan(text: data.type.typeLabel),
@@ -156,8 +174,12 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
         if (data.exercise.showPlateCalculator) ...[
           const SizedBox(height: 10),
           ActionChip(
-            avatar: Icon(Icons.info_outline_rounded, size: 18, color: c.secondaryLabel),
-            label: const Text('Anilhas'),
+            tooltip: t.plates,
+            label: FreyaIcon(
+              Icons.album_outlined,
+              size: 20,
+              color: c.label,
+            ),
             onPressed: () {
               // The calculator follows the steppers only: show the plates for the weight on screen now.
               final w = ref.read(gymLogProvider)?.weight;
@@ -214,19 +236,35 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  FreyaPrimaryButton(
-                    key: const ValueKey(
-                      'save-log-button',
-                    ), // upstream's key: its gym_mode tests drive this button
-                    onPressed: _saving ? null : () => _save(log),
-                    icon: Icons.check_rounded,
-                    label: isNewEntry ? 'Registrar' : 'Salvar',
-                  ),
-                  if (!isNewEntry)
-                    TextButton.icon(
-                      onPressed: () => ref.read(gymStateProvider.notifier).startNewEntry(),
-                      icon: const Icon(Icons.add_rounded),
-                      label: Text(i18n.set, semanticsLabel: i18n.addSet),
+                  if (isNewEntry)
+                    FreyaPrimaryButton(
+                      key: const ValueKey('save-log-button'),
+                      onPressed: _saving ? null : () => _save(log),
+                      icon: Icons.check_rounded,
+                      iconOnly: true,
+                      label: t.saveSet,
+                    )
+                  else
+                    Row(
+                      spacing: 12,
+                      children: [
+                        Expanded(
+                          child: FreyaSecondaryButton(
+                            onPressed: () => ref.read(gymStateProvider.notifier).startNewEntry(),
+                            icon: Icons.add_rounded,
+                            label: t.addSet,
+                            spoken: t.addSetSpoken,
+                          ),
+                        ),
+                        Expanded(
+                          child: FreyaSecondaryButton(
+                            key: const ValueKey('save-log-button'),
+                            onPressed: _saving ? null : () => _save(log),
+                            icon: Icons.edit_rounded,
+                            label: t.correctSet,
+                          ),
+                        ),
+                      ],
                     ),
                 ],
               ),
@@ -280,6 +318,7 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
   }
 
   Widget _tiles(BuildContext context, Log log, num repStep, num weightStep) {
+    final t = FreyaTexts.of(context);
     final i18n = AppLocalizations.of(context);
     final logNotifier = ref.read(gymLogProvider.notifier);
     void setWeight(num v) {
@@ -290,20 +329,24 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
     final repUnit = freyaRepUnit(log.repetitionsUnitObj);
     final reps = _StepperTile(
       label: repUnit ?? i18n.repetitions,
-      short: repUnit ?? 'Reps',
+      short: repUnit ?? FreyaTexts.repsShort,
       value: log.repetitions,
       onChanged: (v) => logNotifier.setRepetitions(v),
       step: repStep,
-      unitForSpeech: repUnit ?? 'repetições',
+      unitForSpeech: repUnit ?? t.repetitions,
     );
-    final unit = log.weightUnitObj?.name ?? 'kg';
+    final unit = log.weightUnitObj?.name ?? FreyaTexts.kg;
     final weight = _StepperTile(
       label: '${i18n.weight} ($unit)',
       short: unit,
       value: log.weight,
       onChanged: setWeight,
       step: weightStep,
-      unitForSpeech: unit == 'kg' ? 'quilos' : unit,
+      unitForSpeech: switch (unit) {
+        FreyaTexts.kg => t.kilos,
+        FreyaTexts.lb => t.pounds,
+        _ => unit,
+      },
     );
     // Side by side; stacked when the user's text size leaves no room.
     if (MediaQuery.textScalerOf(context).scale(17) > 17 * 1.35) {
@@ -327,8 +370,8 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
         alignment: Alignment.centerLeft,
         child: TextButton.icon(
           onPressed: () => setState(() => _rirOpen = true),
-          icon: const Icon(Icons.add_rounded),
-          label: const Text('RiR', semanticsLabel: 'Repetições em reserva'),
+          icon: const FreyaIcon(Icons.add_rounded),
+          label: Text(FreyaTexts.rir, semanticsLabel: FreyaTexts.of(context).rirSpoken),
         ),
       );
     }
@@ -348,11 +391,15 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
           Row(
             children: [
               Expanded(
-                child: Text('RiR', semanticsLabel: 'Repetições em reserva', style: text.titleSmall),
+                child: Text(
+                  FreyaTexts.rir,
+                  semanticsLabel: FreyaTexts.of(context).rirSpoken,
+                  style: text.titleSmall,
+                ),
               ),
               Semantics(
                 toggled: half,
-                label: 'Mais meia repetição em reserva',
+                label: FreyaTexts.of(context).halfMoreSpoken,
                 excludeSemantics: true,
                 child: TextButton(
                   style: TextButton.styleFrom(
@@ -364,7 +411,7 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
                   ),
                   onPressed: whole == null ? null : () => set(half ? whole : whole + 0.5),
                   // 19 pt bold: large text, so crimson on the fill (4.7-4.9:1) meets 4.5:1 (audit A-009).
-                  child: Text('+½', style: freyaNumberStyle(freyaButtonTextSize)),
+                  child: Text(FreyaTexts.halfMore, style: freyaNumberStyle(freyaButtonTextSize)),
                 ),
               ),
             ],
@@ -380,9 +427,7 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
                     child: Semantics(
                       selected: whole == v,
                       button: true,
-                      label: v == 4
-                          ? '4 ou mais repetições em reserva'
-                          : '$v repetições em reserva',
+                      label: FreyaTexts.of(context).rirOf(v),
                       excludeSemantics: true,
                       child: Material(
                         color: whole == v ? c.progress : c.fill,
@@ -419,7 +464,20 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
     );
   }
 
+  /// Whether this exercise's plan was changed in this workout: its sign stays beside the plan.
+  bool _changed(GymModeState gym, SetConfigData data) => gym.pages
+      .expand((p) => p.slotPages)
+      .where(
+        (p) =>
+            p.type == SlotPageType.log &&
+            p.setConfigData!.slotEntryId == data.slotEntryId &&
+            gym.progressOf(p.key).done,
+      )
+      .map((p) => ref.watch(freyaTargetRowsProvider(p.key.replaceFirst('log:', 'timer:'))).value)
+      .any((rows) => rows?.whereType<FreyaTakenRow>().isNotEmpty ?? false);
+
   Widget _history(BuildContext context, List<Log> logs) {
+    final t = FreyaTexts.of(context);
     final c = FreyaColors.of(context);
     final text = Theme.of(context).textTheme;
     // "Última vez" = the last earlier workout: today's sets are the ones being logged now.
@@ -429,16 +487,8 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
       return const SizedBox.shrink();
     }
     final last = earlier.isEmpty ? null : earlier.first;
-    final dateFormat = localizedDate(context);
-    final days = last == null
-        ? 0
-        : DateUtils.dateOnly(clock.now()).difference(DateUtils.dateOnly(last.date)).inDays;
-    final when = switch (days) {
-      <= 0 => 'hoje',
-      1 => 'ontem',
-      <= 30 => 'há\u00A0$days\u00A0dias',
-      _ => dateFormat.format(last!.date),
-    };
+    final when = last == null ? t.today : freyaShortAgo(context, last.date);
+    final whenSpoken = last == null ? t.today : freyaAgo(context, last.date);
     return FreyaChamferCard(
       padding: EdgeInsets.zero,
       cut: freyaCutSmall,
@@ -450,37 +500,33 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               child: Row(
                 children: [
-                  Icon(
+                  FreyaIcon(
                     Icons.history_rounded,
-                    semanticLabel: last == null ? null : 'Última vez',
+                    semanticLabel: last == null ? t.lastSet : t.lastTimeTitle,
                     color: c.secondaryLabel,
                     size: 22,
                   ),
                   const SizedBox(width: 10),
                   Expanded(
-                    // Only today's sets so far: no "Última vez", but the list stays so a set can be copied.
-                    child: last == null
-                        ? Text('Hoje', style: text.bodyLarge)
-                        : Text.rich(
-                            TextSpan(
-                              children: [
-                                TextSpan(
-                                  text: _logText(context, last),
-                                  style: freyaNumberStyle(
-                                    text.bodyLarge!.fontSize!,
-                                    color: c.label,
-                                  ),
-                                ),
-                                TextSpan(
-                                  text: ' · $when',
-                                  style: TextStyle(color: c.secondaryLabel),
-                                ),
-                              ],
-                            ),
-                            style: text.bodyLarge,
+                    // Only today's sets so far: the last of them, and the list stays so a set can be copied.
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: _logText(context, last ?? logs.first),
+                            style: freyaNumberStyle(text.bodyLarge!.fontSize!, color: c.label),
                           ),
+                          TextSpan(
+                            text: ' · $when',
+                            semanticsLabel: ', $whenSpoken',
+                            style: TextStyle(color: c.secondaryLabel),
+                          ),
+                        ],
+                      ),
+                      style: text.bodyLarge,
+                    ),
                   ),
-                  Icon(
+                  FreyaIcon(
                     _historyOpen ? Icons.expand_less_rounded : Icons.expand_more_rounded,
                     color: c.secondaryLabel,
                   ),
@@ -502,7 +548,8 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
                     Text(_logText(context, l)),
                     if (!DateUtils.isSameDay(l.date, clock.now()))
                       Text(
-                        freyaAgo(context, l.date),
+                        freyaShortAgo(context, l.date),
+                        semanticsLabel: freyaAgo(context, l.date),
                         style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
                       ),
                   ],
@@ -531,7 +578,7 @@ String _logText(BuildContext context, Log l) {
         repUnit: freyaRepUnit(l.repetitionsUnitObj),
       ) ??
       '–';
-  return l.rir == null ? set : '$set (${freyaNum(context, l.rir!)}\u00A0RiR)';
+  return l.rir == null ? set : '$set (${freyaNum(context, l.rir!)}\u00A0${FreyaTexts.rir})';
 }
 
 class FreyaSetDot extends StatelessWidget {
@@ -544,12 +591,13 @@ class FreyaSetDot extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = FreyaColors.of(context);
     final color = done ? c.success : (current ? c.progress : null);
+    final side = freyaIconSize(context, current ? 12 : 10, max: 1.5);
     // A rune-like diamond: filled = done (green) / current (crimson), outlined = still to do.
     return Transform.rotate(
       angle: math.pi / 4,
       child: Container(
-        width: current ? 12 : 10,
-        height: current ? 12 : 10,
+        width: side,
+        height: side,
         decoration: BoxDecoration(
           color: color,
           borderRadius: const BorderRadius.all(Radius.circular(2)),
@@ -583,11 +631,10 @@ class _StepperTile extends StatelessWidget {
   Future<void> _keypad(BuildContext context) async {
     final ctrl = TextEditingController(
       // No thousands separator: "1.000" would fail the keypad's own check.
-      text: value == null
-          ? ''
-          : NumberFormat('0.##', Localizations.localeOf(context).toString()).format(value),
+      text: value == null ? '' : freyaKeypadNum(context, value!),
     );
     final m = MaterialLocalizations.of(context);
+    final t = FreyaTexts.of(context);
     try {
       final result = await showDialog<num>(
         context: context,
@@ -598,7 +645,7 @@ class _StepperTile extends StatelessWidget {
               void submit() {
                 final v = parseFreyaKeypad(ctrl.text);
                 if (v == null) {
-                  setDialog(() => error = 'Use um número de 0 a 9999,99 (até 2 casas decimais).');
+                  setDialog(() => error = t.keypadError(freyaKeypadNum(ctx, Log.MAX_VALUE)));
                   return;
                 }
                 Navigator.of(ctx).pop(v);
@@ -657,7 +704,7 @@ class _StepperTile extends StatelessWidget {
           ),
           Semantics(
             button: true,
-            label: '$label: $shown $unitForSpeech. Toque para digitar',
+            label: FreyaTexts.of(context).tapToType(label, shown, unitForSpeech),
             excludeSemantics: true,
             child: InkWell(
               borderRadius: BorderRadius.circular(12),
@@ -680,14 +727,14 @@ class _StepperTile extends StatelessWidget {
             children: [
               _RoundButton(
                 icon: Icons.remove_rounded,
-                label: 'Diminuir $label',
+                label: FreyaTexts.of(context).lower(label),
                 onTap: value == null
                     ? null
                     : () => onChanged(_round((value! - step) < 0 ? 0 : value! - step)),
               ),
               _RoundButton(
                 icon: Icons.add_rounded,
-                label: 'Aumentar $label',
+                label: FreyaTexts.of(context).raise(label),
                 onTap: () => onChanged(_round(math.min(Log.MAX_VALUE, (value ?? 0) + step))),
               ),
             ],
@@ -730,13 +777,17 @@ class _RoundButton extends StatelessWidget {
                 },
           child: SizedBox.square(
             dimension: 56 * scale,
-            child: Icon(icon, size: 28 * scale, color: c.label),
+            child: FreyaIcon(icon, size: 28, max: 1.5, color: c.label),
           ),
         ),
       ),
     );
   }
 }
+
+/// [v] the way the keypad reads it: no thousands separator ("1.000" would fail its own check).
+String freyaKeypadNum(BuildContext context, num v) =>
+    NumberFormat('0.##', Localizations.localeOf(context).toString()).format(v);
 
 /// The keypad's value, with upstream's log limits (LocalizedDecimalInputFormatter + validateOptionalDecimal): one
 /// decimal separator ("," or "."), at most 2 decimals, 0 … [Log.MAX_VALUE]. Null = refuse (the server would reject it

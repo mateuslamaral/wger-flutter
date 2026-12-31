@@ -26,6 +26,7 @@ import 'package:wger/features/routines/models/session.dart';
 
 import '../../../../test_data/body_weight.dart';
 import '../../reminders/helpers.dart' hide routine;
+import '../finders.dart';
 import 'dash_fixture.dart';
 
 void main() {
@@ -44,9 +45,9 @@ void main() {
     final semantics = tester.ensureSemantics();
     await pump(tester);
     expect(find.text('Dezembro'), findsOneWidget);
-    expect(find.text('6\u00A0treinos'), findsOneWidget);
-    expect(find.byIcon(Icons.check_rounded), findsNWidgets(6));
-    expect(find.text('Diário'), findsOneWidget);
+    expect(spoken('6 treinos'), findsOneWidget);
+    expect(freyaIcon(Icons.check_rounded), findsNWidgets(6 + 1)); // and beside the count
+    expect(spoken('Diário'), findsOneWidget);
     // The day's name, what it holds and the tap are one element for VoiceOver.
     final today = tester.getSemantics(find.text('29'));
     expect(
@@ -65,11 +66,11 @@ void main() {
     await pump(tester);
     await tester.tap(find.text('22'));
     await tester.pumpAndSettle();
-    expect(find.text('Terça, 22 de dezembro'), findsOneWidget);
+    expect(find.text('Ter, 22 dez'), findsOneWidget);
     expect(find.text('Peito e tríceps · 52\u00A0min'), findsOneWidget);
     await tester.tap(find.text('23'));
     await tester.pumpAndSettle();
-    expect(find.text('Nada registrado.'), findsOneWidget);
+    expect(spoken('Nada registrado'), findsOneWidget);
   });
 
   testDash('a long press begins a range, a tap ends it', (tester) async {
@@ -77,11 +78,11 @@ void main() {
     await tester.longPress(find.text('22'));
     await tester.pumpAndSettle();
     // Not ended yet: the day it began on, with its workout.
-    expect(find.text('Terça, 22 de dezembro'), findsOneWidget);
+    expect(find.text('Ter, 22 dez'), findsOneWidget);
     expect(find.text('Peito e tríceps · 52\u00A0min'), findsOneWidget);
     await tester.tap(find.text('24'));
     await tester.pumpAndSettle();
-    expect(find.text('Ter., 22 de dez. – Qui., 24 de dez.'), findsOneWidget);
+    expect(find.text('Ter, 22 dez – Qui, 24 dez'), findsOneWidget);
     // Both ends count; the 17th and the 28th don't.
     expect(find.text('Peito e tríceps · 52\u00A0min'), findsOneWidget);
     expect(find.text('Pernas · 1h\u00A01min'), findsOneWidget);
@@ -93,11 +94,11 @@ void main() {
     await tester.tap(find.byTooltip('Próximo mês'));
     await tester.pumpAndSettle();
     expect(find.text('Janeiro de 2027'), findsOneWidget);
-    expect(find.text('0\u00A0treinos'), findsOneWidget);
+    expect(spoken('0 treinos'), findsOneWidget);
     await tester.fling(find.text('14'), const Offset(300, 0), 1000);
     await tester.pumpAndSettle();
     expect(find.text('Dezembro'), findsOneWidget);
-    expect(find.text('6\u00A0treinos'), findsOneWidget);
+    expect(spoken('6 treinos'), findsOneWidget);
     for (var i = 0; i < 15; i++) {
       await tester.tap(find.byTooltip('Próximo mês'));
       await tester.pumpAndSettle();
@@ -134,7 +135,7 @@ void main() {
         routines: false,
         sessions: Stream.value([free.copyWith(routineId: id)]),
       );
-      expect(find.text('Treino'), findsOneWidget);
+      expect(spoken('Treino'), findsOneWidget);
       expect(find.text('30\u00A0min'), findsOneWidget);
     }
     await tester.pumpWidget(const SizedBox());
@@ -142,8 +143,8 @@ void main() {
       tester,
       sessions: Stream.value([free.copyWith(routineId: null), dashSession(0, pernas)]),
     );
-    expect(find.text('Treino'), findsNWidgets(2));
-    expect(find.text('2\u00A0treinos'), findsOneWidget);
+    expect(spoken('Treino'), findsNWidgets(2));
+    expect(spoken('2 treinos'), findsOneWidget);
   });
 
   testDash('it follows the sessions while open', (tester) async {
@@ -151,10 +152,10 @@ void main() {
     addTearDown(() => unawaited(sessions.close()));
     sessions.add([dashSession(0, peito)]);
     await pumpWith(tester, sessions: sessions.stream);
-    expect(find.text('Treino'), findsOneWidget);
+    expect(spoken('Treino'), findsOneWidget);
     sessions.add([dashSession(0, peito).copyWith(routineId: null), dashSession(0, pernas)]);
     await tester.pumpAndSettle();
-    expect(find.text('Treino'), findsNWidgets(2));
+    expect(spoken('Treino'), findsNWidgets(2));
   });
 
   testDash("a workout is on the owner's day; without a zone on the device's", (tester) async {
@@ -164,15 +165,15 @@ void main() {
       datetimeEnd: DateTime.utc(2026, 12, 29, 2),
     );
     await pumpWith(tester, sessions: Stream.value([late]));
-    expect(find.text('Treino'), findsNothing);
+    expect(spoken('Treino'), findsNothing);
     await tester.tap(find.text('28'));
     await tester.pumpAndSettle();
-    expect(find.text('Treino'), findsOneWidget);
+    expect(spoken('Treino'), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox());
     final noon = late.copyWith(datetimeStart: DateTime(2026, 12, 29, 12), datetimeEnd: null);
     await pumpWith(tester, sessions: Stream.value([noon]), timeZone: null);
-    expect(find.text('Treino'), findsOneWidget);
+    expect(spoken('Treino'), findsOneWidget);
   });
 
   testDash('weight in the profile unit, a measurement in its own, the diary in kcal', (
@@ -199,7 +200,7 @@ void main() {
       ('Cintura', '84,5 cm'),
       ('Diário', '1.448 kcal'),
     ]) {
-      expect(find.text(label), findsOneWidget);
+      expect(spoken(label), findsOneWidget);
       expect(find.text(value), findsOneWidget);
     }
   });
@@ -209,6 +210,6 @@ void main() {
     await tester.longPress(find.text('29'));
     await tester.pumpAndSettle();
     expect(find.text('1.448 kcal'), findsOneWidget);
-    expect(find.text('Nada registrado.'), findsNothing);
+    expect(spoken('Nada registrado'), findsNothing);
   });
 }

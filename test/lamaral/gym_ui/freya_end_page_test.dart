@@ -32,11 +32,14 @@ import 'package:wger/features/routines/providers/workout_logs_repository.dart';
 import 'package:wger/features/routines/providers/workout_session_repository.dart';
 import 'package:wger/features/routines/screens/gym_mode.dart';
 import 'package:wger/features/routines/screens/routine_screen.dart';
+import 'package:wger/features/routines/widgets/logs/exercises_expansion_card.dart';
 import 'package:wger/features/trophies/models/user_trophy.dart';
 import 'package:wger/features/trophies/models/user_trophy_context_data.dart';
 import 'package:wger/features/trophies/providers/trophy_repository.dart';
 import 'package:wger/lamaral/gym_ui/dashboard/freya_stored_workout.dart';
+import 'package:wger/lamaral/gym_ui/freya_exercise_tile.dart';
 import 'package:wger/lamaral/gym_ui/freya_log_page.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 import 'package:wger/lamaral/lamaral.dart';
 import 'package:wger/lamaral/live_activity/live_activity.dart';
@@ -47,6 +50,7 @@ import '../../../test_data/trophies.dart';
 import '../../features/routines/screens/gym_mode_test.mocks.dart';
 import '../../helpers/fake_connectivity.dart';
 import '../../helpers/pump_app.dart';
+import 'finders.dart';
 
 const _longName =
     'Hipertrofia de membros superiores com ênfase em peitoral, ombros e tríceps, fase dois do ciclo de verão';
@@ -96,9 +100,10 @@ void main() {
     String? loggedIn,
     bool online = true,
     double textScale = 1,
+    Size size = const Size(390, 844),
     List<UserTrophy> Function()? trophies,
   }) async {
-    tester.view.physicalSize = const Size(1170, 2532);
+    tester.view.physicalSize = size * 3;
     tester.view.devicePixelRatio = 3;
     tester.platformDispatcher.textScaleFactorTestValue = textScale;
     addTearDown(tester.view.reset);
@@ -226,7 +231,7 @@ void main() {
   }
 
   Future<void> save(WidgetTester tester) async {
-    await tester.tap(find.text('Salvar treino'));
+    await tester.tap(spoken('Salvar treino'));
     await tester.pumpAndSettle();
   }
 
@@ -265,8 +270,8 @@ void main() {
     at('the feeling, the comment and both times reach the saved session', (tester) async {
       await openGym(tester);
       await goToEnd(tester);
-      await tapVisible(tester, find.text('Bom'));
-      await tapVisible(tester, find.text('Horário e comentário'));
+      await tapVisible(tester, spoken('Bom'));
+      await tapVisible(tester, spoken(RegExp('^Horário e comentário')));
       await tester.enterText(find.byKey(const ValueKey('end-notes')), 'Ombro ok');
       tester
           .widget<TimeInputWidget>(find.byKey(const ValueKey('time-start')))
@@ -276,7 +281,7 @@ void main() {
           .onChanged(const TimeOfDay(hour: 18, minute: 40));
       await tester.pumpAndSettle();
       // Folding the row away must not drop what was typed.
-      await tapVisible(tester, find.text('Horário e comentário'));
+      await tapVisible(tester, spoken(RegExp('^Horário e comentário')));
       expect(find.byKey(const ValueKey('end-notes')), findsNothing);
       await save(tester);
 
@@ -306,7 +311,7 @@ void main() {
         loggedIn: 's1',
       );
       await goToEnd(tester);
-      await tapVisible(tester, find.text('Horário e comentário'));
+      await tapVisible(tester, spoken(RegExp('^Horário e comentário')));
       expect(find.widgetWithText(TextFormField, 'Antigo'), findsOneWidget);
       await tester.enterText(find.byKey(const ValueKey('end-notes')), '');
       await tapVisible(tester, find.byTooltip('Limpar texto'));
@@ -342,7 +347,7 @@ void main() {
       );
       await openGym(tester, routine: routineWith(session: running));
       await goToEnd(tester);
-      expect(find.text('50 min'), findsOneWidget);
+      expect(find.text('50\u00A0min'), findsOneWidget);
       await save(tester);
       final saved = edited();
       expect(saved.id, 's1');
@@ -376,7 +381,7 @@ void main() {
         await openGym(tester, routine: routineWith(session: morning));
         await goToEnd(tester);
         expect(find.text('0 kg'), findsOneWidget);
-        await tapVisible(tester, find.text('Terminar sem salvar'));
+        await tapVisible(tester, spoken('Terminar sem salvar'));
         verifyNever(sessionRepo.addLocalDrift(any));
         verifyNever(sessionRepo.editLocalDrift(any));
         expect(gym().state.isInitialized, isFalse);
@@ -385,7 +390,7 @@ void main() {
       at('nothing logged but saved: a session of its own', (tester) async {
         await openGym(tester, routine: routineWith(session: morning));
         await goToEnd(tester);
-        await tapVisible(tester, find.text('Bom'));
+        await tapVisible(tester, spoken('Bom'));
         await save(tester);
         verifyNever(sessionRepo.editLocalDrift(any));
         final saved =
@@ -415,7 +420,7 @@ void main() {
           loggedIn: 'evening',
         );
         await goToEnd(tester);
-        expect(find.text('Terminar sem salvar'), findsNothing);
+        expect(spoken('Terminar sem salvar'), findsNothing);
         await save(tester);
         expect(edited().id, 'evening');
       });
@@ -487,12 +492,12 @@ void main() {
       );
       await openGym(tester, routine: routineWith(session: morning));
       await goToEnd(tester);
-      await tapVisible(tester, find.text('Bom'));
-      await tapVisible(tester, find.text('Horário e comentário'));
+      await tapVisible(tester, spoken('Bom'));
+      await tapVisible(tester, spoken(RegExp('^Horário e comentário')));
       expect(find.widgetWithText(TextFormField, 'De manhã'), findsNothing);
       stream.add([morning, session('evening', DateTime(2021, 5, 4, 18, 2))]);
       await tester.pumpAndSettle();
-      expect(find.text('52 min'), findsOneWidget);
+      expect(find.text('52\u00A0min'), findsOneWidget);
       expect(find.widgetWithText(TextFormField, 'De manhã'), findsNothing);
       await save(tester);
 
@@ -536,7 +541,7 @@ void main() {
       final noon = session('noon', DateTime(2021, 5, 4, 14));
       await openGym(tester, routine: routineWith(session: noon));
       await goToEnd(tester);
-      await tapVisible(tester, find.text('Horário e comentário'));
+      await tapVisible(tester, spoken(RegExp('^Horário e comentário')));
       tester
           .widget<TimeInputWidget>(find.byKey(const ValueKey('time-start')))
           .onChanged(const TimeOfDay(hour: 7, minute: 50));
@@ -556,9 +561,9 @@ void main() {
       final noon = session('noon', DateTime(2021, 5, 4, 14));
       await openGym(tester, routine: routineWith(session: noon));
       await goToEnd(tester);
-      await tapVisible(tester, find.text('Horário e comentário'));
+      await tapVisible(tester, spoken(RegExp('^Horário e comentário')));
       pickTime(tester, 'time-start', 14, 0);
-      await tapVisible(tester, find.text('Voltar ao treino'));
+      await tapVisible(tester, spoken(RegExp('^Voltar ao treino')));
       stream.add([
         session('evening', DateTime(2021, 5, 4, 18, 2)),
         noon.copyWith(datetimeEnd: DateTime(2021, 5, 4, 16)),
@@ -577,7 +582,7 @@ void main() {
       ) async {
         await openGym(tester, done: 1);
         await goToEnd(tester);
-        await tapVisible(tester, find.text('Horário e comentário'));
+        await tapVisible(tester, spoken(RegExp('^Horário e comentário')));
         pickTime(tester, 'time-start', 17, 50);
         if (cleared) {
           await tapVisible(tester, find.byTooltip('Limpar texto'));
@@ -587,11 +592,11 @@ void main() {
         await tester.pumpAndSettle();
 
         // Only looked at the sets: kept.
-        await tapVisible(tester, find.text('Voltar ao treino'));
+        await tapVisible(tester, spoken(RegExp('^Voltar ao treino')));
         await goToEnd(tester);
         expect(find.text(cleared ? '17:50–?' : '17:50–18:50'), findsOneWidget);
 
-        await tapVisible(tester, find.text('Voltar ao treino'));
+        await tapVisible(tester, spoken(RegExp('^Voltar ao treino')));
         final open = gym().state.pages
             .expand((p) => p.slotPages)
             .where((p) => p.type == SlotPageType.log)
@@ -609,7 +614,7 @@ void main() {
     at('workout started over: the comment field shows only what will be saved', (tester) async {
       await openGym(tester);
       await goToEnd(tester);
-      await tapVisible(tester, find.text('Horário e comentário'));
+      await tapVisible(tester, spoken(RegExp('^Horário e comentário')));
       // Focused, so the page stays alive behind the others.
       await tapVisible(tester, find.byKey(const ValueKey('end-notes')));
       await tester.enterText(find.byKey(const ValueKey('end-notes')), 'Ombro ok');
@@ -627,8 +632,8 @@ void main() {
     at('a session that arrives late takes over what was already filled in', (tester) async {
       await openGym(tester, routine: routineWith(noSession: true));
       await goToEnd(tester);
-      await tapVisible(tester, find.text('Bom'));
-      await tapVisible(tester, find.text('Horário e comentário'));
+      await tapVisible(tester, spoken('Bom'));
+      await tapVisible(tester, spoken(RegExp('^Horário e comentário')));
       await tester.enterText(find.byKey(const ValueKey('end-notes')), 'Ombro ok');
       tester
           .widget<TimeInputWidget>(find.byKey(const ValueKey('time-end')))
@@ -652,13 +657,13 @@ void main() {
     ) async {
       await openGym(tester, done: 1);
       await goToEnd(tester);
-      await tapVisible(tester, find.text('Bom'));
-      await tapVisible(tester, find.text('Horário e comentário'));
+      await tapVisible(tester, spoken('Bom'));
+      await tapVisible(tester, spoken(RegExp('^Horário e comentário')));
       await tester.enterText(find.byKey(const ValueKey('end-notes')), 'Ombro ok');
-      await tapVisible(tester, find.text('Voltar ao treino'));
+      await tapVisible(tester, spoken(RegExp('^Voltar ao treino')));
       now = DateTime(2021, 5, 4, 19, 30);
       await goToEnd(tester);
-      expect(find.text('1h 28min'), findsOneWidget);
+      expect(find.text('1h\u00A028min'), findsOneWidget);
       await save(tester);
 
       final saved = edited();
@@ -672,8 +677,8 @@ void main() {
     ) async {
       await openGym(tester);
       await goToEnd(tester);
-      await tapVisible(tester, find.text('Bom'));
-      await tester.tap(find.byIcon(Icons.close_rounded));
+      await tapVisible(tester, spoken('Bom'));
+      await tester.tap(freyaIcon(Icons.close_rounded));
       await tester.pumpAndSettle();
       await tester.tap(find.text('abrir'));
       await tester.pumpAndSettle();
@@ -699,13 +704,13 @@ void main() {
       final start = DateTime(2021, 5, 4, 23, 30, 40);
       await openGym(tester, routine: routineWith(session: session('s1', start)));
       await goToEnd(tester);
-      await tapVisible(tester, find.text('Horário e comentário'));
+      await tapVisible(tester, spoken(RegExp('^Horário e comentário')));
       void pick(int h, int m) => tester
           .widget<TimeInputWidget>(find.byKey(const ValueKey('time-end')))
           .onChanged(TimeOfDay(hour: h, minute: m));
       pick(23, 30);
       await tester.pumpAndSettle();
-      expect(find.text('0 min'), findsOneWidget);
+      expect(find.text('0\u00A0min'), findsOneWidget);
       pick(0, 10);
       await tester.pumpAndSettle();
       await save(tester);
@@ -715,12 +720,12 @@ void main() {
     at('a comment longer than the server takes is not saved', (tester) async {
       await openGym(tester);
       await goToEnd(tester);
-      await tapVisible(tester, find.text('Horário e comentário'));
+      await tapVisible(tester, spoken(RegExp('^Horário e comentário')));
       // One visible character each, so the field itself lets them through.
       await tester.enterText(find.byKey(const ValueKey('end-notes')), '👨‍👩‍👧‍👦' * 900);
       await save(tester);
       verifyNever(sessionRepo.editLocalDrift(any));
-      expect(find.textContaining('comentário é longo demais'), findsOneWidget);
+      expect(find.text('Comentário longo demais'), findsOneWidget);
       await tester.pump(const Duration(seconds: 5));
     });
 
@@ -729,14 +734,14 @@ void main() {
       await goToEnd(tester);
       stream.addError(StateError('db'));
       await tester.pumpAndSettle();
-      expect(find.text('Salvar treino'), findsNothing);
-      await tester.tap(find.text('Tentar de novo'));
+      expect(spoken('Salvar treino'), findsNothing);
+      await tester.tap(spoken('Tentar de novo'));
       await tester.pumpAndSettle();
-      expect(find.text('Salvar treino'), findsOneWidget);
+      expect(spoken('Salvar treino'), findsOneWidget);
 
       stream.addError(StateError('db'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Terminar sem salvar'));
+      await tester.tap(spoken('Terminar sem salvar'));
       await tester.pumpAndSettle();
       expect(find.byType(GymModeScreen), findsNothing);
       expect(gym().state.isInitialized, isFalse);
@@ -745,14 +750,14 @@ void main() {
     at('times that cannot be right are not saved and the workout stays open', (tester) async {
       await openGym(tester);
       await goToEnd(tester);
-      await tapVisible(tester, find.text('Horário e comentário'));
+      await tapVisible(tester, spoken(RegExp('^Horário e comentário')));
       tester
           .widget<TimeInputWidget>(find.byKey(const ValueKey('time-start')))
           .onChanged(const TimeOfDay(hour: 19, minute: 30));
       await tester.pumpAndSettle();
       await save(tester);
       verifyNever(sessionRepo.editLocalDrift(any));
-      expect(find.text('O término não pode ser antes do início.'), findsOneWidget);
+      expect(find.text('Fim antes do início'), findsOneWidget);
       expect(gym().state.isInitialized, isTrue);
 
       tester
@@ -761,20 +766,20 @@ void main() {
       await tester.pumpAndSettle(const Duration(seconds: 5));
       await save(tester);
       verifyNever(sessionRepo.editLocalDrift(any));
-      expect(find.textContaining('mais de 5 horas'), findsOneWidget);
+      expect(find.text('Mais de 5 h. Confira os horários'), findsOneWidget);
       await tester.pump(const Duration(seconds: 5));
     });
 
     at('a save that fails keeps the page, the edits and the workout', (tester) async {
       await openGym(tester);
       await goToEnd(tester);
-      await tapVisible(tester, find.text('Bom'));
+      await tapVisible(tester, spoken('Bom'));
       when(sessionRepo.editLocalDrift(any)).thenAnswer((_) async => throw StateError('disk'));
-      await tester.tap(find.text('Salvar treino'));
+      await tester.tap(spoken('Salvar treino'));
       await tester.pumpAndSettle();
       expect(find.byType(GymModeScreen), findsOneWidget);
       expect(gym().state.isInitialized, isTrue);
-      expect(find.text('Não foi possível salvar. Tente de novo.'), findsOneWidget);
+      expect(find.text('Não salvou. Tente de novo.'), findsOneWidget);
 
       clearInteractions(sessionRepo);
       when(sessionRepo.editLocalDrift(any)).thenAnswer((_) async {});
@@ -807,12 +812,12 @@ void main() {
         final sets = gym().state.pages.expand((p) => p.slotPages);
         gym().goTo(sets.firstWhere((p) => p.type == SlotPageType.log).pageIndex);
         await tester.pumpAndSettle();
-        await tester.tap(find.byIcon(Icons.more_horiz_rounded).last);
+        await tester.tap(freyaIcon(Icons.more_horiz_rounded).last);
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Terminar treino'));
+        await tester.tap(find.text('Terminar'));
         await tester.pumpAndSettle();
 
-        expect(find.text('Salvar treino'), findsOneWidget);
+        expect(spoken('Salvar treino'), findsOneWidget);
         expect(gym().state.isInitialized, isTrue);
         expect(find.bySemanticsLabel('2 de ${setCount()} séries feitas'), findsOneWidget);
         await save(tester);
@@ -823,9 +828,9 @@ void main() {
     at('stopped early: Voltar ao treino goes to the first set still open', (tester) async {
       await openGym(tester, done: 1);
       await goToEnd(tester);
-      expect(find.text('Fim do treino'), findsOneWidget);
-      expect(find.text('Treino concluído'), findsNothing);
-      await tapVisible(tester, find.text('Voltar ao treino'));
+      expect(spoken(RegExp('Treino concluído')), findsNothing);
+      expect(spoken('Voltar ao treino, faltam ${setCount() - 1} séries'), findsOneWidget);
+      await tapVisible(tester, spoken(RegExp('^Voltar ao treino')));
       expect(find.byType(FreyaLogPage), findsOneWidget);
       final open = gym().state.pages
           .expand((p) => p.slotPages)
@@ -837,9 +842,12 @@ void main() {
     at('all sets done: Treino concluído, and nothing to go back to', (tester) async {
       await openGym(tester, done: 99);
       await goToEnd(tester);
-      expect(find.text('Treino concluído'), findsOneWidget);
-      expect(find.text('Voltar ao treino'), findsNothing);
-      expect(find.bySemanticsLabel('${setCount()} de ${setCount()} séries feitas'), findsOneWidget);
+      expect(spoken(RegExp('Treino concluído')), findsOneWidget);
+      expect(spoken(RegExp('^Voltar ao treino')), findsNothing);
+      expect(
+        find.bySemanticsLabel('${setCount()} de ${setCount()} séries feitas. Treino concluído'),
+        findsOneWidget,
+      );
     });
 
     at('it is the last page: a swipe on it neither moves on nor clears the workout', (
@@ -849,7 +857,7 @@ void main() {
       await goToEnd(tester);
       await tester.fling(find.byType(PageView), const Offset(-300, 0), 1500);
       await tester.pumpAndSettle();
-      expect(find.text('Salvar treino'), findsOneWidget);
+      expect(spoken('Salvar treino'), findsOneWidget);
       expect(gym().state.isInitialized, isTrue);
     });
 
@@ -858,7 +866,7 @@ void main() {
     ) async {
       await openGym(tester, routine: routineWith(noSession: true));
       await goToEnd(tester);
-      await tapVisible(tester, find.text('Terminar sem salvar'));
+      await tapVisible(tester, spoken('Terminar sem salvar'));
       verifyNever(sessionRepo.addLocalDrift(any));
       verifyNever(sessionRepo.editLocalDrift(any));
       expect(find.byType(GymModeScreen), findsNothing);
@@ -868,8 +876,8 @@ void main() {
     at('with sets logged there is no way to end without saving', (tester) async {
       await openGym(tester);
       await goToEnd(tester);
-      expect(find.text('Salvar treino'), findsOneWidget);
-      expect(find.text('Terminar sem salvar'), findsNothing);
+      expect(spoken('Salvar treino'), findsOneWidget);
+      expect(spoken('Terminar sem salvar'), findsNothing);
     });
 
     at('the record of this session is named with its set', (
@@ -882,7 +890,7 @@ void main() {
         ],
       );
       await goToEnd(tester);
-      expect(find.text('Recorde pessoal'), findsOneWidget);
+      expect(spoken('Recorde pessoal'), findsOneWidget);
       expect(find.text('5\u00A0×\u00A0100\u00A0kg'), findsOneWidget);
     });
 
@@ -919,7 +927,7 @@ void main() {
         ],
       );
       await goToEnd(tester);
-      expect(find.text('2 recordes pessoais'), findsOneWidget);
+      expect(spoken('2 recordes pessoais'), findsOneWidget);
       // One line for the exercise, the best first.
       expect(
         find.text('12\u00A0×\u00A082,5\u00A0kg · 10\u00A0×\u00A080\u00A0kg'),
@@ -974,8 +982,8 @@ void main() {
     at('without an end time the duration is a dash', (tester) async {
       await openGym(tester);
       await goToEnd(tester);
-      expect(find.text('52 min'), findsOneWidget);
-      await tapVisible(tester, find.text('Horário e comentário'));
+      expect(find.text('52\u00A0min'), findsOneWidget);
+      await tapVisible(tester, spoken(RegExp('^Horário e comentário')));
       await tapVisible(tester, find.byTooltip('Limpar texto'));
       expect(find.text('–'), findsOneWidget);
       expect(find.bySemanticsLabel(RegExp('sem horário de término')), findsOneWidget);
@@ -1002,7 +1010,7 @@ void main() {
           if (saves) {
             await save(tester);
           } else {
-            await tapVisible(tester, find.text('Terminar sem salvar'));
+            await tapVisible(tester, spoken('Terminar sem salvar'));
           }
           final end = calls.singleWhere((c) => c.method == kLaMethodEnd).arguments as Map;
           expect(end['reason'], saves ? kLaReasonFinished : kLaReasonAbandoned);
@@ -1019,8 +1027,8 @@ void main() {
       await openGym(tester, trophies: () => throw Exception('server'));
       await goToEnd(tester);
       await tester.pump(const Duration(seconds: 5));
-      expect(find.text('52 min'), findsOneWidget);
-      expect(find.text('Recorde pessoal'), findsNothing);
+      expect(find.text('52\u00A0min'), findsOneWidget);
+      expect(spoken('Recorde pessoal'), findsNothing);
       await save(tester);
       expect(edited().id, 's1');
     });
@@ -1031,8 +1039,8 @@ void main() {
         trophies: () => [getTestPrUserTrophy(sessionId: 'other', logId: 'x')],
       );
       await goToEnd(tester);
-      expect(find.text('Duração'), findsOneWidget);
-      expect(find.text('Recorde pessoal'), findsNothing);
+      expect(spoken(RegExp('^Duração, ')), findsOneWidget);
+      expect(spoken('Recorde pessoal'), findsNothing);
     });
 
     at('a record the server works out late still shows up', (tester) async {
@@ -1042,11 +1050,11 @@ void main() {
         trophies: () => ready ? [getTestPrUserTrophy(sessionId: 's1', logId: '1')] : const [],
       );
       await goToEnd(tester);
-      expect(find.text('Recorde pessoal'), findsNothing);
+      expect(spoken('Recorde pessoal'), findsNothing);
       ready = true;
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
-      expect(find.text('Recorde pessoal'), findsOneWidget);
+      expect(spoken('Recorde pessoal'), findsOneWidget);
     });
 
     at('offline: no records request, the numbers are there and saving works', (tester) async {
@@ -1059,10 +1067,10 @@ void main() {
           language: anyNamed('language'),
         ),
       );
-      expect(find.text('52 min'), findsOneWidget);
+      expect(find.text('52\u00A0min'), findsOneWidget);
       expect(find.text('220 kg'), findsOneWidget); // 10 × 10 kg + 12 × 10 kg
-      await tester.scrollUntilVisible(find.text('Exercícios'), 200, scrollable: _pageScroll());
-      expect(find.text('Exercícios'), findsOneWidget);
+      await tester.scrollUntilVisible(find.byType(ExercisesCard), 200, scrollable: _pageScroll());
+      expect(find.byType(ExercisesCard), findsOneWidget);
       await save(tester);
       expect(edited().id, 's1');
     });
@@ -1076,7 +1084,7 @@ void main() {
           textScale: scale,
         );
         await goToEnd(tester);
-        await tapVisible(tester, find.text('Horário e comentário'));
+        await tapVisible(tester, spoken(RegExp('^Horário e comentário')));
         await tapVisible(tester, find.byKey(const ValueKey('end-notes')));
         tester.view.viewInsets = const FakeViewPadding(bottom: 336 * 3);
         await tester.pumpAndSettle();
@@ -1087,7 +1095,7 @@ void main() {
         expect(field.top, greaterThanOrEqualTo(0));
         expect(field.top + 24 * scale, lessThanOrEqualTo(844 - 336));
         expect(tester.testTextInput.isVisible, isTrue, reason: 'the field kept its focus');
-        await tapVisible(tester, find.text('Salvar treino'));
+        await tapVisible(tester, spoken('Salvar treino'));
         expect(edited().notes, 'Ombro ok');
       });
 
@@ -1103,13 +1111,31 @@ void main() {
         );
         await goToEnd(tester);
         expect(tester.takeException(), isNull, reason: 'top');
-        await tapVisible(tester, find.text('Horário e comentário'));
+        expect(tester.getSemantics(spoken('Salvar treino')).label, 'Salvar treino');
+        // The icons above the two numbers grow with the text, both of them.
+        final grown = scale.clamp(1.0, 2.0);
+        final card = find.byType(FreyaChamferCard).first;
+        Finder icon(Type type) => find.descendant(of: card, matching: find.byType(type));
+        expect(tester.getSize(icon(FreyaIcon)).width, 24 * grown);
+        expect(tester.widget<FreyaDumbbellIcon>(icon(FreyaDumbbellIcon)).size, 20 * grown);
+        await tapVisible(tester, spoken(RegExp('^Horário e comentário')));
         expect(tester.takeException(), isNull, reason: 'details');
-        await tester.scrollUntilVisible(find.text('Exercícios'), 200, scrollable: _pageScroll());
+        await tester.scrollUntilVisible(find.byType(ExercisesCard), 200, scrollable: _pageScroll());
         await tester.drag(_pageScroll(), const Offset(0, -3000));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull, reason: 'bottom');
-        expect(find.text('Salvar treino').hitTestable(), findsOneWidget);
+        await tapVisible(tester, find.byType(FreyaExerciseTile).first);
+        expect(freyaIcon(Icons.expand_less_rounded), findsWidgets);
+        expect(tester.takeException(), isNull, reason: 'an exercise opened');
+        expect(spoken('Salvar treino').hitTestable(), findsOneWidget);
+      });
+
+      at('no overflow at ${scale}x text on the narrowest phone', (tester) async {
+        await openGym(tester, done: 1, textScale: scale, size: const Size(320, 568));
+        await goToEnd(tester);
+        await tester.drag(_pageScroll(), const Offset(0, -3000));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
       });
     }
   }, skip: !FreyaFeatures.gymUi);

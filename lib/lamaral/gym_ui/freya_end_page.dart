@@ -51,6 +51,9 @@ import 'package:wger/features/trophies/models/user_trophy_context_data.dart';
 import 'package:wger/features/trophies/providers/trophy_notifier.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/lamaral/gym_ui/progression/target_card.dart';
+import 'package:wger/lamaral/gym_ui/strings.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_facts.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 
@@ -339,15 +342,15 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
       showSnackbar(
         context,
         before
-            ? 'O término não pode ser antes do início.'
-            : 'O treino ficou com mais de ${sessionMaxDuration.inHours} horas. Confira os horários.',
+            ? FreyaTexts.of(context).endBeforeStart
+            : FreyaTexts.of(context).tooLong(sessionMaxDuration.inHours),
       );
       return;
     }
 
     if ((draft.notes?.length ?? 0) > WorkoutSession.maxNotesChars) {
       setState(() => _detailsOpen = true);
-      showSnackbar(context, 'O comentário é longo demais. Encurte um pouco para salvar.');
+      showSnackbar(context, FreyaTexts.of(context).commentTooLong);
       return;
     }
 
@@ -363,13 +366,21 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
       _logger.warning('Could not save the session', e, s);
       if (mounted) {
         setState(() => _saving = false);
-        showSnackbar(context, 'Não foi possível salvar. Tente de novo.');
+        showSnackbar(
+          context,
+          FreyaTexts.of(context).notSaved,
+        );
       }
       return;
     }
     HapticFeedback.mediumImpact();
     if (mounted) {
-      showSnackbar(context, 'Treino salvo', center: true, duration: const Duration(seconds: 2));
+      showSnackbar(
+        context,
+        FreyaTexts.of(context).workoutSaved,
+        center: true,
+        duration: const Duration(seconds: 2),
+      );
     }
     _finish();
   }
@@ -401,14 +412,11 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
     final c = FreyaColors.of(context);
     final gym = ref.watch(gymStateProvider);
     _readSets(gym);
-    final allDone = _sets.total > 0 && _sets.done == _sets.total;
 
     final header = FreyaGymHeader(
-      title: allDone ? 'Treino concluído' : 'Fim do treino',
-      subtitle: [
-        ?gym.routine.dayData.firstWhereOrNull((d) => d.day?.id == gym.dayId)?.day?.name,
-        gym.routine.name,
-      ].where((e) => e.isNotEmpty).join(' · '),
+      title:
+          gym.routine.dayData.firstWhereOrNull((d) => d.day?.id == gym.dayId)?.day?.name ??
+          gym.routine.name,
     );
     ref.watch(freyaEndEditsProvider);
     if (gym.isInitialized) {
@@ -446,11 +454,15 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
                     FreyaPrimaryButton(
                       onPressed: () => ref.invalidate(workoutSessionProvider),
                       icon: Icons.refresh_rounded,
-                      label: 'Tentar de novo',
+                      iconOnly: true,
+                      label: FreyaTexts.of(context).tryAgain,
                     ),
                     TextButton(
                       onPressed: _saving ? null : () => _finish(saved: false),
-                      child: const Text('Terminar sem salvar'),
+                      child: Text(
+                        FreyaTexts.of(context).dontSave,
+                        semanticsLabel: FreyaTexts.of(context).dontSaveSpoken,
+                      ),
                     ),
                   ],
                 ),
@@ -501,11 +513,39 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
           if (_sets.firstOpen case final open?) ...[
             Center(
               child: TextButton(
+                style: TextButton.styleFrom(
+                  backgroundColor: FreyaColors.of(context).fill,
+                  padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(color: FreyaColors.of(context).label.withValues(alpha: 0.08)),
+                  ),
+                ),
                 onPressed: _saving ? null : () => ref.read(gymStateProvider.notifier).goTo(open),
-                child: const FreyaLinkLabel('Voltar ao treino'),
+                child: Semantics(
+                  label: FreyaTexts.of(context).backToWorkout(_sets.total - _sets.done),
+                  excludeSemantics: true,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      FreyaSetIcon(size: 13, open: true, color: FreyaColors.of(context).label),
+                      const SizedBox(width: 8),
+                      Text(
+                        '${_sets.total - _sets.done}',
+                        style: freyaNumberStyle(20, color: FreyaColors.of(context).label),
+                      ),
+                      const SizedBox(width: 4),
+                      FreyaIcon(
+                        Icons.play_arrow_rounded,
+                        size: 26,
+                        color: FreyaColors.of(context).accentBright,
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 14),
           ],
           _Numbers(session: session),
           if (records.isNotEmpty) ...[
@@ -548,13 +588,17 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
             key: const ValueKey('save-button'),
             onPressed: _saving ? null : _save,
             icon: Icons.check_rounded,
-            label: 'Salvar treino',
+            iconOnly: true,
+            label: FreyaTexts.of(context).saveWorkout,
           ),
           // With sets logged the session exists already and has to get its end time.
           if (nothingDone)
             TextButton(
               onPressed: _saving ? null : () => _finish(saved: false),
-              child: const Text('Terminar sem salvar'),
+              child: Text(
+                FreyaTexts.of(context).dontSave,
+                semanticsLabel: FreyaTexts.of(context).dontSaveSpoken,
+              ),
             ),
         ],
       ),
@@ -576,7 +620,6 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
 
   /// "Horário e comentário 18:02–18:54": prefilled and folded; one tap opens the fields in place.
   Widget _details(BuildContext context, WorkoutSession draft) {
-    final i18n = AppLocalizations.of(context);
     final c = FreyaColors.of(context);
     final theme = Theme.of(context);
     final text = theme.textTheme;
@@ -592,13 +635,13 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
     final start = TimeInputWidget(
       key: const ValueKey('time-start'),
       value: TimeOfDay.fromDateTime(draft.datetimeStart.toLocal()),
-      labelText: i18n.timeStart,
+      labelText: FreyaTexts.of(context).timeStart,
       onChanged: _editStart,
     );
     final finish = TimeInputWidget(
       key: const ValueKey('time-end'),
       value: end == null ? null : TimeOfDay.fromDateTime(end.toLocal()),
-      labelText: 'Hora de término',
+      labelText: FreyaTexts.of(context).timeEnd,
       onCleared: () => _editEnd(null),
       onChanged: _editEnd,
     );
@@ -625,15 +668,26 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
                           spacing: 12,
                           runSpacing: 2,
                           children: [
-                            Text('Horário e comentário', style: text.bodyLarge),
-                            Text(
-                              times,
-                              style: freyaNumberStyle(
-                                17,
-                                color: c.secondaryLabel,
-                                weight: FontWeight.w600,
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: FreyaFact(
+                                times,
+                                icon: Icons.schedule_rounded,
+                                size: 22,
+                                label: FreyaTexts.of(context).timeAndComment(times),
+                                style: freyaNumberStyle(
+                                  17,
+                                  color: c.label,
+                                  weight: FontWeight.w600,
+                                ),
                               ),
                             ),
+                            if (!_detailsOpen && notes.isEmpty)
+                              FreyaIcon(
+                                Icons.add_comment_outlined,
+                                size: 22,
+                                color: c.secondaryLabel,
+                              ),
                             if (notes.isNotEmpty && !_detailsOpen)
                               SizedBox(
                                 width: double.infinity,
@@ -648,7 +702,7 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      Icon(
+                      FreyaIcon(
                         _detailsOpen ? Icons.expand_less_rounded : Icons.expand_more_rounded,
                         color: c.secondaryLabel,
                       ),
@@ -688,7 +742,9 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
                     child: TextFormField(
                       key: const ValueKey('end-notes'),
                       initialValue: draft.notes,
-                      decoration: const InputDecoration(labelText: 'Comentário'),
+                      decoration: InputDecoration(
+                        labelText: FreyaTexts.of(context).comment,
+                      ),
                       minLines: 2,
                       maxLines: 5,
                       // Counts what is seen, so one emoji is 1; _save checks the length the server counts.
@@ -707,7 +763,7 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
   }
 }
 
-/// The page's one glow: a green ring filled by the sets done, "18/18 séries" inside. The runes stay beside it.
+/// The page's one glow: a green ring filled by the sets done, "18/18" inside. The runes stay beside it.
 class _Hero extends StatelessWidget {
   const _Hero({required this.done, required this.total, required this.width});
 
@@ -718,7 +774,6 @@ class _Hero extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = FreyaColors.of(context);
-    final text = Theme.of(context).textTheme;
     final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.4);
     final size = (176 * scale).clamp(0, width - 120).toDouble();
     const top = 12.0;
@@ -734,7 +789,10 @@ class _Hero extends StatelessWidget {
             top: top,
             left: (width - size) / 2,
             child: Semantics(
-              label: '$done de $total séries feitas',
+              label: [
+                FreyaTexts.of(context).setsDone(done, total),
+                if (complete) FreyaTexts.of(context).workoutDone,
+              ].join('. '),
               excludeSemantics: true,
               child: SizedBox.square(
                 dimension: size,
@@ -755,13 +813,11 @@ class _Hero extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           if (complete)
-                            Icon(Icons.check_rounded, size: 34, color: c.success)
+                            FreyaIcon(Icons.check_rounded, size: 34, color: c.success)
                           else
                             FreyaDumbbellIcon(size: 24, color: c.secondaryLabel),
                           const SizedBox(height: 4),
                           Text('$done/$total', style: freyaNumberStyle(44, color: c.label)),
-                          const SizedBox(height: 2),
-                          Text('séries', style: text.bodyLarge!.copyWith(color: c.secondaryLabel)),
                         ],
                       ),
                     ),
@@ -784,35 +840,29 @@ class _Numbers extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = FreyaTexts.of(context);
     final i18n = AppLocalizations.of(context);
     final c = FreyaColors.of(context);
-    final text = Theme.of(context).textTheme;
 
     final d = session.duration;
     final valid = d != null && !d.isNegative;
     final h = valid ? d.inHours : 0;
     final m = valid ? d.inMinutes.remainder(60) : 0;
-    final duration = !valid ? '–' : (h == 0 ? '$m min' : '${h}h ${m}min');
+    final duration = !valid
+        ? '–'
+        : (h == 0 ? FreyaTexts.minutes(m) : FreyaTexts.hoursMinutes(h, m));
     // Mostly one system per user: the higher one, as upstream's summary.
     final imperial = session.volume['imperial']! > session.volume['metric']!;
     final volume = session.volume[imperial ? 'imperial' : 'metric']!.round();
     final volumeText = '${freyaNum(context, volume)} ${imperial ? i18n.lb : i18n.kg}';
 
-    Widget number(String label, String value, String spoken) => Semantics(
+    Widget number(Widget icon, String label, String value, String spoken) => Semantics(
       container: true,
       label: '$label, $spoken',
       excludeSemantics: true,
       child: Column(
         children: [
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              label,
-              maxLines: 1,
-              softWrap: false,
-              style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
-            ),
-          ),
+          icon,
           const SizedBox(height: 4),
           FittedBox(
             fit: BoxFit.scaleDown,
@@ -827,14 +877,25 @@ class _Numbers extends StatelessWidget {
       ),
     );
     final a = number(
+      FreyaIcon(
+        Icons.schedule_rounded,
+        size: 24,
+        color: c.secondaryLabel,
+      ),
       i18n.duration,
       duration,
-      !valid ? 'sem horário de término' : '${h == 0 ? '' : '$h horas e '}$m minutos',
+      !valid ? t.noEndTime : t.spokenDuration(d),
     );
     final b = number(
+      SizedBox(
+        height: freyaIconSize(context, 24),
+        child: Center(
+          child: FreyaDumbbellIcon(size: freyaIconSize(context, 20), color: c.secondaryLabel),
+        ),
+      ),
       i18n.volume,
       volumeText,
-      '${freyaNum(context, volume)} ${imperial ? 'libras' : 'quilos'}',
+      '${freyaNum(context, volume)} ${imperial ? t.pounds : t.kilos}',
     );
     return FreyaChamferCard(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
@@ -878,7 +939,7 @@ class _Records extends StatelessWidget {
         context,
         data.repetitions,
         data.weight,
-        log?.weightUnitObj?.name ?? (data.weightUnitId == WEIGHT_UNIT_LB ? 'lb' : null),
+        log?.weightUnitObj?.name ?? (data.weightUnitId == WEIGHT_UNIT_LB ? FreyaTexts.lb : null),
         repUnit: freyaRepUnit(
           logs
               .firstWhereOrNull((l) => l.repetitionsUnitId == data.repetitionsUnitId)
@@ -917,21 +978,22 @@ class _Records extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
         child: Row(
           children: [
-            Icon(Icons.emoji_events_rounded, color: c.success, size: 30),
+            FreyaIcon(
+              Icons.emoji_events_outlined,
+              semanticLabel: FreyaTexts.of(context).records(records.length),
+              color: c.success,
+              size: 30,
+            ),
             const SizedBox(width: 14),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    records.length == 1 ? 'Recorde pessoal' : '${records.length} recordes pessoais',
-                    style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
-                  ),
                   ...groups.take(_maxRecords).map(row),
                   if (more > 0)
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
-                      child: Text('e mais $more', style: text.bodyMedium),
+                      child: Text('+$more', style: text.bodyMedium),
                     ),
                 ],
               ),
@@ -943,7 +1005,7 @@ class _Records extends StatelessWidget {
   }
 }
 
-/// "Como foi?": three words, one tap; [details] is the folded row below them, in the same card.
+/// How it was: three faces, one tap; [details] is the folded row below them, in the same card.
 class _Feeling extends StatelessWidget {
   const _Feeling({required this.value, required this.onChanged, required this.details});
 
@@ -953,15 +1015,15 @@ class _Feeling extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = FreyaTexts.of(context);
     final c = FreyaColors.of(context);
-    final text = Theme.of(context).textTheme;
 
     Widget choice(WorkoutImpression v) {
       final selected = v == value;
       final word = switch (v) {
-        WorkoutImpression.bad => 'Ruim',
-        WorkoutImpression.neutral => 'Neutro',
-        WorkoutImpression.good => 'Bom',
+        WorkoutImpression.bad => t.bad,
+        WorkoutImpression.neutral => t.neutral,
+        WorkoutImpression.good => t.good,
       };
       return Semantics(
         inMutuallyExclusiveGroup: true,
@@ -985,16 +1047,19 @@ class _Feeling extends StatelessWidget {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    if (selected) ...[
-                      Icon(Icons.check_rounded, size: 20, color: c.label),
-                      const SizedBox(width: 4),
-                    ],
+                    // On a narrow phone the largest faces are wider than their third
                     Flexible(
-                      child: Text(
-                        word,
-                        textAlign: TextAlign.center,
-                        style: text.bodyLarge!.copyWith(
-                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: FreyaIcon(
+                          switch (v) {
+                            WorkoutImpression.bad => Icons.sentiment_dissatisfied_rounded,
+                            WorkoutImpression.neutral => Icons.sentiment_neutral_rounded,
+                            WorkoutImpression.good => Icons.sentiment_satisfied_alt_rounded,
+                          },
+                          size: 32,
+                          semanticLabel: word,
+                          color: selected ? c.label : c.secondaryLabel,
                         ),
                       ),
                     ),
@@ -1018,22 +1083,14 @@ class _Feeling extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text('Como foi?', style: text.titleMedium),
-                const SizedBox(height: 10),
-                if (freyaBigText(context))
-                  for (final v in values) ...[
-                    if (v != values.first) const SizedBox(height: 8),
-                    choice(v),
-                  ]
-                else
-                  Row(
-                    children: [
-                      for (final v in values) ...[
-                        if (v != values.first) const SizedBox(width: 8),
-                        Expanded(child: choice(v)),
-                      ],
+                Row(
+                  children: [
+                    for (final v in values) ...[
+                      if (v != values.first) const SizedBox(width: 8),
+                      Expanded(child: choice(v)),
                     ],
-                  ),
+                  ],
+                ),
               ],
             ),
           ),

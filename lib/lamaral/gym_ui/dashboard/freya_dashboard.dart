@@ -29,16 +29,17 @@ import 'package:wger/core/settings_dashboard_widgets_screen.dart';
 import 'package:wger/core/widgets/app_bar.dart';
 import 'package:wger/core/widgets/dashboard/calendar.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
+import 'package:wger/lamaral/gym_ui/strings.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_facts.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/reminders/providers.dart';
 
-import '../freya_gym.dart';
 import 'freya_dash_parts.dart';
 import 'freya_metric_cards.dart';
 import 'freya_today_card.dart';
 
-/// The tab's and the page's name.
-const freyaDashboardTitle = 'Hoje';
+/// The tab's name.
+String freyaDashboardTitle(BuildContext context) => FreyaTexts.of(context).dashboard;
 
 /// Freya's Dashboard with the [visible] cards in their order, or null to keep upstream's.
 Widget? freyaDashboard(List<DashboardWidget> visible) => FreyaDashboard(visible);
@@ -123,19 +124,14 @@ class _FreyaDashboardState extends ConsumerState<FreyaDashboard> {
                   const _Header(),
                   const SizedBox(height: 16),
                   for (final w in widget.visible) ..._cards(w),
-                  FreyaDashCard(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                    children: [
-                      FreyaLinkRow(
-                        title: 'Organizar',
-                        style: Theme.of(context).textTheme.bodyLarge,
-                        onTap: () => unawaited(
-                          Navigator.of(
-                            context,
-                          ).pushNamed(ConfigureDashboardWidgetsScreen.routeName),
-                        ),
+                  Center(
+                    child: FreyaIconTile(
+                      icon: Icons.tune_rounded,
+                      label: FreyaTexts.of(context).arrange,
+                      onPressed: () => unawaited(
+                        Navigator.of(context).pushNamed(ConfigureDashboardWidgetsScreen.routeName),
                       ),
-                    ],
+                    ),
                   ),
                 ],
               ),
@@ -147,25 +143,23 @@ class _FreyaDashboardState extends ConsumerState<FreyaDashboard> {
   );
 }
 
-/// What the cloud button in the header is called: [label], or in Portuguese, which upstream doesn't have yet.
+/// What the cloud button in the header is called: [label], which wger has in English only, in Freya's words.
 String freyaSyncName(BuildContext context, String label) {
-  if (Localizations.localeOf(context).languageCode != 'pt') {
-    return label;
-  }
   final i18n = AppLocalizations.of(context);
+  final t = FreyaTexts.of(context);
   return {
-        i18n.syncStatusConnected: 'Sincronizado',
-        i18n.syncStatusConnecting: 'Conectando',
-        i18n.syncStatusDisconnected: 'Sem conexão',
-        i18n.syncStatusUploading: 'Enviando',
-        i18n.syncStatusDownloading: 'Recebendo',
-        i18n.syncStatusSyncing: 'Sincronizando',
-        i18n.syncStatusError: 'Erro de sincronização',
+        i18n.syncStatusConnected: t.synced,
+        i18n.syncStatusConnecting: t.connecting,
+        i18n.syncStatusDisconnected: t.notConnected,
+        i18n.syncStatusUploading: t.sending,
+        i18n.syncStatusDownloading: t.receiving,
+        i18n.syncStatusSyncing: t.syncing,
+        i18n.syncStatusError: t.syncError,
       }[label] ??
       label;
 }
 
-/// "Hoje", the date, and upstream's own sync and settings buttons.
+/// The date, and upstream's own sync and settings buttons.
 class _Header extends ConsumerWidget {
   const _Header();
 
@@ -175,7 +169,8 @@ class _Header extends ConsumerWidget {
     final text = Theme.of(context).textTheme;
     // Upstream's app bar holds what the buttons do (reconnecting, the settings menu); only its first one, the card
     // settings, moved to the end of the page.
-    final actions = (const MainAppBar(freyaDashboardTitle).build(context, ref) as AppBar).actions!;
+    final actions =
+        (MainAppBar(freyaDashboardTitle(context)).build(context, ref) as AppBar).actions!;
     final side = 44 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.3);
     return Row(
       children: [
@@ -186,14 +181,11 @@ class _Header extends ConsumerWidget {
               Semantics(
                 header: true,
                 child: Text(
-                  freyaDashboardTitle,
+                  freyaLongDate(context, ref.watch(freyaTodayProvider)),
+                  semanticsLabel: freyaSpokenDate(context, ref.watch(freyaTodayProvider)),
                   style: text.headlineLarge!.copyWith(fontWeight: FontWeight.w800, height: 1.1),
                   textScaler: freyaTitleScaler(context),
                 ),
-              ),
-              Text(
-                freyaLongDate(context, ref.watch(freyaTodayProvider), short: freyaBigText(context)),
-                style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
               ),
             ],
           ),

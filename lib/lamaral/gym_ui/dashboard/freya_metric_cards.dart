@@ -21,6 +21,7 @@
 
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:collection/collection.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -51,6 +52,8 @@ import 'package:wger/features/nutrition/widgets/forms/plan.dart';
 import 'package:wger/features/trophies/providers/trophy_notifier.dart';
 import 'package:wger/features/trophies/screens/trophy_screen.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
+import 'package:wger/lamaral/gym_ui/strings.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 
@@ -76,21 +79,25 @@ class FreyaFoodCard extends ConsumerWidget {
     final state = ref.watch(nutritionProvider);
     if (state.hasError && !state.hasValue) {
       return FreyaNoteCard(
-        title: 'Nutrição',
-        text: 'Não foi possível carregar.',
-        button: 'Tentar de novo',
+        sign: Icons.restaurant_rounded,
+        title: FreyaTexts.of(context).notLoaded,
+        titleLabel: FreyaTexts.of(context).notLoadedNamed(FreyaTexts.of(context).nutrition),
+        button: FreyaTexts.of(context).tryAgain,
+        icon: Icons.refresh_rounded,
+        iconOnly: true,
         onPressed: () => ref.invalidate(nutritionProvider),
       );
     }
     if (!state.hasValue) {
-      return const FreyaLoadingCard(title: 'Nutrição', heights: [20, 20, 56]);
+      return FreyaLoadingCard(title: FreyaTexts.of(context).nutrition, heights: const [20, 20, 56]);
     }
     final plan = state.value!.currentPlan;
     if (plan == null) {
       return FreyaNoteCard(
-        title: 'Nutrição',
-        text: 'Nenhum plano ativo.',
-        button: 'Novo plano',
+        sign: Icons.restaurant_rounded,
+        title: FreyaTexts.of(context).noPlan,
+        button: FreyaTexts.of(context).plan,
+        buttonLabel: i18n.newNutritionalPlan,
         icon: Icons.add_rounded,
         onPressed: () => _openForm(context, i18n.newNutritionalPlan, const PlanForm(), list: true),
       );
@@ -102,20 +109,18 @@ class FreyaFoodCard extends ConsumerWidget {
     // A goal of 0 is no goal.
     double? goal(double? g) => g == null || g <= 0 ? null : g;
     final energy = goal(goals.energy);
-    // From the rounded numbers on screen, so they add up.
-    final left = energy == null ? null : energy.round() - eaten.energy.round();
 
     final buttons = [
       FreyaSecondaryButton(
         icon: Icons.add_rounded,
-        label: 'Refeição',
+        label: FreyaTexts.of(context).meal,
         onPressed: () => unawaited(
           Navigator.of(context).pushNamed(LogMealsScreen.routeName, arguments: plan),
         ),
       ),
       FreyaSecondaryButton(
         icon: Icons.add_rounded,
-        label: 'Alimento',
+        label: FreyaTexts.of(context).food,
         onPressed: () =>
             _openForm(context, i18n.logIngredient, getIngredientLogForm(plan), list: true),
       ),
@@ -125,21 +130,34 @@ class FreyaFoodCard extends ConsumerWidget {
       children: [
         FreyaLinkRow(
           header: true,
-          title: 'Nutrição',
-          note: switch (left) {
-            null => null,
-            0 => 'Meta atingida',
-            < 0 => '${number.format(-left)}\u00A0kcal acima',
-            _ => null,
-          },
+          icon: Icons.restaurant_rounded,
+          titleLabel: '${FreyaTexts.of(context).nutrition}, ${FreyaTexts.of(context).energy}',
+          title: '',
+          note: FreyaTexts.kcal(
+            energy == null
+                ? number.format(eaten.energy)
+                : '${number.format(eaten.energy)} /\u00A0${number.format(energy)}',
+          ),
+          noteLabel: energy == null
+              ? null
+              : FreyaTexts.of(context).amountOf(
+                  number.format(eaten.energy),
+                  FreyaTexts.kcal(number.format(energy)),
+                ),
+          noteStyle: Theme.of(context).textTheme.titleMedium,
           onTap: () => unawaited(
             Navigator.of(context).pushNamed(NutritionalPlanScreen.routeName, arguments: plan.id),
           ),
         ),
-        const SizedBox(height: 4),
-        _Nutrient('Energia', eaten.energy, energy, 'kcal', number),
+        if (energy != null) FreyaBar(value: eaten.energy / energy),
         const SizedBox(height: 12),
-        _Nutrient('Proteína', eaten.protein, goal(goals.protein), 'g', number),
+        _Nutrient(
+          FreyaTexts.of(context).protein,
+          eaten.protein,
+          goal(goals.protein),
+          FreyaTexts.grams,
+          number,
+        ),
         const SizedBox(height: 16),
         if (freyaBigText(context)) ...[
           buttons[0],
@@ -158,7 +176,7 @@ class FreyaFoodCard extends ConsumerWidget {
   }
 }
 
-/// "Energia  1.448 de 2.400 kcal" and its bar; without a goal only the amount.
+/// "Proteína  96 / 150 g" and its bar; without a goal only the amount.
 class _Nutrient extends StatelessWidget {
   const _Nutrient(this.label, this.value, this.goal, this.unit, this.number);
 
@@ -192,7 +210,9 @@ class _Nutrient extends StatelessWidget {
                       : '$amount /\u00A0${number.format(goal)}\u00A0$unit',
                   semanticsLabel: goal == null
                       ? null
-                      : '$amount de ${number.format(goal)}\u00A0$unit',
+                      : FreyaTexts.of(
+                          context,
+                        ).amountOf(amount, '${number.format(goal)}\u00A0$unit'),
                   style: text.titleMedium,
                 ),
               ),
@@ -215,6 +235,8 @@ class _Metric extends StatelessWidget {
     required this.value,
     required this.unit,
     required this.note,
+    this.noteLabel,
+    this.valueLabel,
     required this.points,
     required this.onOpen,
     required this.onAdd,
@@ -224,6 +246,10 @@ class _Metric extends StatelessWidget {
   final String value;
   final String unit;
   final String note;
+
+  /// What VoiceOver says for a short [note], and for a [value] that isn't there.
+  final String? noteLabel;
+  final String? valueLabel;
   final List<num> points;
   final VoidCallback onOpen;
   final VoidCallback? onAdd;
@@ -253,7 +279,11 @@ class _Metric extends StatelessWidget {
                           Row(
                             children: [
                               Flexible(child: Text(name, style: quiet)),
-                              Icon(Icons.chevron_right_rounded, size: 20, color: c.secondaryLabel),
+                              FreyaIcon(
+                                Icons.chevron_right_rounded,
+                                size: 20,
+                                color: c.secondaryLabel,
+                              ),
                             ],
                           ),
                           // On one line: "118/76 mmHg" shrinks a little rather than break inside its unit.
@@ -263,6 +293,7 @@ class _Metric extends StatelessWidget {
                             child: Text.rich(
                               TextSpan(
                                 text: value,
+                                semanticsLabel: valueLabel,
                                 style: freyaNumberStyle(26, color: c.label),
                                 children: [
                                   if (unit.isNotEmpty)
@@ -274,7 +305,7 @@ class _Metric extends StatelessWidget {
                               ),
                             ),
                           ),
-                          if (note.isNotEmpty) Text(note, style: quiet),
+                          if (note.isNotEmpty) Text(note, semanticsLabel: noteLabel, style: quiet),
                         ],
                       ),
                     ),
@@ -292,7 +323,7 @@ class _Metric extends StatelessWidget {
           const SizedBox(width: 12),
           FreyaSquareButton(
             icon: Icons.add_rounded,
-            tooltip: 'Registrar $name',
+            tooltip: FreyaTexts.of(context).log(name),
             onPressed: onAdd!,
           ),
         ],
@@ -318,9 +349,12 @@ class FreyaWeightCard extends ConsumerWidget {
     for (final s in <AsyncValue<Object?>>[categoryState, profileState, latestState]) {
       if (s.hasError && !s.hasValue) {
         return FreyaNoteCard(
-          title: 'Peso',
-          text: 'Não foi possível carregar.',
-          button: 'Tentar de novo',
+          sign: Icons.monitor_weight_outlined,
+          title: FreyaTexts.of(context).notLoaded,
+          titleLabel: FreyaTexts.of(context).notLoadedNamed(FreyaTexts.of(context).weight),
+          button: FreyaTexts.of(context).tryAgain,
+          icon: Icons.refresh_rounded,
+          iconOnly: true,
           onPressed: () => ref
             ..invalidate(bodyWeightCategoryOnlyProvider)
             ..invalidate(userProfileProvider)
@@ -332,15 +366,15 @@ class FreyaWeightCard extends ConsumerWidget {
     final profile = profileState.value;
     // Both rows come with the first sync.
     if (category == null || profile == null || !latestState.hasValue) {
-      return const FreyaLoadingCard(title: 'Peso', heights: [40]);
+      return FreyaLoadingCard(title: FreyaTexts.of(context).weight, heights: const [40]);
     }
     void add() => _openForm(context, AppLocalizations.of(context).newEntry, WeightForm(category));
     final latest = latestState.value![category.id];
     if (latest == null) {
       return FreyaNoteCard(
-        title: 'Peso',
-        text: 'Nenhum registro ainda.',
-        button: 'Registrar peso',
+        title: FreyaTexts.of(context).weight,
+        iconOnly: true,
+        button: FreyaTexts.of(context).logWeight,
         icon: Icons.add_rounded,
         onPressed: add,
       );
@@ -352,26 +386,30 @@ class FreyaWeightCard extends ConsumerWidget {
       chartPointsFor(ref, category, ChartRange.lastMonth, targetUnit: unit).value,
     );
     String show(num v) => measurementValue(context, v, unit, decimals: 1);
-    var note = freyaAgo(context, latest.date);
+    final t = FreyaTexts.of(context);
+    var note = freyaShortAgo(context, latest.date);
+    var noteLabel = freyaAgo(context, latest.date);
     if (points.length > 1) {
       DateTime cut(DateTime d) => DateTime.utc(d.year, d.month, d.day);
       final days = cut(points.last.date).difference(cut(points.first.date)).inDays;
       final change = points.last.value - points.first.value;
       final shown = show(change.abs());
       if (days > 0) {
-        final span = freyaCount(days, 'dia', 'dias');
-        note = shown == show(0)
-            ? 'igual há $span'
-            : '${change < 0 ? '−' : '+'}$shown\u00A0$label · $span';
+        final span = FreyaTexts.shortDays(days);
+        final same = shown == show(0);
+        final changed = '${change < 0 ? '−' : '+'}$shown\u00A0$label';
+        note = same ? '=   $span' : '$changed   $span';
+        noteLabel = same ? t.noChangeInDays(days) : '$changed ${t.inDays(days)}';
       }
     }
     return FreyaDashCard(
       children: [
         _Metric(
-          name: 'Peso',
+          name: FreyaTexts.of(context).weight,
           value: show(latest.valueIn(unit, categoryUnit: category.unit)),
           unit: label,
           note: note,
+          noteLabel: noteLabel,
           points: [for (final p in points) p.value],
           onOpen: () => unawaited(Navigator.pushNamed(context, WeightScreen.routeName)),
           onAdd: add,
@@ -393,22 +431,27 @@ class FreyaMeasurementsCard extends ConsumerWidget {
     final state = ref.watch(measurementCategoriesProvider);
     if (state.hasError && !state.hasValue) {
       return FreyaNoteCard(
-        title: 'Medidas',
-        text: 'Não foi possível carregar.',
-        button: 'Tentar de novo',
+        sign: Icons.straighten_rounded,
+        title: FreyaTexts.of(context).notLoaded,
+        titleLabel: FreyaTexts.of(context).notLoadedNamed(FreyaTexts.of(context).measurements),
+        button: FreyaTexts.of(context).tryAgain,
+        icon: Icons.refresh_rounded,
+        iconOnly: true,
         onPressed: () => ref.invalidate(measurementCategoriesProvider),
       );
     }
     if (!state.hasValue) {
-      return const FreyaLoadingCard(title: 'Medidas', heights: [40]);
+      return FreyaLoadingCard(title: FreyaTexts.of(context).measurements, heights: const [40]);
     }
     // As upstream: a group's parts are inside it, weight has its own card.
     final all = state.value!.where((c) => c.parentId == null && !c.isOfficialBodyWeight).toList();
     if (all.isEmpty) {
       return FreyaNoteCard(
-        title: 'Medidas',
-        text: 'Nenhuma medida ainda.',
-        button: 'Nova medida',
+        sign: Icons.straighten_rounded,
+        title: '–',
+        titleLabel: FreyaTexts.of(context).noMeasurements,
+        iconOnly: true,
+        button: FreyaTexts.of(context).newMeasurement,
         icon: Icons.add_rounded,
         onPressed: () => _openForm(
           context,
@@ -425,9 +468,11 @@ class FreyaMeasurementsCard extends ConsumerWidget {
       children: [
         FreyaLinkRow(
           header: true,
-          title: 'Medidas',
+          icon: Icons.straighten_rounded,
+          titleLabel: FreyaTexts.of(context).measurements,
+          title: '',
           note: all.length > _maxMeasurements ? '${all.length}' : null,
-          noteLabel: 'ver todas, ${all.length}',
+          noteLabel: FreyaTexts.of(context).seeAll(all.length),
           onTap: () =>
               unawaited(Navigator.pushNamed(context, MeasurementCategoriesScreen.routeName)),
         ),
@@ -486,12 +531,14 @@ class FreyaMeasurementsCard extends ConsumerWidget {
     return _Metric(
       name: category.displayName(context),
       value: value,
+      valueLabel: value == '—' ? FreyaTexts.of(context).noMeasurements : null,
       unit: value == '—' ? '' : measurementUnit(category.unit),
       note: switch (newest) {
-        null => 'Nenhum registro',
-        final d when freyaAgo(context, d) == 'hoje' => '',
-        final d => freyaAgo(context, d),
+        null => '',
+        final d when DateUtils.isSameDay(d, clock.now()) => '',
+        final d => freyaShortAgo(context, d),
       },
+      noteLabel: newest == null ? null : freyaAgo(context, newest),
       points: points,
       onOpen: () => unawaited(
         Navigator.pushNamed(
@@ -518,8 +565,16 @@ class FreyaTrophiesCard extends ConsumerWidget {
     final online = ref.watch(networkStatusProvider);
     if (trophies.isEmpty) {
       return FreyaNoteCard(
-        title: 'Troféus',
-        text: online ? 'Nenhum troféu ainda.' : 'Sem internet. Os troféus aparecem ao reconectar.',
+        sign: Icons.emoji_events_outlined,
+        title: '–',
+        // Offline there may be some.
+        titleLabel: online ? FreyaTexts.of(context).noTrophies : FreyaTexts.of(context).trophies,
+        trailing: online
+            ? null
+            : FreyaIcon(
+                Icons.cloud_off_rounded,
+                semanticLabel: FreyaTexts.of(context).offline,
+              ),
       );
     }
     final c = FreyaColors.of(context);
@@ -530,29 +585,25 @@ class FreyaTrophiesCard extends ConsumerWidget {
       children: [
         FreyaLinkRow(
           header: true,
-          title: 'Troféus',
+          icon: Icons.emoji_events_outlined,
+          titleLabel: FreyaTexts.of(context).trophies,
+          title: '',
           note: '${trophies.length}',
-          noteLabel: freyaCount(trophies.length, 'ganho', 'ganhos'),
+          noteLabel: FreyaTexts.of(context).earned(trophies.length),
           onTap: () => unawaited(Navigator.of(context).pushNamed(TrophyScreen.routeName)),
         ),
         const SizedBox(height: 4),
         MergeSemantics(
           child: Row(
             children: [
-              ExcludeSemantics(
-                child: Icon(Icons.emoji_events_outlined, color: c.accentBright, size: 28),
-              ),
-              const SizedBox(width: 14),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(newest.trophy.name, style: text.titleMedium),
                     Text(
-                      DateFormat(
-                        "d 'de' MMMM",
-                        formatLocale(context).toString(),
-                      ).format(newest.earnedAt),
+                      freyaShortDate(context, newest.earnedAt),
+                      semanticsLabel: freyaSpokenDate(context, newest.earnedAt),
                       style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
                     ),
                   ],
