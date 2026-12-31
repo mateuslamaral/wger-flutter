@@ -497,6 +497,9 @@ always syncing and on the same exercise and on the same rep", "end in one, it sy
 | (second review) A late end lost if gym mode never reopens | Applied to the stored workout when it arrives |
 | (second review) A led start after the summary | Asks the phone for `status` (its `live`s may be too old) |
 | (second review) An added exercise's sets don't count as left | "Encerrar agora?" also asks while the phone's set on screen isn't done |
+| (third review) A relaunch while a switch's old part is held starts a new session | No new session while a part is held; Tentar de novo saves from the part's own start, Não salvar touches no new part |
+| (third review) A second switch while a part is held or saved | It waits (`partSaving`, `heldPart`); a later `live` brings it again. A relaunch mid-save: the session back → held and asked; gone → never saved again |
+| (third review) No session at the switch: the old start fell back to its end | The switch carries the old part's `healthStart` |
 
 ### Same set, same values (part 2: its own PR, after #28 is merged)
 What doesn't hold today, as the review found:
@@ -536,7 +539,18 @@ What part 2 does:
 - **Sets the copy lacks, added exercises:** the Watch shows the phone's set from `live` alone (`setKey`, `exercise`,
   values) and can log it. An exercise added on the phone gets keys of their own form, `x<id>:<n>` with `id` unique in
   the session (never a server slot entry id), so they never match a set of the copy; keys go by id, never by
-  position, so adding one never shifts another set's key. Both parsers accept that form.
+  position, so adding one never shifts another set's key. Both parsers accept that form. The `x<id>` keys survive a
+  phone restart (saved with gym mode's progress) and are part of the plan the phone logs by, which today needs a
+  `slotEntryId` for every set: an added exercise's sets get their place in that plan without one.
+- **Units:** `cmd log`, `cmd draft` and `doneValues` carry the weight's unit (kg or lb); the phone saves the set in
+  that unit, never converts silently.
+- **After a Watch restart** its edit counter for a set continues from `live.watchEdit`, so a new edit is never taken
+  for an old one.
+- **The Watch's own last set** is used only when the phone sent no numbers for that set; the phone's numbers win.
+- **Before the switch goes on** (also part 2): a late `end` first adds the Watch's late sets still waiting in Revisar
+  (`gym_link.dart`, the stored-end path), so none is left out of the ended workout; the save time of sets in
+  exercises added on the phone is recorded too (the ledger stamp, `gym_link.dart` near the added-exercise write);
+  the Watch taps the wrist when the Health question ("O Saúde não salvou o treino") appears.
 - **Swipes:** a failed swipe, or reachability coming back, sends `status`; the phone's `live` puts the Watch on its
   set.
 - **Not reached at the start:** the phone keeps the context `live` current (Acompanhar needs it) and keeps answering

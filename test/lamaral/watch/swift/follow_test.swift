@@ -211,14 +211,19 @@ struct FollowTests {
 
     run("only a new session id splits the Health workout; a new day under the same id doesn't") {
       var f = following()
+      let oldStart = f.current!.healthStart
       _ = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(30), outstanding: [])
       let e = f.receive(live(sidB, sentAt: at(40), start: at(35)), copy: copy, now: at(41))
-      check(e == .switched(saveOld: true, oldEnd: at(30), healthStart: at(35)), "a set logged: the old part is saved",
-            "\(e)")
+      check(e == .switched(saveOld: true, oldStart: oldStart, oldEnd: at(30), healthStart: at(35)),
+            "a set logged: the old part is saved, from its own start", "\(e)")
+      check(f.partSaving == FollowHeldPart(start: oldStart, endedAt: at(30), nextStart: at(35)),
+            "the part being saved is recorded")
       check(f.current!.sessionId == sidB && f.current!.highestSent == 0, "follows the new id, seq from its count")
       var g = following()
+      let gStart = g.current!.healthStart
       let e2 = g.receive(live(sidB, sentAt: at(40), start: at(35)), copy: copy, now: at(41))
-      check(e2 == .switched(saveOld: false, oldEnd: at(0), healthStart: at(35)), "no set: discarded", "\(e2)")
+      check(e2 == .switched(saveOld: false, oldStart: gStart, oldEnd: at(0), healthStart: at(35)), "no set: discarded",
+            "\(e2)")
       var h = following()
       let e3 = h.receive(live(sentAt: at(50), setKey: nil, dayId: 12), copy: copy, now: at(51))
       guard case .accepted = e3 else { return check(false, "same id, another day", "\(e3)") }
@@ -373,6 +378,45 @@ struct FollowTests {
       check(g.partSaveFailed(start: at(0), endedAt: at(30), nextStart: at(35), denied: true)
             == .discardThenStart(nextStart: at(35)) && g.heldPart == nil && g.healthDeniedNotice,
             "no permission: discarded, and said")
+    }
+
+    run("a held or saving old part: a second switch waits; a relaunch starts no new session") {
+      let sidC = "0193f1a2-7b00-7c3d-8e4f-00000000000c"
+      var f = following()
+      _ = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(30), outstanding: [])
+      _ = f.receive(live(sidB, sentAt: at(40), start: at(35)), copy: copy, now: at(41))
+      check(f.receive(live(sidC, sentAt: at(50), start: at(45)), copy: copy, now: at(51)) == .ignored,
+            "the old part is being saved: the next switch waits")
+      check(f.current!.sessionId == sidB, "still on the first switch's session")
+      _ = f.partSaveFailed(start: f.partSaving!.start, endedAt: at(30), nextStart: at(35), denied: false)
+      check(f.partSaving == nil && f.heldPart != nil, "held")
+      check(f.receive(live(sidC, sentAt: at(60), start: at(45)), copy: copy, now: at(61)) == .ignored,
+            "held: the next switch waits")
+      check(FollowRecovery.decide(f, hkRecovered: false, system: false, afterGrace: true) == .nothing,
+            "a relaunch without the old session starts no new one while the part is held")
+      _ = f.answerPart(retry: false)
+      f.partSaved()
+      guard case .switched = f.receive(live(sidC, sentAt: at(70), start: at(45)), copy: copy, now: at(71)) else {
+        return check(false, "answered: the next switch goes on")
+      }
+      var k = following()
+      _ = try k.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(30), outstanding: [])
+      _ = k.receive(live(sidB, sentAt: at(40), start: at(35)), copy: copy, now: at(41))
+      k.partSaved()
+      guard case .switched = k.receive(live(sidC, sentAt: at(50), start: at(45)), copy: copy, now: at(51)) else {
+        return check(false, "the old part saved: the next switch goes on")
+      }
+      var r = following()
+      _ = try r.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(30), outstanding: [])
+      _ = r.receive(live(sidB, sentAt: at(40), start: at(35)), copy: copy, now: at(41))
+      let saving = r.partSaving
+      r.recoverPart(hkRecovered: true)
+      check(r.heldPart == saving && r.partSaving == nil, "relaunched mid-save, the session back: kept and asked")
+      var q = following()
+      _ = try q.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(30), outstanding: [])
+      _ = q.receive(live(sidB, sentAt: at(40), start: at(35)), copy: copy, now: at(41))
+      q.recoverPart(hkRecovered: false)
+      check(q.heldPart == nil && q.partSaving == nil, "without the session: never saved again")
     }
 
     run("a wipe while waiting ends the led start's session; a led start during the summary waits its turn") {

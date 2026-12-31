@@ -133,8 +133,6 @@ final class WorkoutManager: NSObject, ObservableObject {
   func resume() { session?.resume() }
 
   var hasSession: Bool { session != nil }
-  /// The running builder's start (a switch keeps it for a held old part).
-  var startDate: Date? { builder?.startDate }
   private var endTask: Task<Void, Never>?
 
   /// Encerrar: stops the session and the collection; the summary then saves or discards.

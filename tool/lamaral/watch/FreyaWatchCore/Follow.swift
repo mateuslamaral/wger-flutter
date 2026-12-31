@@ -142,7 +142,7 @@ public enum LiveEffect: Equatable {
   /// The first usable `live` after a led start (or Acompanhar): start the Health workout's collection there.
   case began(healthStart: Date)
   /// A new session id from the phone: the current Health workout ends (saved only if it had a set), a new one starts.
-  case switched(saveOld: Bool, oldEnd: Date, healthStart: Date)
+  case switched(saveOld: Bool, oldStart: Date, oldEnd: Date, healthStart: Date)
 }
 
 public enum FollowEndEffect: Equatable {
@@ -217,6 +217,8 @@ public struct FollowData: Codable, Equatable {
   public var outbox: [FollowPending] = []
   /// A switch's old part whose save failed (see `FollowHeldPart`).
   public var heldPart: FollowHeldPart?
+  /// A switch's old part being saved now; a relaunch decides what it becomes (`recoverPart`).
+  public var partSaving: FollowHeldPart?
   /// A workout was discarded because Health permission is off: say so once ("O Saúde não tem permissão…").
   public var healthDeniedNotice = false
   public init() {}
@@ -334,12 +336,16 @@ public struct FollowData: Codable, Equatable {
       guard s.isActive, usable(l, copyOwner: owner, now: now, maxAge: FollowData.acompanharAge) else {
         return .ignored
       }
-      let saveOld = s.anySet, oldEnd = s.endTime
+      // An earlier switch's old part is still being saved or waits for its answer: this one waits (a later live
+      // brings it again).
+      guard heldPart == nil, partSaving == nil else { return .ignored }
+      let saveOld = s.anySet, oldStart = s.healthStart, oldEnd = s.endTime
       if saveOld { book.savedUntil[s.sessionId] = oldEnd }
       let n = FollowData.begin(l, copy: copy, now: now, book: book)
       current = n
+      partSaving = FollowHeldPart(start: oldStart, endedAt: oldEnd, nextStart: n.healthStart)
       sweepClosed()
-      return .switched(saveOld: saveOld, oldEnd: oldEnd, healthStart: n.healthStart)
+      return .switched(saveOld: saveOld, oldStart: oldStart, oldEnd: oldEnd, healthStart: n.healthStart)
     }
     guard waitingSince != nil,
           usable(l, copyOwner: owner, now: now, maxAge: FollowData.ledStartAge) else { return .ignored }
@@ -464,9 +470,11 @@ public struct FollowData: Codable, Equatable {
   public mutating func partSaveFailed(start: Date, endedAt: Date, nextStart: Date, denied: Bool) -> FollowPartEffect {
     if denied {
       healthDeniedNotice = true
+      partSaving = nil
       return .discardThenStart(nextStart: nextStart)
     }
     heldPart = FollowHeldPart(start: start, endedAt: endedAt, nextStart: nextStart)
+    partSaving = nil
     return .hold
   }
 
@@ -478,7 +486,18 @@ public struct FollowData: Codable, Equatable {
     return .discardThenStart(nextStart: p.nextStart)
   }
 
-  public mutating func partSaved() { heldPart = nil }
+  public mutating func partSaved() {
+    heldPart = nil
+    partSaving = nil
+  }
+
+  /// A relaunch while a switch's old part was being saved. A recovered HealthKit session is that old part, not
+  /// saved yet: kept and asked. Without one, the save finished or the session is lost: never saved again.
+  public mutating func recoverPart(hkRecovered: Bool) {
+    guard let p = partSaving else { return }
+    partSaving = nil
+    if hkRecovered { heldPart = p }
+  }
 
   /// The end still to carry out (relaunch, recovery, a retry after a failed save).
   public var pendingEnd: (save: Bool, endedAt: Date)? {
@@ -835,6 +854,9 @@ public enum FollowRecovery {
     if hkRecovered { return .resume }
     if system { return .nothing }
     guard afterGrace else { return .waitGrace }
+    // A held old part waits for its answer: no new session (its answer would act on it), and Tentar de novo saves
+    // from the part's own start.
+    if f.heldPart != nil { return .nothing }
     if case .ending(let save, let at) = s.phase {
       return s.saveStarted ? .clearEnded : .endWithoutSession(save: save, endedAt: at)
     }

@@ -335,7 +335,8 @@ reason, is `tool/lamaral/watch/FOLLOW-PLAN.md` (revision 3).
   session in `ending` until HealthKit saved or discarded it; nothing else saves meanwhile, and a led start waits its
   turn. A failed save keeps the workout and asks ("O Saúde não salvou o treino": Tentar de novo / Não salvar); only
   without Health permission is it discarded alone, and the watch says so. The same holds for the old part of a
-  session switch, whose answer comes before the new part's Health workout starts. With no HealthKit session (and
+  session switch, whose answer comes before the new part's Health workout starts: no new session runs meanwhile
+  (not even after a relaunch), and a further switch waits until the old part is saved or answered. With no HealthKit session (and
   recovery done) it is saved from its start without heart rate, never once a save had started (recorded first in
   `follow.json`): then it finished before a crash. After a saved part, following the same session again starts
   the Health workout where that part ended.

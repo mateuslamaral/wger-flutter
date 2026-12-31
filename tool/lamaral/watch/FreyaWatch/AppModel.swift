@@ -583,14 +583,16 @@ final class AppModel: ObservableObject {
       workout.start(at: start)  // the running led-start session gets its start; Acompanhar starts one
       scheduleFollowRest()
       followTick()
-    case .switched(let saveOld, let oldEnd, let start):
+    case .switched(let saveOld, let oldStart, let oldEnd, let start):
       cancelRest()
-      let oldStart = workout.startDate ?? oldEnd
+      persistFollow()  // the part being saved is on disk before HealthKit finishes it
       followSaving = true  // one save at a time: no end runs while the old part is saved
       Task {
         let ok = await workout.finishReporting(save: saveOld, end: oldEnd)
         followSaving = false
         if ok {
+          follow.partSaved()
+          persistFollow()
           workout.start(at: start)
           scheduleFollowRest()
         } else {
@@ -839,6 +841,12 @@ final class AppModel: ObservableObject {
       action = FollowRecovery.decide(follow, hkRecovered: await workout.recover(), system: false, afterGrace: true)
     }
     recovering = false
+    if action == .resume {
+      follow.recoverPart(hkRecovered: true)
+    } else if action != .waitGrace, !system {
+      follow.recoverPart(hkRecovered: false)
+    }
+    persistFollow()
     switch action {
     case .resume:
       if follow.heldPart != nil {
