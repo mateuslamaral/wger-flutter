@@ -199,6 +199,21 @@ void main() {
     await g.close();
   });
 
+  testGym('drop-set: more reps and more load, both old numbers', (t) async {
+    final server = FakeWger([
+      for (final (i, w) in [30, 25].indexed)
+        entryJson(id: i + 1, exercise: 7, type: 'dropset', weight: w, reps: 8, rest: i * 90),
+    ]);
+    final g = await GymHarness.open(t, server);
+    await g.log(8, 30);
+    await g.tap('Começar série');
+    await g.log(10, 27.5);
+    expect(g.texts, contains('8 × 25 → 10 × 27,5 kg'));
+    await g.update('8~×~25 → 10~×~27,5~kg');
+    expect(g.texts, contains('8 × 25 → 10 × 27,5 kg'));
+    await g.close();
+  });
+
   testGym('drop-set: a later load, taken offline and refused, still says which', (t) async {
     final server = FakeWger([
       for (final (i, w) in [30, 25].indexed)
@@ -717,6 +732,12 @@ void main() {
     await g.close();
   });
 
+  testGym('VoiceOver says which of the numbers is the plan', (t) async {
+    final g = await GymHarness.open(t, _bench());
+    expect(find.bySemanticsLabel(RegExp('Plano: 8.×.60.kg')), findsOneWidget);
+    await g.close();
+  });
+
   testGym('VoiceOver hears the new target and the undo', (t) async {
     final said = <String>[];
     t.binding.defaultBinaryMessenger.setMockDecodedMessageHandler<dynamic>(
@@ -739,7 +760,7 @@ void main() {
     said.clear();
     await g.update('62,5~kg');
     await g.undo();
-    expect(said, ['62,5 kg', 'Desfeito']);
+    expect(said, ['Plano atualizado: 62,5 kg', 'Desfeito']);
     await g.close();
   });
 

@@ -254,6 +254,8 @@ void main() {
     await pump(tester, routines: ErrorRoutines.new);
     expect(find.text('Não carregou'), findsWidgets);
     expect(spoken('Tentar de novo'), findsNWidgets(2)); // today and the week
+    expect(spoken('Treino de hoje, não carregou'), findsOneWidget);
+    expect(spoken('Semana, não carregou'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(minutes: 1)); // riverpod's retries
   });

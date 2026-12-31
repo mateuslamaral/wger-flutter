@@ -20,6 +20,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wger/lamaral/gym_ui/strings.dart';
 
 const _dir = 'lib/lamaral/gym_ui';
 const _strings = '$_dir/strings.dart';
@@ -27,28 +28,27 @@ const _strings = '$_dir/strings.dart';
 /// Texts that are the same in both languages, or belong to neither.
 const _shared = {'RiR', 'Reps', 'kg', 'lb', 'g', 'OK', 'rep', 'reps', 'd', 'min', 'h', 's', 'kcal'};
 
-/// What the screens' files may spell out: keys, page kinds, date patterns, log messages and a server's name. Never
-/// anything that is shown or said.
+/// What a screen's file may spell out, never shown or said: page kinds, date patterns, log messages, a server's name.
 const _notShown = {
-  'EEE',
-  'EEEE',
-  'EEEEE',
-  'FreyaEndPage',
-  'Could not save the session',
-  'Max Reps',
-  'added:',
-  'gym_ui',
-  'imperial',
-  'log:',
-  'metric',
-  'next',
-  'session',
-  'target',
-  'timer:',
+  'dashboard/freya_dash_parts.dart': {'EEE', 'EEEE'},
+  'dashboard/freya_calendar_card.dart': {'EEEEE'},
+  'dashboard/freya_today_card.dart': {'EEEEE'},
+  'freya_end_page.dart': {
+    'FreyaEndPage',
+    'Could not save the session',
+    'Max Reps',
+    'imperial',
+    'metric',
+    'session',
+  },
+  'freya_gym.dart': {'session'},
+  'freya_log_page.dart': {'log:', 'timer:'},
+  'freya_start_page.dart': {'Max Reps', 'added:'},
+  'module.dart': {'gym_ui'},
 };
 
-/// A widget's key: "freya-start-button".
-final _key = RegExp(r'^[a-z]+(-[a-z]+)+-?$');
+/// A widget's key, with its text: `ValueKey('freya-start-button')`.
+final _key = RegExp(r"Key(?:<\w+>)?\(\s*'[^']*'\s*,?\s*\)");
 final _words = RegExp('[A-Za-zÀ-ÿ]{2}');
 
 /// The string literals of a Dart source with their line, also those inside an interpolation; what is interpolated is
@@ -186,7 +186,15 @@ void main() {
       expect(en, isNotEmpty, reason: 'no English: $p');
       // The same words twice: one was forgotten. "d MMM" is a date pattern.
       expect(p[0], isNot(p[1]), reason: 'one language twice: $p');
+      // Portuguese comes first
+      expect(en, isNot(matches(RegExp('[À-ÿ]'))), reason: 'the languages changed places: $p');
+      expect(pt.split(RegExp('[^a-z]')), isNot(contains('the')), reason: '$p');
     }
+  });
+
+  test('each language gets its own', () {
+    expect(const FreyaTexts(true).weight, 'Peso');
+    expect(const FreyaTexts(false).weight, 'Weight');
   });
 
   test('a text outside the pairs is the same in both languages', () {
@@ -216,11 +224,10 @@ void main() {
     expect(files.length, greaterThan(12));
     final own = [
       for (final f in files)
-        for (final (line, text) in literals(f.readAsStringSync()))
+        for (final (line, text) in literals(f.readAsStringSync().replaceAll(_key, '')))
           if (_words.hasMatch(text) &&
               !RegExp(r'^dart:|\.dart$').hasMatch(text) &&
-              !_key.hasMatch(text) &&
-              !_notShown.contains(text) &&
+              !(_notShown[f.path.substring(_dir.length + 1)]?.contains(text) ?? false) &&
               !_fonts.contains(text))
             '${f.path}:$line "$text"',
     ];

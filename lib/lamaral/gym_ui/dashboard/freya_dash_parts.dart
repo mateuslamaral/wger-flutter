@@ -235,6 +235,7 @@ class FreyaNoteCard extends StatelessWidget {
     this.titleLabel,
     this.caption,
     this.button,
+    this.buttonLabel,
     this.icon,
     this.onPressed,
     this.primary = false,
@@ -256,6 +257,9 @@ class FreyaNoteCard extends StatelessWidget {
   final String title;
   final String text;
   final String? button;
+
+  /// What VoiceOver says in place of a short [button].
+  final String? buttonLabel;
   final IconData? icon;
   final VoidCallback? onPressed;
   final bool primary;
@@ -288,6 +292,7 @@ class FreyaNoteCard extends StatelessWidget {
                     ? Text(title, semanticsLabel: titleLabel, style: style.titleMedium)
                     : Text(
                         title,
+                        semanticsLabel: titleLabel,
                         style: freyaHeroStyle(context),
                         textScaler: freyaTitleScaler(context),
                       ),
@@ -303,11 +308,18 @@ class FreyaNoteCard extends StatelessWidget {
         if (button != null) ...[
           const SizedBox(height: 14),
           if (primary)
-            FreyaPrimaryButton(onPressed: onPressed, label: button!, icon: icon, iconOnly: iconOnly)
+            FreyaPrimaryButton(
+              onPressed: onPressed,
+              label: button!,
+              spoken: buttonLabel,
+              icon: icon,
+              iconOnly: iconOnly,
+            )
           else
             FreyaSecondaryButton(
               onPressed: onPressed,
               label: button!,
+              spoken: buttonLabel,
               icon: icon,
               iconOnly: iconOnly,
             ),

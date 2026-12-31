@@ -241,6 +241,7 @@ void main() {
       expect(find.text('2'), findsOneWidget);
       expect(find.text('Semana completa'), findsOneWidget);
       expect(find.text('22 dez'), findsOneWidget);
+      expect(spoken(RegExp(r'^terça-feira, 22 de dezembro$')), findsOneWidget);
       await tapAndBack(tester, spoken('Troféus'));
       expect(dash.pushed.single.name, TrophyScreen.routeName);
     });

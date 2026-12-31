@@ -1047,15 +1047,21 @@ class _Feeling extends StatelessWidget {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    FreyaIcon(
-                      switch (v) {
-                        WorkoutImpression.bad => Icons.sentiment_dissatisfied_rounded,
-                        WorkoutImpression.neutral => Icons.sentiment_neutral_rounded,
-                        WorkoutImpression.good => Icons.sentiment_satisfied_alt_rounded,
-                      },
-                      size: 32,
-                      semanticLabel: word,
-                      color: selected ? c.label : c.secondaryLabel,
+                    // On a narrow phone the largest faces are wider than their third
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: FreyaIcon(
+                          switch (v) {
+                            WorkoutImpression.bad => Icons.sentiment_dissatisfied_rounded,
+                            WorkoutImpression.neutral => Icons.sentiment_neutral_rounded,
+                            WorkoutImpression.good => Icons.sentiment_satisfied_alt_rounded,
+                          },
+                          size: 32,
+                          semanticLabel: word,
+                          color: selected ? c.label : c.secondaryLabel,
+                        ),
+                      ),
                     ),
                   ],
                 ),

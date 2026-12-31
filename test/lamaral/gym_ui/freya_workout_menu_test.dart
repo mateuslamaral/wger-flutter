@@ -71,6 +71,15 @@ void main() {
       expect(g.shows('Remada baixa'), isTrue);
       final page = g.state.pages.firstWhere((p) => p.exercises.any((e) => e.id == 6));
       expect(g.state.currentPage, page.pageIndex);
+      final rests = g.state.pages
+          .expand((p) => p.slotPages)
+          .where((s) => s.type == SlotPageType.timer && s.pageIndex < page.pageIndex);
+      expect(rests.length, greaterThan(1));
+      // Only the one after the set done
+      expect(
+        rests.skip(1).map((s) => g.state.progressOf(s.key).timerStartedAt),
+        everyElement(isNull),
+      );
       await g.close();
     });
 
@@ -134,6 +143,46 @@ void main() {
         await g.close();
       });
     }
+
+    for (final (name, size, scale) in [
+      ('iPhone', const Size(393, 852), 1.0),
+      ('the smallest, the largest text', const Size(320, 568), 3.1),
+    ]) {
+      testGym('a long workout: what opens comes into view, also over the keyboard: $name', (
+        t,
+      ) async {
+        final many = FakeWger([
+          for (var i = 1; i <= 12; i++) entryJson(id: i, slot: i, exercise: 4 + i % 4),
+        ]);
+        final g = await GymHarness.open(t, many, size: size, textScale: scale);
+        await openMenu(g);
+        final add = spoken('Adicionar exercício, só neste treino').first;
+        await t.ensureVisible(add);
+        await g.settle();
+        await t.tap(add);
+        await g.settle();
+        final field = find.descendant(
+          of: find.byType(ExerciseAddWidget),
+          matching: find.byType(EditableText),
+        );
+        expect(field.hitTestable(), findsOneWidget);
+        await t.tap(field);
+        t.view.viewInsets = const FakeViewPadding(bottom: 260);
+        await g.settle();
+        expect(t.takeException(), isNull);
+        await g.close();
+      });
+    }
+
+    testGym('on the end page there is nothing to finish', (t) async {
+      final g = await GymHarness.open(t, two());
+      await openMenu(g);
+      await g.tap('Terminar');
+      await openMenu(g);
+      expect(menu(), findsOneWidget);
+      expect(inMenu(find.text('Terminar')), findsNothing);
+      await g.close();
+    });
 
     testGym('in English', (t) async {
       final g = await GymHarness.open(t, two(), locale: const Locale('en'));

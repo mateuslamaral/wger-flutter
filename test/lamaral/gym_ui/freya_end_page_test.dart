@@ -100,9 +100,10 @@ void main() {
     String? loggedIn,
     bool online = true,
     double textScale = 1,
+    Size size = const Size(390, 844),
     List<UserTrophy> Function()? trophies,
   }) async {
-    tester.view.physicalSize = const Size(1170, 2532);
+    tester.view.physicalSize = size * 3;
     tester.view.devicePixelRatio = 3;
     tester.platformDispatcher.textScaleFactorTestValue = textScale;
     addTearDown(tester.view.reset);
@@ -1110,6 +1111,7 @@ void main() {
         );
         await goToEnd(tester);
         expect(tester.takeException(), isNull, reason: 'top');
+        expect(tester.getSemantics(spoken('Salvar treino')).label, 'Salvar treino');
         // The icons above the two numbers grow with the text, both of them.
         final grown = scale.clamp(1.0, 2.0);
         final card = find.byType(FreyaChamferCard).first;
@@ -1126,6 +1128,14 @@ void main() {
         expect(freyaIcon(Icons.expand_less_rounded), findsWidgets);
         expect(tester.takeException(), isNull, reason: 'an exercise opened');
         expect(spoken('Salvar treino').hitTestable(), findsOneWidget);
+      });
+
+      at('no overflow at ${scale}x text on the narrowest phone', (tester) async {
+        await openGym(tester, done: 1, textScale: scale, size: const Size(320, 568));
+        await goToEnd(tester);
+        await tester.drag(_pageScroll(), const Offset(0, -3000));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
       });
     }
   }, skip: !FreyaFeatures.gymUi);

@@ -81,6 +81,7 @@ class FreyaFoodCard extends ConsumerWidget {
       return FreyaNoteCard(
         sign: Icons.restaurant_rounded,
         title: FreyaTexts.of(context).notLoaded,
+        titleLabel: FreyaTexts.of(context).notLoadedNamed(FreyaTexts.of(context).nutrition),
         button: FreyaTexts.of(context).tryAgain,
         icon: Icons.refresh_rounded,
         iconOnly: true,
@@ -96,6 +97,7 @@ class FreyaFoodCard extends ConsumerWidget {
         sign: Icons.restaurant_rounded,
         title: FreyaTexts.of(context).noPlan,
         button: FreyaTexts.of(context).plan,
+        buttonLabel: i18n.newNutritionalPlan,
         icon: Icons.add_rounded,
         onPressed: () => _openForm(context, i18n.newNutritionalPlan, const PlanForm(), list: true),
       );
@@ -349,6 +351,7 @@ class FreyaWeightCard extends ConsumerWidget {
         return FreyaNoteCard(
           sign: Icons.monitor_weight_outlined,
           title: FreyaTexts.of(context).notLoaded,
+          titleLabel: FreyaTexts.of(context).notLoadedNamed(FreyaTexts.of(context).weight),
           button: FreyaTexts.of(context).tryAgain,
           icon: Icons.refresh_rounded,
           iconOnly: true,
@@ -430,6 +433,7 @@ class FreyaMeasurementsCard extends ConsumerWidget {
       return FreyaNoteCard(
         sign: Icons.straighten_rounded,
         title: FreyaTexts.of(context).notLoaded,
+        titleLabel: FreyaTexts.of(context).notLoadedNamed(FreyaTexts.of(context).measurements),
         button: FreyaTexts.of(context).tryAgain,
         icon: Icons.refresh_rounded,
         iconOnly: true,
@@ -599,6 +603,7 @@ class FreyaTrophiesCard extends ConsumerWidget {
                     Text(newest.trophy.name, style: text.titleMedium),
                     Text(
                       freyaShortDate(context, newest.earnedAt),
+                      semanticsLabel: freyaSpokenDate(context, newest.earnedAt),
                       style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
                     ),
                   ],

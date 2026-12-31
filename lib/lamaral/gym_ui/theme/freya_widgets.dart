@@ -184,7 +184,11 @@ class FreyaPrimaryButton extends StatelessWidget {
     this.color,
     this.foregroundColor,
     this.iconOnly = false,
+    this.spoken,
   });
+
+  /// What VoiceOver says in place of a short [label].
+  final String? spoken;
 
   /// The icon alone; VoiceOver says [label].
   final bool iconOnly;
@@ -211,6 +215,8 @@ class FreyaPrimaryButton extends StatelessWidget {
           fontSize: freyaButtonTextSize,
         );
     return Semantics(
+      // Never one with the page's title
+      container: true,
       button: true,
       enabled: enabled,
       child: DecoratedBox(
@@ -239,6 +245,7 @@ class FreyaPrimaryButton extends StatelessWidget {
                   child: Center(
                     child: _Label(
                       label: label,
+                      spoken: spoken,
                       icon: icon,
                       style: text,
                       color: fg,

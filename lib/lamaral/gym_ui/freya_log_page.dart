@@ -157,6 +157,7 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
                   ],
                   TextSpan(
                     text: target,
+                    semanticsLabel: t.plannedSet(target),
                     style: freyaNumberStyle(17, color: c.label, weight: FontWeight.w600),
                   ),
                   if (data.type != SlotEntryType.normal) TextSpan(text: data.type.typeLabel),
@@ -590,12 +591,13 @@ class FreyaSetDot extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = FreyaColors.of(context);
     final color = done ? c.success : (current ? c.progress : null);
+    final side = freyaIconSize(context, current ? 12 : 10, max: 1.5);
     // A rune-like diamond: filled = done (green) / current (crimson), outlined = still to do.
     return Transform.rotate(
       angle: math.pi / 4,
       child: Container(
-        width: current ? 12 : 10,
-        height: current ? 12 : 10,
+        width: side,
+        height: side,
         decoration: BoxDecoration(
           color: color,
           borderRadius: const BorderRadius.all(Radius.circular(2)),

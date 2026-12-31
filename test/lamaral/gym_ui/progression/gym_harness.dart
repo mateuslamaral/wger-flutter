@@ -296,6 +296,6 @@ class GymHarness {
   /// Every text on the card and the page, spaces made plain.
   List<String> get texts => [
     for (final w in t.widgetList<RichText>(find.byType(RichText)))
-      w.text.toPlainText().replaceAll('\u00A0', ' '),
+      w.text.toPlainText(includeSemanticsLabels: false).replaceAll('\u00A0', ' '),
   ];
 }

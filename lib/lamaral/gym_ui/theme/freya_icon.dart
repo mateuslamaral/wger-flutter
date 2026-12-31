@@ -92,28 +92,30 @@ double freyaIconSize(BuildContext context, double size, {double max = 2}) =>
     size * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, max);
 
 /// An icon as large as the text beside it: it grows with the user's text size, up to [max] times. [icon] is Material's
-/// name for it; it is drawn the way Apple does where there is a match.
-class FreyaIcon extends StatelessWidget {
+/// name for it; it is drawn the way Apple does where there is a match. It is an [Icon], so that upstream's tests still
+/// find the ones that stand in its screens.
+class FreyaIcon extends Icon {
   const FreyaIcon(
-    this.icon, {
+    IconData super.icon, {
     super.key,
-    this.size,
-    this.color,
-    this.semanticLabel,
+    double? size,
+    Color? color,
+    super.semanticLabel,
     this.max = 2,
-  });
+  }) : _size = size,
+       _color = color;
 
-  final IconData icon;
-  final double? size;
-  final Color? color;
-  final String? semanticLabel;
+  // Not Icon's own: its build would take them before the text size counts.
+  final double? _size;
+  final Color? _color;
   final double max;
 
   @override
   Widget build(BuildContext context) {
+    final icon = this.icon!;
     final theme = IconTheme.of(context);
-    final side = freyaIconSize(context, size ?? theme.size ?? 24, max: max);
-    final color = this.color ?? theme.color!;
+    final side = freyaIconSize(context, _size ?? theme.size ?? 24, max: max);
+    final color = _color ?? theme.color!;
     if (freyaDrawnIcons.contains(icon)) {
       return Semantics(
         label: semanticLabel,
@@ -122,7 +124,10 @@ class FreyaIcon extends StatelessWidget {
     }
     final apple = freyaAppleIcons[icon];
     if (apple == null) {
-      return Icon(icon, size: side, color: color, semanticLabel: semanticLabel);
+      return IconTheme.merge(
+        data: IconThemeData(size: side, color: color),
+        child: Builder(builder: (context) => super.build(context)),
+      );
     }
     final (drawing, factor) = apple;
     // As wide as Material's, whatever the drawing's own size

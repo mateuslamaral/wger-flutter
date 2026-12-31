@@ -106,6 +106,15 @@ class FreyaCalendarCard extends ConsumerWidget {
     return !d.isBefore(cut(rangeStart!)) && !d.isAfter(cut(rangeEnd ?? rangeStart!));
   }
 
+  /// The day or days picked, each written by [name].
+  String _picked(String Function(DateTime day) name) =>
+      switch ((selectedDay, rangeStart, rangeEnd)) {
+        (final DateTime d, _, _) => name(d),
+        (_, final DateTime a, final DateTime b) => '${name(a)} – ${name(b)}',
+        (_, final DateTime a, _) => name(a),
+        _ => '',
+      };
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = FreyaColors.of(context);
@@ -259,13 +268,8 @@ class FreyaCalendarCard extends ConsumerWidget {
         Divider(height: 1, thickness: 1, color: c.separator),
         const SizedBox(height: 12),
         Text(
-          switch ((selectedDay, rangeStart, rangeEnd)) {
-            (final DateTime d, _, _) => freyaLongDate(context, d),
-            (_, final DateTime a, final DateTime b) =>
-              '${freyaLongDate(context, a)} – ${freyaLongDate(context, b)}',
-            (_, final DateTime a, _) => freyaLongDate(context, a),
-            _ => '',
-          },
+          _picked((d) => freyaLongDate(context, d)),
+          semanticsLabel: _picked((d) => freyaSpokenDate(context, d)),
           style: text.titleMedium,
         ),
         const SizedBox(height: 4),

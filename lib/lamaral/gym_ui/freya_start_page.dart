@@ -342,11 +342,13 @@ Widget _plan(BuildContext context, List<SlotPageEntry> line, String count, {requ
                 children: [
                   FreyaIcon(Icons.timer_outlined, size: 17, color: c.secondaryLabel),
                   const SizedBox(width: 4),
-                  Text(
-                    _restText(rest.round(), s.maxRestTime?.round()),
-                    style: Theme.of(
-                      context,
-                    ).textTheme.bodyMedium!.copyWith(color: c.secondaryLabel),
+                  Flexible(
+                    child: Text(
+                      _restText(rest.round(), s.maxRestTime?.round()),
+                      style: Theme.of(
+                        context,
+                      ).textTheme.bodyMedium!.copyWith(color: c.secondaryLabel),
+                    ),
                   ),
                 ],
               ),

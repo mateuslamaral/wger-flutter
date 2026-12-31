@@ -230,7 +230,10 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
     // A drop-set has several loads: the old number says which one
     final from = row.dropNr == null
         ? ''
-        : '${_num((offer.weight != null ? plan.shownWeight : plan.shownReps) ?? 0)} → ';
+        : _from(
+            reps: offer.reps == null ? null : plan.shownReps,
+            weight: offer.weight == null ? null : plan.shownWeight,
+          );
     return _line(
       icon: down ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded,
       iconColor: FreyaColors.of(context).accentBright,
@@ -255,12 +258,16 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
               }
               unawaited(HapticFeedback.mediumImpact());
               if (mounted) {
-                _say(next);
+                _say('${t.planChanged}: $next');
               }
               return null;
             }),
     );
   }
+
+  /// "25 → ", or "8 × 25 → " when both change.
+  String _from({num? reps, num? weight}) =>
+      '${[?reps, ?weight].map(_num).join('\u00A0×\u00A0')} → ';
 
   /// What the button changes besides the number on it, or why that isn't the number done.
   String? _note(FreyaOfferRow row) {
@@ -307,7 +314,10 @@ class _FreyaTargetCardState extends ConsumerState<FreyaTargetCard> {
       iconColor: c.success,
       name: many ? _name(row) : null,
       number:
-          '${row.dropNr == null ? '' : '${_num((weight != null ? was.weight : was.reps) ?? 0)} → '}$next',
+          '${row.dropNr == null ? '' : _from(
+                  reps: reps == null ? null : was.reps,
+                  weight: weight == null ? null : was.weight,
+                )}$next',
       spokenNumber: [
         '${t.planChanged}: $next',
         if (row.dropNr case final nr?) t.dropLoad(nr),

@@ -82,6 +82,7 @@ class FreyaTodayCard extends ConsumerWidget {
     Widget failed(VoidCallback retry) => FreyaNoteCard(
       sign: Icons.fitness_center_rounded,
       title: FreyaTexts.of(context).notLoaded,
+      titleLabel: FreyaTexts.of(context).notLoadedNamed(FreyaTexts.of(context).todaysWorkout),
       button: FreyaTexts.of(context).tryAgain,
       icon: Icons.refresh_rounded,
       iconOnly: true,
@@ -99,6 +100,7 @@ class FreyaTodayCard extends ConsumerWidget {
         hero: true,
         title: FreyaTexts.of(context).noRoutine,
         button: FreyaTexts.of(context).routine,
+        buttonLabel: i18n.newRoutine,
         icon: Icons.add_rounded,
         primary: true,
         onPressed: () => Navigator.pushNamed(
@@ -525,6 +527,7 @@ class FreyaWeekCard extends ConsumerWidget {
           ? FreyaNoteCard(
               sign: Icons.fitness_center_rounded,
               title: FreyaTexts.of(context).notLoaded,
+              titleLabel: FreyaTexts.of(context).notLoadedNamed(FreyaTexts.of(context).week),
               button: FreyaTexts.of(context).tryAgain,
               icon: Icons.refresh_rounded,
               iconOnly: true,
@@ -607,11 +610,12 @@ class _WeekDay extends StatelessWidget {
     final t = FreyaTexts.of(context);
     final c = FreyaColors.of(context);
     final long = weekdayLong(t.reminders, day.day.weekday);
+    final side = freyaIconSize(context, 13, max: 1.5);
     Widget diamond({required bool filled}) => Transform.rotate(
       angle: 0.7854,
       child: Container(
-        width: 13,
-        height: 13,
+        width: side,
+        height: side,
         decoration: BoxDecoration(
           color: filled ? c.accentBright : null,
           border: Border.all(color: filled ? c.accentBright : c.secondaryLabel, width: 1.5),
@@ -810,7 +814,11 @@ class FreyaWorkoutsScreen extends ConsumerWidget {
                           label: FreyaTexts.of(context).sets(size.sets),
                         ),
                         if (!dateOnly(d.date).isBefore(today))
-                          Text(freyaDayFrom(context, d.date, today), style: _quiet(context)),
+                          Text(
+                            freyaDayFrom(context, d.date, today),
+                            semanticsLabel: freyaDayFrom(context, d.date, today, spoken: true),
+                            style: _quiet(context),
+                          ),
                       ],
                     ),
                   ],

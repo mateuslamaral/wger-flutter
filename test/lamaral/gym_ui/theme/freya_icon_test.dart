@@ -76,6 +76,23 @@ void main() {
     });
   }
 
+  testWidgets("upstream's tests find it by Material's icon, once, and its colour is kept", (
+    tester,
+  ) async {
+    for (final icon in [Icons.chevron_right, Icons.history_rounded]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Center(child: FreyaIcon(icon, color: Colors.green)),
+        ),
+      );
+      expect(find.byIcon(icon), findsOneWidget);
+      final drawn = tester.widget<RichText>(
+        find.descendant(of: find.byType(FreyaIcon), matching: find.byType(RichText)),
+      );
+      expect(drawn.text.style!.color, Colors.green);
+    }
+  });
+
   testWidgets('VoiceOver says its name once, whoever drew it', (tester) async {
     final semantics = tester.ensureSemantics();
     for (final icon in [Icons.add_rounded, Icons.history_rounded, Icons.fitness_center_rounded]) {

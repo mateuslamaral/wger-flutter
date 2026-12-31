@@ -68,9 +68,12 @@ class FreyaTexts {
   String get startWorkout => _t('Começar treino', 'Start workout');
   String get resume => _t('Continuar', 'Continue');
   String get workout => _t('Treino', 'Workout');
-  String get notUpdatedTryAgain => _t('Não atualizou. Tente de novo.', 'Not updated. Try again.');
+  String get notUpdatedTryAgain => _t('Não mudou. Tente de novo.', "Didn't change. Try again.");
   String get today => _t('hoje', 'today');
   String get tomorrow => _t('amanhã', 'tomorrow');
+
+  /// Which card: its sign has no name.
+  String notLoadedNamed(String title) => _t('$title, não carregou', "$title, didn't load");
   String loading(String title) => _t('$title, carregando', '$title, loading');
 
   String sets(int n) => _t('$n ${n == 1 ? 'série' : 'séries'}', '$n ${n == 1 ? 'set' : 'sets'}');
@@ -198,6 +201,7 @@ class FreyaTexts {
   String get addSet => _t('Série', 'Set');
   String get addSetSpoken => _t('Adicionar série', 'Add set');
   String get plan => _t('Plano', 'Plan');
+  String plannedSet(String set) => _t('Plano: $set', 'Plan: $set');
   String get plates => _t('Anilhas', 'Plates');
   String get lastTimeTitle => _t('Última vez', 'Last time');
   String get lastSet => _t('Última série', 'Last set');

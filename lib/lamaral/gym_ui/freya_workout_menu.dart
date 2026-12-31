@@ -48,6 +48,19 @@ class _FreyaWorkoutMenuState extends ConsumerState<FreyaWorkoutMenu> {
   String? _swapping;
   bool _adding = false;
 
+  /// What opened, once it is there: below the last exercise it would stay out of sight.
+  final _opened = GlobalKey();
+
+  void _show() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (_opened.currentContext case final context?) {
+      Scrollable.ensureVisible(
+        context,
+        duration: const Duration(milliseconds: 200),
+        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      );
+    }
+  });
+
   void _go(int page) {
     ref.read(gymStateProvider.notifier).goTo(page);
     Navigator.of(context).pop();
@@ -74,6 +87,24 @@ class _FreyaWorkoutMenuState extends ConsumerState<FreyaWorkoutMenu> {
           )
         : null;
 
+    // Large text and a keyboard leave the list no room: the buttons then come after it
+    final below = big && MediaQuery.viewInsetsOf(context).bottom > 0;
+    final buttons = [
+      const SizedBox(height: 10),
+      if (big) ...[
+        ?finish,
+        const SizedBox(height: 12),
+        close,
+      ] else
+        Row(
+          spacing: 12,
+          children: [
+            close,
+            if (finish != null) Expanded(child: finish),
+          ],
+        ),
+    ];
+
     return Dialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 40),
       backgroundColor: c.card,
@@ -94,6 +125,7 @@ class _FreyaWorkoutMenuState extends ConsumerState<FreyaWorkoutMenu> {
                       if (_swapping == page.key)
                         ExerciseSwapWidget(
                           page.key,
+                          key: _opened,
                           onDone: () => setState(() => _swapping = null),
                         ),
                     ],
@@ -103,34 +135,27 @@ class _FreyaWorkoutMenuState extends ConsumerState<FreyaWorkoutMenu> {
                         icon: Icons.add_rounded,
                         label: t.exercise,
                         spoken: t.addExercise,
-                        onPressed: () => setState(() {
-                          _adding = !_adding;
-                          _swapping = null;
-                        }),
+                        onPressed: () {
+                          setState(() {
+                            _adding = !_adding;
+                            _swapping = null;
+                          });
+                          _show();
+                        },
                       ),
                       if (_adding)
                         ExerciseAddWidget(
                           last.key,
+                          key: _opened,
                           onDone: () => setState(() => _adding = false),
                         ),
                     ],
+                    if (below) ...buttons,
                   ],
                 ),
               ),
             ),
-            const SizedBox(height: 10),
-            if (big) ...[
-              ?finish,
-              const SizedBox(height: 12),
-              close,
-            ] else
-              Row(
-                spacing: 12,
-                children: [
-                  close,
-                  if (finish != null) Expanded(child: finish),
-                ],
-              ),
+            if (!below) ...buttons,
           ],
         ),
       ),
@@ -183,10 +208,13 @@ class _FreyaWorkoutMenuState extends ConsumerState<FreyaWorkoutMenu> {
     final swap = FreyaSquareButton(
       icon: Icons.swap_horiz_rounded,
       tooltip: '${t.swapExercise}: ${names.join(', ')}',
-      onPressed: () => setState(() {
-        _swapping = _swapping == page.key ? null : page.key;
-        _adding = false;
-      }),
+      onPressed: () {
+        setState(() {
+          _swapping = _swapping == page.key ? null : page.key;
+          _adding = false;
+        });
+        _show();
+      },
     );
     return freyaBigText(context)
         ? Column(

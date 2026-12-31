@@ -297,8 +297,8 @@ void main() {
       ),
     );
     for (final (button, title) in [
-      ('Rotina', 'Sem rotina'),
-      ('Plano', 'Sem plano'),
+      ('Nova rotina', 'Sem rotina'),
+      ('Novo plano nutricional', 'Sem plano'),
       ('Registrar peso', 'Peso'),
       ('Nova medida', 'Nenhuma medida'),
     ]) {
