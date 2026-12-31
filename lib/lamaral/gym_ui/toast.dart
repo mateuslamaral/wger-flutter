@@ -161,6 +161,13 @@ class _RenderToastFloor extends RenderProxyBox {
   }
 
   @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    // A page that was kept alive comes back with its old picture: without this it wouldn't be measured
+    markNeedsPaint();
+  }
+
+  @override
   void detach() {
     super.detach();
     area?._moved(this);

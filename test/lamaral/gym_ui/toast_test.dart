@@ -274,6 +274,9 @@ void main() {
       (1, 100, true),
       (0, 200, true),
       (1, 100, false),
+      (0, 200, false),
+      (1, 100, false),
+      (0, 200, false),
     ]) {
       controller.jumpToPage(page);
       for (var i = 0; i < 4; i++) {
@@ -286,6 +289,27 @@ void main() {
       }
       expect(toast(t).bottom, 844 - buttons - 4, reason: 'page $page');
     }
+  });
+
+  testWidgets('The page gets the room above the keyboard, once', (t) async {
+    late MediaQueryData media;
+    await pumpApp(
+      t,
+      FreyaGymScaffold(
+        body: Builder(
+          builder: (context) {
+            media = MediaQuery.of(context);
+            return const SizedBox.expand(key: ValueKey('page'));
+          },
+        ),
+      ),
+      size: const Size(390, 844),
+    );
+    t.view.viewInsets = const FakeViewPadding(bottom: 300);
+    addTearDown(t.view.reset);
+    await t.pump();
+    expect(t.getSize(find.byKey(const ValueKey('page'))).height, 844 - 300);
+    expect(media.viewInsets.bottom, 0, reason: 'a field would leave room for it again');
   });
 
   testWidgets('Only the toast stops growing at 200 % text', (t) async {
