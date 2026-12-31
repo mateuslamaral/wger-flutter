@@ -14,5 +14,11 @@
   {"fixture": "link_live_active", "from": "\"workoutStart\":1797508800000", "to": "\"workoutStart\":1797508800000.0", "accept": false},
   {"fixture": "link_live_active", "from": "\"exercise\":\"Supino reto\"", "to": "\"exercise\":\"Supino\\nreto\"", "accept": false},
   {"fixture": "link_cmd_log", "from": "\"seq\":5", "to": "\"seq\":null", "accept": false},
-  {"fixture": "link_cmd_select", "from": "\"seq\":null", "to": "\"seq\":8", "accept": false}
+  {"fixture": "link_cmd_select", "from": "\"seq\":null", "to": "\"seq\":8", "accept": false},
+  {"fixture": "link_live_active", "from": "\"draftRev\":3", "to": "\"draftRev\":3.0", "accept": false},
+  {"fixture": "link_live_active", "from": "\"watchEdit\":2", "to": "\"watchEdit\":2.0", "accept": false},
+  {"fixture": "link_live_active", "from": "\"rir\":1.5,\"weightUnit\":1", "to": "\"rir\":1.5,\"weightUnit\":1.0", "accept": false},
+  {"fixture": "link_live_active", "from": "\"reps\":9,", "to": "\"reps\":9.0,", "accept": true},
+  {"fixture": "link_cmd_draft", "from": "\"edit\":4", "to": "\"edit\":4.0", "accept": false},
+  {"fixture": "link_cmd_draft", "from": "\"rev\":3", "to": "\"rev\":3e0", "accept": false}
 ]

@@ -310,3 +310,56 @@ replace(GN,
         "      );\n",
         'lamaral:watch:link-write')
 insert_before(GN, REST_IMPORT.format('notifier'), LINK_IMPORT.format('notifier'), 'lamaral:watch:link-import-notifier')
+
+# WP — same set, same values (part 2; tool/lamaral/watch/FOLLOW-PLAN.md "Same set, same values"). The link sends the
+# form's values once it has loaded them (`freyaLinkFormProvider`: which log page the form holds, and whether its last
+# values are in), never the plan's numbers meanwhile. Exercises added during the workout are saved with its progress
+# and come back with it (lib/lamaral/watch/added_exercises.dart), so their sets keep their link keys (`x<id>:<n>`)
+# across an app restart.
+insert_before(GN, LINK_IMPORT.format('notifier'),
+              "import 'package:wger/lamaral/watch/added_exercises.dart'; // lamaral:watch:added-import\n",
+              'lamaral:watch:added-import')
+replace(GN,
+        "      ref.read(gymLogProvider.notifier).editLog(loggedEntry);\n",
+        "      freyaLinkFormLoading(ref, slotPage!.key); // lamaral:watch:form-edit a logged set's form is loaded as is\n"
+        "      ref.read(gymLogProvider.notifier).editLog(loggedEntry);\n"
+        "      freyaLinkFormLoaded(ref, slotPage.key);\n",
+        'lamaral:watch:form-edit')
+replace(GN,
+        "    final logNotifier = ref.read(gymLogProvider.notifier)..setLog(_draftFor(slotEntryPage));\n"
+        "    if (!state.stickySetValues) {\n"
+        "      return;\n"
+        "    }\n",
+        "    // lamaral:watch:form-new the form is loaded once its last values are in (or none are kept)\n"
+        "    freyaLinkFormLoading(ref, slotEntryPage.key);\n"
+        "    final logNotifier = ref.read(gymLogProvider.notifier)..setLog(_draftFor(slotEntryPage));\n"
+        "    if (!state.stickySetValues) {\n"
+        "      freyaLinkFormLoaded(ref, slotEntryPage.key);\n"
+        "      return;\n"
+        "    }\n",
+        'lamaral:watch:form-new')
+replace(GN,
+        "      logNotifier.copyValuesFrom(lastValues);\n    }\n",
+        "      logNotifier.copyValuesFrom(lastValues);\n    }\n"
+        "    if (ref.mounted) {\n"
+        "      freyaLinkFormLoaded(ref, slotEntryPage.key); // lamaral:watch:form-loaded\n"
+        "    }\n",
+        'lamaral:watch:form-loaded')
+insert_after(GN, "    final freyaRestSaved = freyaSaveRest(state); // lamaral:watch:rest-save\n",
+             "    final freyaAddedSaved = freyaSaveAdded(state); // lamaral:watch:added-save\n",
+             'lamaral:watch:added-save')
+insert_after(GN, "    await freyaRestSaved; // lamaral:watch:rest-save-wait\n",
+             "    await freyaAddedSaved; // lamaral:watch:added-save-wait\n",
+             'lamaral:watch:added-save-wait')
+insert_after(GN, "    await PreferenceHelper.asyncPref.remove(freyaStoredRestKey); // lamaral:watch:rest-clear-saved\n",
+             "    await PreferenceHelper.asyncPref.remove(freyaAddedExercisesKey); // lamaral:watch:added-clear\n",
+             'lamaral:watch:added-clear')
+insert_before(GN, "    // Without the logs the done sets and timers still come back, a correction\n",
+              "    // lamaral:watch:added-restore the exercises added during this workout come back first, so their pages\n"
+              "    // (and their sets' progress) do\n"
+              "    final freyaAdded = await freyaLoadAdded(ref, saved.workoutStart);\n"
+              "    if (freyaAdded.isNotEmpty && state.addedExercises.isEmpty) {\n"
+              "      state = state.copyWith(addedExercises: freyaAdded);\n"
+              "      calculatePages();\n"
+              "    }\n\n",
+              'lamaral:watch:added-restore')

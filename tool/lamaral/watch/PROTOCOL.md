@@ -157,7 +157,7 @@ and the events stay `"v": 1`.
 | Kind | Together (phone leads) | Watch-led (watch leads) | Parsed by |
 |---|---|---|---|
 | `live` | phone → watch; watch's reply to `cmd`/`status` | watch's reply to `status`/`cmd` | both |
-| `cmd` | watch → phone: `log`, `skipRest`, `addRest`, `select`, `pause`, `end` | phone → watch: `log`, `skipRest`, `addRest`, `pause`, `end` | phone: Together ops only; watch: Watch-led ops only |
+| `cmd` | watch → phone: `log`, `skipRest`, `addRest`, `select`, `draft`, `pause`, `end` | phone → watch: `log`, `skipRest`, `addRest`, `pause`, `end` | phone: Together ops only; watch: Watch-led ops only |
 | `status` | watch → phone | phone → watch | both |
 | `idle` | watch's reply | watch's reply | phone only |
 | `end` | phone → watch | (Watch-led ends with `cmd end`) | watch only |
@@ -171,17 +171,36 @@ live   { "v": 2, "kind": "live", "owner": "7@3f2a9c1e", "sessionId": "<uuid>", "
          "iteration": 2, "setKey": "102:2" | null, "draft": Values | null, "canLog": true,
          "rest": { "endsAt": <int ms>, "total": <int s, 0–3600> } | null, "paused": false,
          "phase": "active" | "endPrompt" | "ended", "done": ["101:1", …], "lastSeq": 4,
-         "unsent": 0, "workoutStart": <int ms>, "sentAt": <int ms>, "exercise": "Supino reto" | null }
-cmd    { "v": 2, "kind": "cmd", "op": "log"|"skipRest"|"addRest"|"select"|"pause"|"end", "owner": "7@3f2a9c1e",
-         "sessionId": "<uuid>", "seq": 5 | null, "setKey": "102:2" | null, "values": Values | null, "rest": <int ms> | null,
-         "paused": bool | null, "saveToHealth": bool | null, "at": <int ms> | null }
+         "unsent": 0, "workoutStart": <int ms>, "sentAt": <int ms>, "exercise": "Supino reto" | null,
+         "draftEpoch": "9f3c2a1b7d4e6f80" | null, "draftRev": 3, "watchEdit": 2,
+         "doneValues": { "101:1": Values, … } }
+cmd    { "v": 2, "kind": "cmd", "op": "log"|"skipRest"|"addRest"|"select"|"draft"|"pause"|"end",
+         "owner": "7@3f2a9c1e", "sessionId": "<uuid>", "seq": 5 | null, "setKey": "102:2" | null,
+         "values": Values | null, "rest": <int ms> | null, "paused": bool | null, "saveToHealth": bool | null,
+         "at": <int ms> | null, "base": { "epoch": "9f3c2a1b7d4e6f80", "rev": 3, "edit": 4 } | null }
 end    { "v": 2, "kind": "end", "sessionId": "<uuid>", "save": true, "endedAt": "<iso>" }
 status { "v": 2, "kind": "status" }
 idle   { "v": 2, "kind": "idle", "unsent": 0 }
-Values { "reps": num | null, "weight": num | null, "rir": num | null }      // each 0–100000, finite
+Values { "reps": num | null, "weight": num | null, "rir": num | null,     // each 0–100000, finite
+         "weightUnit": <int, the copy's weightUnitId> | null }
 ```
 - `sessionId`: any lowercase UUID (a phone-led session may not be v7). `setKey` = `<slotEntryId>:<n>`, the copy's page
-  key; the phone's gym-mode page key `log:<slotEntryId>:<n>` drops `log:` (`watchLinkSetKey`).
+  key; the phone's gym-mode page key `log:<slotEntryId>:<n>` drops `log:` (`watchLinkSetKey`). Part 2: an exercise
+  added on the phone during the workout has keys `x<id>:<n>` (`id` 1–10 digits, unique in the session, never a slot
+  entry id), so they never match a set of the copy; everywhere a set key goes (`setKey`, `done`, `doneValues`).
+- **Same set, same values (part 2).** `draft` is the phone form's values for `setKey` (after the form loaded its last
+  values), with `weightUnit`. `draftEpoch` (8–32 lowercase hex, made when the phone's link opens; `null` in the
+  watch's own `live`s) and `draftRev` (0–1000000, per set, raised only by the phone's own changes to that set) name the
+  phone's version of the shown set; `watchEdit` (0–1000000) is the last watch edit the phone applied to it.
+  `doneValues`: the logged values of at most 100 sets, every key in `done`; the encoder drops the oldest first when
+  the whole `live` would pass 16 KiB, never a `done` key. A set undone on the phone leaves `done`.
+- **`cmd draft`** (Together, watch → phone, by message only, never queued, `seq` null): `setKey` + `values` + `base`
+  (the `epoch`/`rev` it was based on, and `edit`, the watch's counter for that set, 1–1000000). The phone applies it
+  only to the set on screen, not done, when epoch and rev still match and `edit` is above the last it applied; it
+  then answers with a `live` whose `watchEdit` includes it. Watch edits don't raise `draftRev`. `base` is `null` for
+  every other op. The watch's parser rejects `draft`, like `select`.
+- **Units:** `values` in `log` and `draft`, `draft` in `live` and `doneValues` carry `weightUnit`; the phone saves a
+  set in that unit, never converts.
 - `done`: at most 500 set keys, no duplicates. `seq` 1–1000000, `lastSeq` 0–1000000.
 - `seq` is `null` for `select` and only for it (step 4): a swipe is never queued or resent, so it takes no place in
   the sequence. Every other op needs one.
@@ -346,6 +365,16 @@ reason, is `tool/lamaral/watch/FOLLOW-PLAN.md` (revision 3).
   (the day's, or the phone's set on screen, which may be in an exercise added on the phone),
   and it stays until answered. The HealthKit session stops at the tap and the summary is the one Health choice. The
   phone gets `cmd end` with the next seq, after every waiting set. One plan (`FollowData.encerrar`) decides this.
+- **Same set, same values (part 2, the watch):** the shown set takes the phone's `draft` and unit; a set with the
+  phone's numbers never uses the watch's own last set. Done sets show `doneValues` (also when the phone edits one
+  later); a set that leaves `done` is undone here. Sets the copy lacks (an exercise added on the phone, `x<id>`
+  keys) show from the `live` alone and can be logged; `log` carries the page's unit. An Ajustar change goes as
+  `cmd draft` (throttled to about three a second, the last always) with the phone's epoch/rev and the next edit
+  number for that set (continued from `live.watchEdit`); it keeps showing until a `live` includes it, and is dropped
+  when a `live` moves the rev or the epoch. An edit without an answer, a swipe out of reach or a failed one: `status`
+  when the phone is reachable again, then the newest such edit once more if its version still holds. While an old
+  part is held or being saved, a `live` of yet another session is answered with `idle` (the phone keeps sending).
+  "O Saúde não salvou o treino" taps the wrist when it appears.
 - **Wipe:** during "Aguardando o iPhone" it ends the led start's HealthKit session. A full wipe discards the followed
   workout and deletes the waiting commands; any other (an expired login)
   stops following, keeps them and saves the workout if a set was logged in it. A `Desligar relógio` wipe whose count

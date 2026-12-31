@@ -36,6 +36,33 @@ public struct FollowPending: Codable, Equatable {
   }
 }
 
+/// A watch edit of the shown set (part 2) not yet included in a phone `live`.
+public struct FollowEdit: Codable, Equatable {
+  public var values: LinkValues
+  public var edit: Int
+  /// The phone's version it was made on.
+  public var epoch: String
+  public var rev: Int
+  /// The message failed or no `live` came back: asked again with `status` when the phone is reachable.
+  public var unanswered = false
+  /// Sent again once after such a `status`.
+  public var resent = false
+}
+
+/// The phone's version of the shown set and the watch's edits (part 2, `FollowState.draft`).
+public struct FollowDraft: Codable, Equatable {
+  /// From the newest `live`: its epoch and rev, the set they name, and the watch edit it included.
+  public var epoch: String?
+  public var rev = 0
+  public var key: String?
+  public var watchEdit = 0
+  /// The watch's edit counter per set (continues from `live.watchEdit`, so a new edit is never taken for an old one).
+  public var counters: [String: Int] = [:]
+  /// Edits not yet included, by set (only the shown set keeps one).
+  public var pending: [String: FollowEdit] = [:]
+  public init() {}
+}
+
 /// One followed session as the watch knows it.
 public struct FollowState: Codable, Equatable {
   public var owner: String
@@ -76,6 +103,10 @@ public struct FollowState: Codable, Equatable {
   /// The Health save of `ending` failed: "O Saúde não salvou o treino" shows (Tentar de novo / Não salvar). Nothing
   /// retries or discards it alone.
   public var saveFailed = false
+  /// Part 2: the phone's version of the shown set and the watch's edits. Nil until the first part 2 `live`.
+  public var draft: FollowDraft?
+  /// Part 2: a swipe or an edit didn't reach the phone: `status` when it is reachable again.
+  public var statusOwed: Bool?
 
   /// The end the watch picks itself (timeouts, a split, a wipe, Encerrar): the later of the last contact and the
   /// last use.
@@ -366,6 +397,7 @@ public struct FollowData: Codable, Equatable {
     s.phase = .following
     s.setKey = l.setKey
     s.view = FollowView.update(s.view, live: l, copy: copy, now: now)
+    FollowData.applyDraft(l, to: &s)
     if !l.done.isEmpty { s.anySet = true }
     var alert: Int64?
     if let r = l.rest, !s.knownRests.contains(r.endsAt),
@@ -622,7 +654,8 @@ public struct FollowData: Codable, Equatable {
     guard canLog, var s = current, let key = s.setKey, let seq = nextSeq(outstanding: outstanding),
           let i = s.view.pages.firstIndex(where: { $0.key == key }) else { return nil }
     let c = LinkCommand(op: .log, owner: s.owner, sessionId: s.sessionId, seq: seq, setKey: key,
-                        values: LinkValues(reps: values.reps, weight: values.weight, rir: values.rir),
+                        values: LinkValues(reps: values.reps, weight: values.weight, rir: values.rir,
+                                           weightUnit: s.view.pages[i].weightUnitId),
                         at: RestClock.millis(now))
     let json = try LinkMessage.cmd(c).json()
     s.view.index = i
@@ -638,6 +671,8 @@ public struct FollowData: Codable, Equatable {
     s.anySet = true
     s.lastUse = now
     s.prompt = false
+    current = s
+    s.draft?.pending[key] = nil
     current = s
     outbox.append(FollowPending(owner: s.owner, sessionId: s.sessionId, seq: seq, json: json, queuedAt: now))
     return (json, s.view.rest != nil ? .restStart : .logged)
@@ -675,10 +710,92 @@ public struct FollowData: Codable, Equatable {
     let key = s.view.pages[index].key
     s.setKey = key
     s.lastUse = now
+    if !reachable { s.statusOwed = true }  // part 2: the phone's `live` puts the watch back on its set
     current = s
     guard reachable else { return nil }
     return try LinkMessage.cmd(LinkCommand(op: .select, owner: s.owner, sessionId: s.sessionId, seq: nil,
                                            setKey: key)).json()
+  }
+
+  // MARK: same set, same values (part 2)
+
+  /// A `live` of another session while an earlier switch's old part is held or being saved: that switch waits, so
+  /// the answer is `idle` (not this follow's `live`, which would make the phone count the watch busy and stop).
+  public func switchWaits(_ l: LinkLive) -> Bool {
+    guard let s = current, s.isActive, s.sessionId != l.sessionId else { return false }
+    return heldPart != nil || partSaving != nil
+  }
+
+  /// A swipe or an edit didn't reach the phone.
+  public mutating func sendFailed() { current?.statusOwed = true }
+
+  /// The phone is reachable again (or a swipe failed earlier): true when the watch should ask `status`.
+  public mutating func reachableAgain() -> Bool {
+    guard var s = current, s.isActive else { return false }
+    let owed = s.statusOwed == true || s.draft?.pending.values.contains(where: \.unanswered) == true
+    s.statusOwed = nil
+    current = s
+    return owed
+  }
+
+  /// An edit of the shown set (Ajustar, the Crown): shown here at once and sent by message (`cmd draft`, no seq,
+  /// never queued). Nil when there is nothing to send: not the phone's set on screen, already done, or no phone
+  /// version known yet.
+  public mutating func edit(_ values: SetValues, now: Date) throws -> String? {
+    guard var s = current, s.isActive, let key = s.setKey, s.view.logs[key] == nil,
+          let i = s.view.pages.firstIndex(where: { $0.key == key }),
+          var d = s.draft, d.key == key, let epoch = d.epoch else { return nil }
+    let n = min(1_000_000, (d.counters[key] ?? 0) + 1)  // `applyDraft` keeps it at or above `live.watchEdit`
+    let v = LinkValues(reps: values.reps, weight: values.weight, rir: values.rir,
+                       weightUnit: s.view.pages[i].weightUnitId)
+    d.counters[key] = n
+    d.pending[key] = FollowEdit(values: v, edit: n, epoch: epoch, rev: d.rev)
+    s.draft = d
+    FollowView.show(v, key: key, in: &s.view)
+    s.lastUse = now
+    current = s
+    return try FollowData.draftJSON(s, key: key, edit: d.pending[key]!)
+  }
+
+  /// The edit's message failed, or no `live` came back.
+  public mutating func editUnanswered(key: String) {
+    current?.draft?.pending[key]?.unanswered = true
+    current?.statusOwed = true
+  }
+
+  /// After a `status` answer: the newest unanswered edit of the shown set, sent again once. Only one made on the
+  /// phone's current version is still pending (`applyDraft` dropped the others).
+  public mutating func resendEdit() throws -> String? {
+    guard var s = current, s.isActive, let key = s.setKey, var e = s.draft?.pending[key], e.unanswered, !e.resent
+    else { return nil }
+    e.resent = true
+    e.unanswered = false
+    s.draft?.pending[key] = e
+    current = s
+    return try FollowData.draftJSON(s, key: key, edit: e)
+  }
+
+  static func draftJSON(_ s: FollowState, key: String, edit e: FollowEdit) throws -> String {
+    try LinkMessage.cmd(LinkCommand(op: .draft, owner: s.owner, sessionId: s.sessionId, seq: nil, setKey: key,
+                                    values: e.values,
+                                    base: LinkDraftBase(epoch: e.epoch, rev: e.rev, edit: e.edit))).json()
+  }
+
+  /// A `live`'s version of the shown set against the watch's edits: an edit it includes (`watchEdit`), or one made
+  /// on another version (the phone changed the set, or restarted), is dropped and the phone's values show; one it
+  /// doesn't include yet keeps showing. Edits of other sets are dropped (only the shown set is edited).
+  static func applyDraft(_ l: LinkLive, to s: inout FollowState) {
+    var d = s.draft ?? FollowDraft()
+    d.epoch = l.draftEpoch
+    d.rev = l.draftRev
+    d.key = l.setKey
+    d.watchEdit = l.watchEdit
+    if let key = l.setKey { d.counters[key] = max(d.counters[key] ?? 0, l.watchEdit) }
+    d.pending = d.pending.filter { k, e in
+      k == l.setKey && e.epoch == l.draftEpoch && e.rev == l.draftRev && e.edit > l.watchEdit
+    }
+    if let key = l.setKey, let e = d.pending[key], s.view.logs[key] == nil { FollowView.show(e.values, key: key, in: &s.view) }
+    s.draft = d
   }
 
   // MARK: the outbox
@@ -766,10 +883,19 @@ enum FollowView {
   static func phonePage(_ l: LinkLive, key: String) -> Page {
     let parts = key.split(separator: ":")
     let slotEntry = Int(parts.first ?? "") ?? 0, n = Int(parts.last ?? "") ?? 1
+    let v = key == l.setKey ? l.draft : l.doneValues[key]
     return Page(key: key, slotEntryId: slotEntry, slotIndex: 0, isSuperset: false, type: "normal", exerciseId: 0,
-                exerciseName: l.exercise ?? "", setNr: n, setsTotal: n, reps: l.draft?.reps, repsMax: nil,
-                repsUnitId: 1, weight: l.draft?.weight, weightMax: nil, weightUnitId: 1, rir: l.draft?.rir,
-                rirMax: nil, rpe: nil, restSeconds: nil)
+                exerciseName: key == l.setKey ? (l.exercise ?? "") : "", setNr: n, setsTotal: n, reps: v?.reps,
+                repsMax: nil, repsUnitId: 1, weight: v?.weight, weightMax: nil, weightUnitId: v?.weightUnit ?? 1,
+                rir: v?.rir, rirMax: nil, rpe: nil, restSeconds: nil)
+  }
+
+  /// Shows values on a set's page (the phone's numbers, or a watch edit).
+  static func show(_ v: LinkValues, key: String, in s: inout SessionState) {
+    guard let i = s.pages.firstIndex(where: { $0.key == key }) else { return }
+    s.pages[i].reps = v.reps; s.pages[i].weight = v.weight; s.pages[i].rir = v.rir
+    if let u = v.weightUnit { s.pages[i].weightUnitId = u }
+    s.phoneNumbers = (s.phoneNumbers ?? []).union([key])
   }
 
   static func update(_ old: SessionState, live l: LinkLive, copy: WatchCopy, now: Date) -> SessionState {
@@ -785,25 +911,31 @@ enum FollowView {
       v.index = 0
       v.logs = v.logs.filter { k, _ in v.pages.contains { $0.key == k } }
     }
-    // A stale copy without this day: the phone's sets alone.
-    if !hasDay {
-      for key in [l.setKey].compactMap({ $0 }) + l.done where !v.pages.contains(where: { $0.key == key }) {
-        v.pages.append(phonePage(l, key: key))
-      }
+    // Sets the copy lacks (a stale copy, an exercise added on the phone): the phone's sets alone.
+    for key in [l.setKey].compactMap({ $0 }) + l.done where !v.pages.contains(where: { $0.key == key }) {
+      v.pages.append(phonePage(l, key: key))
     }
-    for key in l.done where v.logs[key] == nil {
+    // A set undone on the phone leaves `done`. (A `live` behind the watch's own sends is never applied, so a set the
+    // watch logged is in `done` of every `live` that gets here.)
+    for key in v.logs.keys where !l.done.contains(key) { v.logs[key] = nil }
+    for key in l.done {
       guard let p = v.pages.first(where: { $0.key == key }) else { continue }
+      let dv = l.doneValues[key]
+      if v.logs[key] != nil && dv == nil { continue }
+      if let dv, let old = v.logs[key], old.repetitions == dv.reps, old.weight == dv.weight, old.rir == dv.rir,
+         old.weightUnitId == (dv.weightUnit ?? old.weightUnitId) { continue }
+      // The phone's logged values when it sent them, else the plan's.
       v.logs[key] = LogRecord(id: displayId, sessionId: displayId, pageKey: key, slotEntryId: p.slotEntryId,
                               exerciseId: p.exerciseId, routineId: l.routineId, iteration: l.iteration,
-                              repetitions: p.reps, repetitionsTarget: p.reps, repetitionsUnitId: p.repsUnitId,
-                              weight: p.weight, weightTarget: p.weight, weightUnitId: p.weightUnitId, rir: p.rir,
-                              rirTarget: p.rir, date: now, rev: 1)
+                              repetitions: dv == nil ? p.reps : dv?.reps, repetitionsTarget: p.reps,
+                              repetitionsUnitId: p.repsUnitId, weight: dv == nil ? p.weight : dv?.weight,
+                              weightTarget: p.weight, weightUnitId: dv?.weightUnit ?? p.weightUnitId,
+                              rir: dv == nil ? p.rir : dv?.rir, rirTarget: p.rir, date: v.logs[key]?.date ?? now,
+                              rev: (v.logs[key]?.rev ?? 0) + 1)
     }
     if let key = l.setKey, let i = v.pages.firstIndex(where: { $0.key == key }) {
       v.index = i
-      if let d = l.draft, v.logs[key] == nil {
-        v.pages[i].reps = d.reps; v.pages[i].weight = d.weight; v.pages[i].rir = d.rir
-      }
+      if let d = l.draft, v.logs[key] == nil { show(d, key: key, in: &v) }
       if let name = l.exercise { v.pages[i].exerciseName = name }
     }
     if let r = l.rest {

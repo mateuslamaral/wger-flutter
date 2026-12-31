@@ -96,7 +96,8 @@ class WatchSetPlan {
     'dayId': dayId,
   };
 
-  /// A new phone row for this set (Drift mints its id unless the caller sets one).
+  /// A new phone row for this set (Drift mints its id unless the caller sets one), in the unit [values] carry when
+  /// they carry one (never converted), else the plan's.
   Log toLog({
     required String? sessionId,
     required WatchLinkValues values,
@@ -112,7 +113,7 @@ class WatchSetPlan {
     repetitionsUnitId: repetitionsUnitId,
     weight: values.weight,
     weightTarget: weightTarget,
-    weightUnitId: weightUnitId,
+    weightUnitId: values.weightUnit ?? weightUnitId,
     rir: values.rir,
     rirTarget: rirTarget,
     date: date,
@@ -284,6 +285,12 @@ class WatchSetBook {
         ..repetitions = values.reps
         ..weight = values.weight
         ..rir = values.rir;
+      // The unit the values were logged in, never converted (none sent: the row keeps its own).
+      if (values.weightUnit case final unit? when unit != existing.weightUnitId) {
+        existing
+          ..weightUnitObj = null
+          ..weightUnitId = unit;
+      }
       await _repo.updateLocalDrift(existing);
       return existing;
     }
@@ -552,7 +559,8 @@ class WatchCommandHandler {
     }
     final seq = c.seq;
     if (seq == null) {
-      // A swipe: outside the sequence, at once, and only while the workout runs on the phone for this account.
+      // A swipe: outside the sequence, at once, and only while the workout runs on the phone for this account. A
+      // watch edit (`draft`) is gym mode's (gym_link.dart), never a set: nothing here.
       if (!_closed && c.owner == session.owner && c.op == WatchLinkOp.select) {
         _gym.select(c.setKey!);
       }
@@ -644,6 +652,8 @@ class WatchCommandHandler {
       case WatchLinkOp.select:
         _gym.select(c.setKey!);
         return WatchCommandOutcome.applied;
+      case WatchLinkOp.draft:
+        return WatchCommandOutcome.replay; // never sequenced: not reached
       case WatchLinkOp.pause:
         _gym.setPaused(c.paused!);
         return WatchCommandOutcome.applied;

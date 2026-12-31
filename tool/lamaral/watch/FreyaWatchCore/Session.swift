@@ -39,6 +39,9 @@ public struct SessionState: Codable, Equatable {
   public var recovered = false
   /// HealthKit workout saved to Health (`Salvar no Saúde`) or discarded (`Não salvar`); nil until chosen.
   public var savedToHealth: Bool?
+  /// Follow mode (part 2): sets whose numbers came from the phone. Their draft is the page's (the phone's numbers),
+  /// never the watch's own last set. Nil outside follow mode (and in a session saved before part 2).
+  public var phoneNumbers: Set<String>?
 
   public var page: Page { pages[index] }
   public var isPaused: Bool { pausedAt != nil }
@@ -86,6 +89,8 @@ public enum SessionEngine {
   public static func draft(_ s: SessionState, at i: Int) -> SetValues {
     let p = s.pages[i]
     if let l = s.logs[p.key] { return SetValues(reps: l.repetitions, weight: l.weight, rir: l.rir) }
+    // The phone sent numbers for this set: they win over the watch's own last set.
+    if s.phoneNumbers?.contains(p.key) == true { return SetValues(reps: p.reps, weight: p.weight, rir: p.rir) }
     let same = s.logs.values.filter { l in
       guard let lp = s.pages.first(where: { $0.key == l.pageKey }) else { return false }
       return lp.exerciseId == p.exerciseId && lp.isWarmup == p.isWarmup

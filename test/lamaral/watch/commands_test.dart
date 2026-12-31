@@ -43,13 +43,14 @@ WatchLinkCommand _log(
   num reps = 10,
   String session = _sid,
   String owner = _owner,
+  int? unit,
 }) => WatchLinkCommand.log(
   owner: owner,
   at: 1797509190000,
   sessionId: session,
   seq: seq,
   setKey: key,
-  values: WatchLinkValues(reps: reps, weight: 62.5, rir: 2),
+  values: WatchLinkValues(reps: reps, weight: 62.5, rir: 2, weightUnit: unit),
 );
 
 WatchLinkCommand _pause(int seq, {String session = _sid}) =>
@@ -226,6 +227,29 @@ void main() {
       );
       expect(h.lastSeq, 1);
     });
+
+    test(
+      "part 2: a watch log is saved in the unit it carries, never converted; none: the plan's",
+      () async {
+        final h = await open();
+        final plan = _plan['102:1']!.weightUnitId;
+        const other = 2;
+        expect(plan, isNot(other));
+        await h.handle(_log(1, '102:1', unit: other));
+        expect((await db.select(db.workoutLogTable).getSingle()).weightUnitId, other);
+        expect((await db.select(db.workoutLogTable).getSingle()).weight, 62.5);
+        // A later edit without a unit keeps the row's (not the plan's).
+        await h.handle(_log(2, '102:1'));
+        expect((await db.select(db.workoutLogTable).getSingle()).weightUnitId, other);
+        // One in the plan's unit: the row takes that unit.
+        await h.handle(_log(3, '102:1', unit: plan));
+        expect((await db.select(db.workoutLogTable).getSingle()).weightUnitId, plan);
+        // A new set without a unit: the plan's.
+        await h.handle(_log(4, '102:2'));
+        final rows = await db.select(db.workoutLogTable).get();
+        expect(rows.map((r) => r.weightUnitId), [plan, plan]);
+      },
+    );
 
     test(
       'the same set logged on the watch and on the phone stays one row; the later values win',
@@ -954,7 +978,12 @@ void main() {
         expect((h.sessionId, h.seq, h.owner), (_sid, 4, _owner));
         final payload =
             jsonDecode(File('${paths.commands.path}/${h.payload}').readAsStringSync()) as Map;
-        expect((payload['command'] as Map)['values'], {'reps': 12, 'weight': 62.5, 'rir': 2});
+        expect((payload['command'] as Map)['values'], {
+          'reps': 12,
+          'weight': 62.5,
+          'rir': 2,
+          'weightUnit': null,
+        });
         expect((payload['plan'] as Map)['exerciseId'], 45);
         expect(
           await hold(_log(4, '102:2', reps: 12)),

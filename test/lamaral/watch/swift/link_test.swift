@@ -24,19 +24,29 @@ struct LinkTests {
     run("watch parses the kinds it receives: live, end, status and the Watch-led commands") {
       guard case .live(let l) = try LinkMessage.parse(fixture("link_live_active")) else { return check(false, "live") }
       check(l.owner == "7@3f2a9c1e" && l.sessionId == sid && l.routineId == 3 && l.dayId == 11 && l.iteration == 2, "ids")
-      check(l.setKey == "102:2" && l.draft == LinkValues(reps: 10, weight: 62.5, rir: 2) && l.canLog, "set")
+      check(l.setKey == "102:2" && l.draft == LinkValues(reps: 10, weight: 62.5, rir: 2, weightUnit: 1) && l.canLog, "set")
+      check(l.draftEpoch == "9f3c2a1b7d4e6f80" && l.draftRev == 3 && l.watchEdit == 2, "the phone's version of the set")
+      check(l.doneValues == ["101:1": LinkValues(reps: 10, weight: 60, rir: 2, weightUnit: 1),
+                             "102:1": LinkValues(reps: 9, weight: 62.5, rir: 1.5, weightUnit: 1)], "done sets' values")
+      guard case .live(let added) = try LinkMessage.parse(fixture("link_live_added")) else {
+        return check(false, "an exercise added on the phone")
+      }
+      check(added.setKey == "x1:2" && added.done.contains("x1:1") && added.doneValues["x1:1"]?.weightUnit == 2,
+            "x<id> keys of an added exercise")
       check(l.rest == LinkRest(endsAt: 1_797_509_250_123, total: 90) && !l.paused && l.phase == .active, "rest")
       check(l.done == ["101:1", "102:1"] && l.lastSeq == 4, "done/lastSeq")
       check(l.workoutStart == 1_797_508_800_000 && l.sentAt == 1_797_509_160_000 && l.exercise == "Supino reto",
             "start, send time, exercise")
       guard case .live(let e) = try LinkMessage.parse(fixture("link_live_ended")) else { return check(false, "ended") }
       check(e.phase == .ended && e.setKey == nil && e.draft == nil && e.rest == nil && !e.canLog, "ended")
+      check(e.draftEpoch == nil && e.doneValues.isEmpty, "no version, no values")
       guard case .end(let end) = try LinkMessage.parse(fixture("link_end")) else { return check(false, "end") }
       check(end == LinkEnd(sessionId: sid, save: true, endedAt: iso("2026-12-17T12:48:00.000Z")), "end")
       check(try LinkMessage.parse(fixture("link_status")) == .status, "status")
       guard case .cmd(let c) = try LinkMessage.parse(fixture("link_cmd_log")) else { return check(false, "log") }
       check(c.op == .log && c.sessionId == sid && c.seq == 5 && c.setKey == "102:2", "log")
-      check(c.values == LinkValues(reps: 10, weight: 62.5, rir: nil) && c.rest == nil && c.paused == nil, "log values")
+      check(c.values == LinkValues(reps: 10, weight: 62.5, rir: nil, weightUnit: 1) && c.rest == nil && c.paused == nil
+              && c.base == nil, "log values with their unit")
       for (name, op) in [("link_cmd_skip_rest", LinkOp.skipRest), ("link_cmd_add_rest", .addRest),
                          ("link_cmd_pause", .pause), ("link_cmd_end", .end)] {
         guard case .cmd(let c) = try LinkMessage.parse(fixture(name)) else { check(false, name); continue }
@@ -58,14 +68,18 @@ struct LinkTests {
     run("watch rejects the kinds it never receives: idle, and the Together-only select") {
       check((try? LinkMessage.parse(fixture("link_idle"))) == nil, "idle")
       check((try? LinkMessage.parse(fixture("link_cmd_select"))) == nil, "select")
+      check((try? LinkMessage.parse(fixture("link_cmd_draft"))) == nil, "draft (the watch's edit, phone only)")
     }
 
     run("watch encodes what it sends equal to the shared fixtures") {
       let live = LinkLive(owner: "7@3f2a9c1e", sessionId: sid, routineId: 3, dayId: 11, iteration: 2, setKey: "102:2",
-                          draft: LinkValues(reps: 10, weight: 62.5, rir: 2), canLog: true,
+                          draft: LinkValues(reps: 10, weight: 62.5, rir: 2, weightUnit: 1), canLog: true,
                           rest: LinkRest(endsAt: 1_797_509_250_123, total: 90), paused: false, phase: .active,
                           done: ["101:1", "102:1"], lastSeq: 4, workoutStart: 1_797_508_800_000,
-                          sentAt: 1_797_509_160_000, exercise: "Supino reto")
+                          sentAt: 1_797_509_160_000, exercise: "Supino reto", draftEpoch: "9f3c2a1b7d4e6f80",
+                          draftRev: 3, watchEdit: 2,
+                          doneValues: ["101:1": LinkValues(reps: 10, weight: 60, rir: 2, weightUnit: 1),
+                                       "102:1": LinkValues(reps: 9, weight: 62.5, rir: 1.5, weightUnit: 1)])
       check(try encoded(.live(live)) == jsonObject(fixture("link_live_active")), "live active")
       let ended = LinkLive(owner: "7@3f2a9c1e", sessionId: sid, routineId: 3, dayId: 11, iteration: 2, setKey: nil,
                            draft: nil, canLog: false, rest: nil, paused: false, phase: .ended,
@@ -76,7 +90,11 @@ struct LinkTests {
       check(try encoded(.status) == jsonObject(fixture("link_status")), "status")
       let cmds: [(String, LinkCommand)] = [
         ("link_cmd_log", LinkCommand(op: .log, owner: owner, sessionId: sid, seq: 5, setKey: "102:2",
-                                     values: LinkValues(reps: 10, weight: 62.5, rir: nil), at: 1_797_509_190_000)),
+                                     values: LinkValues(reps: 10, weight: 62.5, rir: nil, weightUnit: 1),
+                                     at: 1_797_509_190_000)),
+        ("link_cmd_draft", LinkCommand(op: .draft, owner: owner, sessionId: sid, seq: nil, setKey: "102:2",
+                                       values: LinkValues(reps: 11, weight: 65, rir: 2, weightUnit: 2),
+                                       base: LinkDraftBase(epoch: "9f3c2a1b7d4e6f80", rev: 3, edit: 4))),
         ("link_cmd_skip_rest", LinkCommand(op: .skipRest, owner: owner, sessionId: sid, seq: 6, rest: 1_797_509_250_123)),
         ("link_cmd_add_rest", LinkCommand(op: .addRest, owner: owner, sessionId: sid, seq: 7, rest: 1_797_509_250_123)),
         ("link_cmd_select", LinkCommand(op: .select, owner: owner, sessionId: sid, seq: nil, setKey: "103:1")),
@@ -136,6 +154,30 @@ struct LinkTests {
       check(linkRejects("link_end") { $0["endedAt"] = "2026-12-17T12:48:00Z" }, "end date without ms")
       check(linkRejects("link_end") { $0.removeObject(forKey: "save") }, "end without save")
       check(linkRejects("link_status") { $0["sessionId"] = sid }, "status with a key")
+      check(linkRejects("link_live_active") { $0.removeObject(forKey: "doneValues") }, "live without doneValues")
+      check(linkRejects("link_live_active") {
+        ($0["doneValues"] as! NSMutableDictionary)["103:1"] = ["reps": 1, "weight": NSNull(), "rir": NSNull(), "weightUnit": NSNull()]
+      }, "values for a set not done")
+      check(linkRejects("link_live_active") { $0["draftEpoch"] = "XYZ" }, "bad epoch")
+      check(linkRejects("link_live_active") { $0["draftRev"] = -1 }, "negative draftRev")
+      check(linkRejects("link_live_active") { ($0["draft"] as! NSMutableDictionary).removeObject(forKey: "weightUnit") },
+            "values without their unit")
+      check(linkRejects("link_live_active") { ($0["draft"] as! NSMutableDictionary)["weightUnit"] = 0 }, "unit 0")
+      check(linkRejects("link_live_active") { $0["setKey"] = "y1:2" }, "a key of another form")
+      check(linkRejects("link_cmd_log") { $0["base"] = ["epoch": "9f3c2a1b7d4e6f80", "rev": 3, "edit": 4] }, "log with a base")
+      check(linkRejects("link_cmd_log") { $0.removeObject(forKey: "base") }, "cmd without the base key")
+      check(!linkRejects("link_live_active") {
+        let dv = $0["doneValues"] as! NSMutableDictionary
+        let more = NSMutableArray(array: $0["done"] as! [String])
+        for i in 0..<98 { more.add("5\(i):1"); dv["5\(i):1"] = dv["101:1"] }
+        $0["done"] = more
+      }, "100 values")
+      check(linkRejects("link_live_active") {
+        let dv = $0["doneValues"] as! NSMutableDictionary
+        let more = NSMutableArray(array: $0["done"] as! [String])
+        for i in 0..<99 { more.add("5\(i):1"); dv["5\(i):1"] = dv["101:1"] }
+        $0["done"] = more
+      }, "101 values")
       check((try? LinkMessage.parse("not json")) == nil, "not JSON")
       let big = fixture("link_status").trimmingCharacters(in: .whitespacesAndNewlines)
       let atCap = big + String(repeating: " ", count: LinkMessage.maxBytes - big.utf8.count)
@@ -145,7 +187,7 @@ struct LinkTests {
 
     run("number forms: ids, seq and times are whole JSON integers on both sides (fixtures/link_number_forms.json)") {
       let cases = (try? JSONSerialization.jsonObject(with: Data(fixture("link_number_forms").utf8))) as? [[String: Any]] ?? []
-      check(cases.count == 16, "all cases read")
+      check(cases.count == 22, "all cases read")
       for c in cases {
         let from = c["from"] as! String, to = c["to"] as! String, accept = c["accept"] as! Bool
         let src = fixture(c["fixture"] as! String)

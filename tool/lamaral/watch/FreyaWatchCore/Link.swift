@@ -12,7 +12,22 @@ public struct LinkValues: Equatable {
   public var reps: Double?
   public var weight: Double?
   public var rir: Double?
-  public init(reps: Double?, weight: Double?, rir: Double?) { self.reps = reps; self.weight = weight; self.rir = rir }
+  /// The weight's unit (the copy's `weightUnitId`): the phone saves the set in it, never converts (part 2).
+  public var weightUnit: Int?
+  public init(reps: Double?, weight: Double?, rir: Double?, weightUnit: Int? = nil) {
+    self.reps = reps; self.weight = weight; self.rir = rir; self.weightUnit = weightUnit
+  }
+}
+
+/// Saved with the watch's pending edits (`follow.json`).
+extension LinkValues: Codable {}
+
+/// A watch edit's base (part 2): the phone's version of the set it was made on, and the watch's own counter.
+public struct LinkDraftBase: Equatable {
+  public var epoch: String
+  public var rev: Int
+  public var edit: Int
+  public init(epoch: String, rev: Int, edit: Int) { self.epoch = epoch; self.rev = rev; self.edit = edit }
 }
 
 /// A rest, named by its end in whole milliseconds on the sender's clock (`RestClock`). Int64: epoch milliseconds pass
@@ -49,20 +64,30 @@ public struct LinkLive: Equatable {
   public var sentAt: Int64
   /// The current set's exercise as the sender shows it (≤ 120 characters); null when there is none.
   public var exercise: String?
+  /// Part 2: the phone's version of the shown set (`draftEpoch` made when its link opened, `draftRev` raised only by
+  /// the phone's own changes) and the last watch edit it applied. The watch's own `live`s send nil/0/0.
+  public var draftEpoch: String?
+  public var draftRev: Int
+  public var watchEdit: Int
+  /// Logged values of at most 100 done sets (every key in `done`).
+  public var doneValues: [String: LinkValues]
 
   public init(owner: String, sessionId: String, routineId: Int, dayId: Int, iteration: Int, setKey: String?,
               draft: LinkValues?, canLog: Bool, rest: LinkRest?, paused: Bool, phase: LinkPhase, done: [String],
-              lastSeq: Int, unsent: Int = 0, workoutStart: Int64, sentAt: Int64, exercise: String?) {
+              lastSeq: Int, unsent: Int = 0, workoutStart: Int64, sentAt: Int64, exercise: String?,
+              draftEpoch: String? = nil, draftRev: Int = 0, watchEdit: Int = 0,
+              doneValues: [String: LinkValues] = [:]) {
     self.owner = owner; self.sessionId = sessionId; self.routineId = routineId; self.dayId = dayId
     self.iteration = iteration; self.setKey = setKey; self.draft = draft; self.canLog = canLog; self.rest = rest
     self.paused = paused; self.phase = phase; self.done = done; self.lastSeq = lastSeq
     self.unsent = unsent; self.workoutStart = workoutStart; self.sentAt = sentAt; self.exercise = exercise
+    self.draftEpoch = draftEpoch; self.draftRev = draftRev; self.watchEdit = watchEdit; self.doneValues = doneValues
   }
 }
 
-/// Together: `log`, `skipRest`, `addRest`, `select`, `pause` (watch → phone).
+/// Together: `log`, `skipRest`, `addRest`, `select`, `draft`, `pause`, `end` (watch → phone).
 /// Watch-led: `log`, `skipRest`, `addRest`, `pause`, `end` (phone → watch).
-public enum LinkOp: String, Equatable { case log, skipRest, addRest, select, pause, end }
+public enum LinkOp: String, Equatable { case log, skipRest, addRest, select, draft, pause, end }
 
 public struct LinkCommand: Equatable {
   public var op: LinkOp
@@ -81,24 +106,29 @@ public struct LinkCommand: Equatable {
   public var saveToHealth: Bool?
   /// `log` only: when the set was logged on the sending device (epoch ms, Int64 like `rest`).
   public var at: Int64?
+  /// `draft` only (part 2): the phone's version the edit was made on, and the watch's edit counter.
+  public var base: LinkDraftBase?
 
   public init(op: LinkOp, owner: String, sessionId: String, seq: Int?, setKey: String? = nil, values: LinkValues? = nil,
-              rest: Int64? = nil, paused: Bool? = nil, saveToHealth: Bool? = nil, at: Int64? = nil) {
+              rest: Int64? = nil, paused: Bool? = nil, saveToHealth: Bool? = nil, at: Int64? = nil,
+              base: LinkDraftBase? = nil) {
     self.op = op; self.owner = owner; self.sessionId = sessionId; self.seq = seq; self.setKey = setKey; self.values = values
-    self.rest = rest; self.paused = paused; self.saveToHealth = saveToHealth; self.at = at
+    self.rest = rest; self.paused = paused; self.saveToHealth = saveToHealth; self.at = at; self.base = base
   }
 
-  /// Each op carries exactly its own fields; the others are null. `select` alone has no seq.
+  /// Each op carries exactly its own fields; the others are null. `select` and `draft` have no seq.
   var isWellFormed: Bool {
-    guard (seq == nil) == (op == .select) else { return false }
-    let has = [setKey != nil, values != nil, rest != nil, paused != nil, saveToHealth != nil, at != nil]
+    guard (seq == nil) == (op == .select || op == .draft) else { return false }
+    let has = [setKey != nil, values != nil, rest != nil, paused != nil, saveToHealth != nil, at != nil, base != nil]
     switch op {
-    case .log: return has == [true, true, false, false, false, true]
-    case .skipRest, .addRest: return has == [false, false, true, false, false, false]
-    case .select: return has == [true, false, false, false, false, false]
-    case .pause: return has == [false, false, false, true, false, false]
+    case .log: return has == [true, true, false, false, false, true, false]
+    case .skipRest, .addRest: return has == [false, false, true, false, false, false, false]
+    case .select: return has == [true, false, false, false, false, false, false]
+    case .draft: return has == [true, true, false, false, false, false, true]
+    case .pause: return has == [false, false, false, true, false, false, false]
     // Watch-led (phone → watch): the Health choice. Together (watch → phone, step 4 revision 4): the tap's time.
-    case .end: return has == [false, false, false, false, true, false] || has == [false, false, false, false, false, true]
+    case .end: return has == [false, false, false, false, true, false, false]
+      || has == [false, false, false, false, false, true, false]
     }
   }
 }
@@ -143,7 +173,7 @@ public enum LinkMessage: Equatable {
     }
     switch m {
     case .idle: throw FreyaParseError.badValue("kind")
-    case .cmd(let c) where c.op == .select: throw FreyaParseError.badValue("op")
+    case .cmd(let c) where c.op == .select || c.op == .draft: throw FreyaParseError.badValue("op")
     default: return m
     }
   }
@@ -188,7 +218,9 @@ public enum RestClock {
 // MARK: - Strict wire format
 
 private let anyUUID = #"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"#
-private let setKeyPattern = #"^[0-9]{1,10}:[0-9]{1,4}$"#
+/// A copy's set (`<slotEntryId>:<n>`) or one of an exercise added on the phone (`x<id>:<n>`, part 2).
+private let setKeyPattern = #"^x?[0-9]{1,10}:[0-9]{1,4}$"#
+private let epochPattern = #"^[0-9a-f]{8,32}$"#
 /// 2020-09-13 … 2100-01-01 in ms (Int64: past 2^31).
 private let endsAtRange: ClosedRange<Int64> = 1_600_000_000_000...4_102_444_800_000
 
@@ -224,11 +256,26 @@ private struct WireValues: Codable {
   let v: LinkValues
   init(_ v: LinkValues) { self.v = v }
   init(from d: Decoder) throws {
-    let o = try StrictObject(d, required: ["reps", "weight", "rir"])
-    v = LinkValues(reps: try o.value("reps"), weight: try o.value("weight"), rir: try o.value("rir"))
+    let o = try StrictObject(d, required: ["reps", "weight", "rir", "weightUnit"])
+    let unit: Int? = try o.c.decodeNil(forKey: AnyKey("weightUnit")) ? nil : try o.ranged("weightUnit", Wire.ids)
+    v = LinkValues(reps: try o.value("reps"), weight: try o.value("weight"), rir: try o.value("rir"), weightUnit: unit)
   }
   func encode(to e: Encoder) throws {
     var w = StrictWriter(e); try w.opt("reps", v.reps); try w.opt("weight", v.weight); try w.opt("rir", v.rir)
+    try w.opt("weightUnit", v.weightUnit)
+  }
+}
+
+private struct WireBase: Codable {
+  let b: LinkDraftBase
+  init(_ b: LinkDraftBase) { self.b = b }
+  init(from d: Decoder) throws {
+    let o = try StrictObject(d, required: ["epoch", "rev", "edit"])
+    b = LinkDraftBase(epoch: try o.matching("epoch", epochPattern), rev: try o.ranged("rev", 0...1_000_000),
+                      edit: try o.ranged("edit", 1...1_000_000))
+  }
+  func encode(to e: Encoder) throws {
+    var w = StrictWriter(e); try w.put("epoch", b.epoch); try w.put("rev", b.rev); try w.put("edit", b.edit)
   }
 }
 
@@ -248,9 +295,9 @@ private struct Wire: Codable {
 
   static let liveKeys = ["v", "kind", "owner", "sessionId", "routineId", "dayId", "iteration", "setKey", "draft",
                          "canLog", "rest", "paused", "phase", "done", "lastSeq", "unsent", "workoutStart", "sentAt",
-                         "exercise"]
+                         "exercise", "draftEpoch", "draftRev", "watchEdit", "doneValues"]
   static let cmdKeys = ["v", "kind", "op", "owner", "sessionId", "seq", "setKey", "values", "rest", "paused",
-                        "saveToHealth", "at"]
+                        "saveToHealth", "at", "base"]
   static let ids = 1...Int(Int32.max)
 
   private struct Peek: Decodable { let kind: String }
@@ -269,6 +316,10 @@ private struct Wire: Codable {
             done.allSatisfy({ $0.range(of: setKeyPattern, options: .regularExpression) != nil }) else {
         throw FreyaParseError.badValue("done")
       }
+      let doneValues = try o.obj("doneValues", [String: WireValues].self).mapValues(\.v)
+      guard doneValues.count <= 100, doneValues.keys.allSatisfy(Set(done).contains) else {
+        throw FreyaParseError.badValue("doneValues")
+      }
       message = .live(LinkLive(
         owner: owner, sessionId: try o.matching("sessionId", anyUUID), routineId: try o.ranged("routineId", Wire.ids),
         dayId: try o.ranged("dayId", Wire.ids), iteration: try o.ranged("iteration", 1...10_000),
@@ -276,7 +327,9 @@ private struct Wire: Codable {
         canLog: try o.bool("canLog"), rest: try o.objOpt("rest", WireRest.self)?.r, paused: try o.bool("paused"),
         phase: phase, done: done, lastSeq: try o.ranged("lastSeq", 0...1_000_000),
         unsent: try o.ranged("unsent", 0...100_000), workoutStart: try o.ranged("workoutStart", endsAtRange),
-        sentAt: try o.ranged("sentAt", endsAtRange), exercise: try Wire.exercise(o)))
+        sentAt: try o.ranged("sentAt", endsAtRange), exercise: try Wire.exercise(o),
+        draftEpoch: try o.matchingOpt("draftEpoch", epochPattern), draftRev: try o.ranged("draftRev", 0...1_000_000),
+        watchEdit: try o.ranged("watchEdit", 0...1_000_000), doneValues: doneValues))
     case "cmd":
       let o = try StrictObject(d, required: Wire.cmdKeys)
       try Wire.version(o)
@@ -289,7 +342,8 @@ private struct Wire: Codable {
                           setKey: try o.matchingOpt("setKey", setKeyPattern),
                           values: try o.objOpt("values", WireValues.self)?.v, rest: restMs,
                           paused: try o.boolOpt("paused"), saveToHealth: try o.boolOpt("saveToHealth"),
-                          at: try o.c.decodeNil(forKey: AnyKey("at")) ? nil : try o.ranged("at", endsAtRange))
+                          at: try o.c.decodeNil(forKey: AnyKey("at")) ? nil : try o.ranged("at", endsAtRange),
+                          base: try o.objOpt("base", WireBase.self)?.b)
       guard c.isWellFormed else { throw FreyaParseError.badValue("op") }
       message = .cmd(c)
     case "end":
@@ -336,11 +390,13 @@ private struct Wire: Codable {
       try w.opt("rest", l.rest.map(WireRest.init)); try w.put("paused", l.paused); try w.put("phase", l.phase.rawValue)
       try w.put("done", l.done); try w.put("lastSeq", l.lastSeq); try w.put("unsent", l.unsent)
       try w.put("workoutStart", l.workoutStart); try w.put("sentAt", l.sentAt); try w.opt("exercise", l.exercise)
+      try w.opt("draftEpoch", l.draftEpoch); try w.put("draftRev", l.draftRev); try w.put("watchEdit", l.watchEdit)
+      try w.put("doneValues", l.doneValues.mapValues(WireValues.init))
     case .cmd(let c):
       try w.put("kind", "cmd"); try w.put("op", c.op.rawValue); try w.put("owner", c.owner)
       try w.put("sessionId", c.sessionId); try w.opt("seq", c.seq); try w.opt("setKey", c.setKey); try w.opt("values", c.values.map(WireValues.init))
       try w.opt("rest", c.rest); try w.opt("paused", c.paused); try w.opt("saveToHealth", c.saveToHealth)
-      try w.opt("at", c.at)
+      try w.opt("at", c.at); try w.opt("base", c.base.map(WireBase.init))
     case .end(let x):
       try w.put("kind", "end"); try w.put("sessionId", x.sessionId); try w.put("save", x.save)
       try w.date("endedAt", x.endedAt)

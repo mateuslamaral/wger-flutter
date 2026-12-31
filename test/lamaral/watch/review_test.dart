@@ -180,6 +180,28 @@ void main() {
     expect(await env.count('manager_workoutsession'), 4, reason: 'none created');
   });
 
+  test(
+    "part 2: Manter keeps the unit the watch logged in, for a new row and an edit; none: the row's",
+    () async {
+      await addSession(_sid, env.now.subtract(const Duration(hours: 1)));
+      await holdLog(values: const WatchLinkValues(reps: 9, weight: 135, rir: null, weightUnit: 2));
+      await watchActKeepLateCommand(env.importer(), (await late()).single);
+      expect((await env.db.select(env.db.workoutLogTable).getSingle()).weightUnitId, 2);
+      // An edit without a unit: the row keeps its own (not the plan's 1).
+      await holdLog(seq: 5, values: const WatchLinkValues(reps: 10, weight: 135, rir: null));
+      await watchActKeepLateCommand(env.importer(), (await late()).single);
+      var row = await env.db.select(env.db.workoutLogTable).getSingle();
+      expect((row.repetitions, row.weightUnitId), (10, 2));
+      await holdLog(
+        seq: 6,
+        values: const WatchLinkValues(reps: 9, weight: 60, rir: null, weightUnit: 1),
+      );
+      await watchActKeepLateCommand(env.importer(), (await late()).single);
+      row = await env.db.select(env.db.workoutLogTable).getSingle();
+      expect((row.weight, row.weightUnitId), (60, 1));
+    },
+  );
+
   test('Manter of a later edit updates the row the phone already has for that set', () async {
     await addSession(_sid, env.now.subtract(const Duration(hours: 1)));
     const logId = '0193f1a2-7b00-7c3d-8e4f-0000000000c1';

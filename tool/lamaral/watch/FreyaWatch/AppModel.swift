@@ -338,6 +338,12 @@ final class AppModel: ObservableObject {
     }
   }
 
+  /// "O Saúde não salvou o treino" just appeared: a tap on the wrist, so it isn't missed.
+  private func tapIfHealthQuestion() {
+    guard !demo, followHealthFailed else { return }
+    WKInterfaceDevice.current().play(.failure)
+  }
+
   /// `willPresent` for the backup: decides how it shows and, when the system is to tap, claims the rest end so the
   /// in-app tap skips it.
   func presentRestBackup(endsAt: Date?) -> RestBackupPresentation {
@@ -560,9 +566,12 @@ final class AppModel: ObservableObject {
       if l.owner == data.copy?.owner, l.sentAt > (contextLive?.sentAt ?? 0) { contextLive = l }
       // The watch's own workout runs: answer with it, the phone stops ("Treino em andamento no relógio").
       if let own = session { return ownLive(own) }
+      // A switch that waits behind an unsaved old part: `idle`, so the phone doesn't count the watch busy and stop.
+      let waits = follow.switchWaits(l)
       let e = follow.receive(l, copy: data.copy, now: now)
       persistFollow()
       applyLiveEffect(e)
+      if waits { return try? LinkMessage.idle(unsent: min(100_000, queue.entries.count + follow.unsentCount)).json() }
       return followReply()
     case .end(let e):
       if session != nil { return nil }  // never touches the watch's own workout
@@ -600,6 +609,7 @@ final class AppModel: ObservableObject {
           let e = follow.partSaveFailed(start: oldStart, endedAt: oldEnd, nextStart: start,
                                         denied: workout.sharingDenied)
           persistFollow()
+          tapIfHealthQuestion()
           await runPart(e)
         }
       }
@@ -670,7 +680,67 @@ final class AppModel: ObservableObject {
     guard force || follow.current?.view.index != i else { return }
     let json = (try? follow.select(index: i, now: now, reachable: wc.reachable)) ?? nil
     persistFollow()
-    if let json { wc.sendLink(json) { [weak self] in self?.followReplied($0) } }
+    if let json {
+      wc.sendLink(json) { [weak self] reply in
+        guard let self else { return }
+        if reply == nil { self.follow.sendFailed(); self.persistFollow() }  // asked again with `status`
+        self.followReplied(reply)
+      }
+    }
+  }
+
+  // MARK: same set, same values (part 2)
+
+  /// The newest edit waiting for the throttle, and when the last one went.
+  private var editWaiting: SetValues?
+  private var lastEditSent: Date?
+  /// At most a few edits a second while the Crown turns; the last one always goes.
+  private static let editInterval: TimeInterval = 0.3
+
+  /// The phone's version of the shown set (Ajustar reloads its values when it changes: a phone change wins).
+  var followPhoneVersion: String? {
+    guard let d = follow.current?.draft else { return nil }
+    return "\(d.epoch ?? "")/\(d.key ?? "")/\(d.rev)"
+  }
+
+  /// An Ajustar edit while following: shown at once, sent to the phone throttled.
+  func followEdit(_ values: SetValues) {
+    guard isFollowShown else { return }
+    editWaiting = values
+    let wait = lastEditSent.map { Self.editInterval - now.timeIntervalSince($0) } ?? 0
+    if wait <= 0 { return sendEdit() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.sendEdit() }
+  }
+
+  private func sendEdit() {
+    guard let v = editWaiting else { return }
+    editWaiting = nil
+    lastEditSent = now
+    guard let key = follow.current?.setKey, let json = (try? follow.edit(v, now: now)) ?? nil else { return }
+    persistFollow()
+    wc.sendLink(json) { [weak self] reply in
+      guard let self else { return }
+      guard let r = reply, let m = try? LinkMessage.parse(r) else {
+        self.follow.editUnanswered(key: key)
+        self.persistFollow()
+        return
+      }
+      _ = self.receiveLink(m)
+    }
+  }
+
+  /// Reachable again, or something didn't reach the phone: ask `status`; then an unanswered edit goes once more.
+  private func askStatusIfOwed() {
+    guard follow.reachableAgain() else { return }
+    persistFollow()
+    wc.sendLink(Self.statusJSON) { [weak self] reply in
+      guard let self, let r = reply, let m = try? LinkMessage.parse(r) else { return }
+      _ = self.receiveLink(m)
+      if let again = (try? self.follow.resendEdit()) ?? nil {
+        self.persistFollow()
+        self.wc.sendLink(again) { [weak self] in self?.followReplied($0) }
+      }
+    }
   }
 
   private func mutateFollowView(_ body: (inout SessionState) -> Void) {
@@ -823,6 +893,7 @@ final class AppModel: ObservableObject {
       let e = follow.saveFailed(denied: workout.sharingDenied)
       persistFollow()
       runFollowEnd(e)
+      tapIfHealthQuestion()
       return
     }
     let startNext = follow.finished(ok: true)
@@ -933,6 +1004,7 @@ final class AppModel: ObservableObject {
     guard !demo else { return }
     if reachable {
       follow.uncovered.forEach { p in wc.sendLink(p.json) { [weak self] in self?.followReplied($0) } }
+      askStatusIfOwed()
     } else {
       follow.dropped()
       persistFollow()
