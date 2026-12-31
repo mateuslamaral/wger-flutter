@@ -569,6 +569,9 @@ What part 2 does:
 - **Tests:** each point above, both sides, plus device steps 21–22 (revised by this list).
 
 ### Step 5, outline only (its own PR, after the iPhone-led version)
+Superseded by its plan, `STEP5-PLAN.md` (revision 3 with the technical manager's changes, PR #36 on
+`freya-link/step5-plan`), which the code's "STEP5-PLAN.md §…" comments cite; built in three PRs: A (the watch keeps
+commands until the iPhone confirms), B (the watch side), C (the phone side). The outline below is kept as it was.
 A workout started on the Watch is followed by the iPhone, the mirror of this step:
 - The Watch leads: it sends its `live` (it already answers with one, `ownLive`) on every change, and the phone shows
   it in gym mode as a follower, with "Treino no relógio".
