@@ -38,6 +38,9 @@ import 'package:wger/features/routines/screens/gym_mode.dart';
 import 'package:wger/features/routines/screens/routine_screen.dart';
 import 'package:wger/features/routines/widgets/forms/routine.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
+import 'package:wger/lamaral/gym_ui/strings.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_facts.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 import 'package:wger/lamaral/reminders/calendar.dart';
@@ -48,7 +51,6 @@ import 'package:wger/lamaral/reminders/ui/training_days_screen.dart';
 import 'package:wger/lamaral/reminders/ui/weekly_summary_screen.dart';
 
 import '../freya_begin.dart';
-import '../freya_gym.dart';
 import 'freya_dash_parts.dart';
 import 'freya_stored_workout.dart';
 import 'freya_today.dart';
@@ -78,24 +80,25 @@ class FreyaTodayCard extends ConsumerWidget {
     final ended = ref.watch(freyaEndedWorkoutsProvider);
 
     Widget failed(VoidCallback retry) => FreyaNoteCard(
-      title: 'Treino de hoje',
-      text: 'Não foi possível carregar.',
-      button: 'Tentar de novo',
+      sign: Icons.fitness_center_rounded,
+      title: FreyaTexts.of(context).notLoaded,
+      button: FreyaTexts.of(context).tryAgain,
+      icon: Icons.refresh_rounded,
+      iconOnly: true,
       onPressed: retry,
     );
     if (routines.hasError && !routines.hasValue) {
       return failed(() => ref.invalidate(routinesRiverpodProvider));
     }
     if (!routines.hasValue) {
-      return const FreyaLoadingCard(title: 'Treino de hoje');
+      return FreyaLoadingCard(title: FreyaTexts.of(context).todaysWorkout);
     }
     if (routine == null) {
       final i18n = AppLocalizations.of(context);
       return FreyaNoteCard(
-        caption: 'Hoje',
-        title: 'Nenhuma rotina ativa',
-        text: 'Crie uma rotina para ver aqui o treino de cada dia.',
-        button: 'Nova rotina',
+        hero: true,
+        title: FreyaTexts.of(context).noRoutine,
+        button: FreyaTexts.of(context).routine,
         icon: Icons.add_rounded,
         primary: true,
         onPressed: () => Navigator.pushNamed(
@@ -112,16 +115,18 @@ class FreyaTodayCard extends ConsumerWidget {
     if (!routine.isHydrated) {
       if (!online) {
         return FreyaNoteCard(
-          caption: 'Sua rotina',
+          sign: Icons.cloud_off_rounded,
           title: routine.name,
-          text: 'Sem internet. O treino de hoje ainda não foi baixado para o iPhone.',
-          button: 'Tentar de novo',
+          text: FreyaTexts.of(context).notDownloaded,
+          button: FreyaTexts.of(context).tryAgain,
+          icon: Icons.refresh_rounded,
+          iconOnly: true,
           onPressed: () => unawaited(ref.read(networkStatusProvider.notifier).check()),
         );
       }
       return hydration?.hasError ?? false
           ? failed(() => ref.invalidate(routineHydrationProvider(routine.id!)))
-          : const FreyaLoadingCard(title: 'Treino de hoje');
+          : FreyaLoadingCard(title: FreyaTexts.of(context).todaysWorkout);
     }
     // Without the sessions it can't tell whether today is done.
     if (sessions.hasError && !sessions.hasValue) {
@@ -130,7 +135,7 @@ class FreyaTodayCard extends ConsumerWidget {
     // Once gym mode was opened its state says more than what is stored.
     final gym = ref.watch(gymStateProvider);
     if (!sessions.hasValue || (stored.isLoading && !gym.isInitialized) || ended.isLoading) {
-      return const FreyaLoadingCard(title: 'Treino de hoje');
+      return FreyaLoadingCard(title: FreyaTexts.of(context).todaysWorkout);
     }
 
     return switch (freyaTodayOf(
@@ -152,36 +157,27 @@ class FreyaTodayCard extends ConsumerWidget {
   }
 }
 
-/// "Treino de hoje" above, the workout's name large.
+/// The workout's name, large.
 class _Hero extends StatelessWidget {
-  const _Hero(this.caption, this.name, {this.label});
+  const _Hero(this.name, {this.label});
 
-  final String? caption;
   final String name;
   final String? label;
 
   @override
   Widget build(BuildContext context) {
-    final c = FreyaColors.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (caption != null)
-          Text(
-            caption!,
-            style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: c.secondaryLabel),
-          ),
-        Text(
-          name,
-          semanticsLabel: label,
-          style: freyaHeroStyle(context),
-          textScaler: freyaTitleScaler(context),
-        ),
-      ],
+    return Text(
+      name,
+      semanticsLabel: label,
+      style: freyaHeroStyle(context),
+      textScaler: freyaTitleScaler(context),
     );
   }
 }
+
+String _nextLabel(BuildContext context, DayData next, DateTime today) => FreyaTexts.of(
+  context,
+).nextWorkout('${next.day!.name}, ${freyaDayFrom(context, next.date, today, spoken: true)}');
 
 TextStyle _quiet(BuildContext context) =>
     Theme.of(context).textTheme.bodyMedium!.copyWith(color: FreyaColors.of(context).secondaryLabel);
@@ -213,15 +209,13 @@ class _Planned extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _Hero(null, day.nameWithType),
+                      _Hero(day.nameWithType),
                       const SizedBox(height: 4),
-                      FreyaFacts([
-                        freyaCount(size.sets, 'série', 'séries'),
-                      ], last: today.last),
+                      FreyaFacts(size.sets, last: today.last),
                     ],
                   ),
                 ),
-                Icon(
+                FreyaIcon(
                   Icons.chevron_right_rounded,
                   color: FreyaColors.of(context).secondaryLabel,
                   size: 24,
@@ -231,20 +225,30 @@ class _Planned extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 14),
-        FreyaPrimaryButton(
-          key: const ValueKey('freya-today-begin'),
-          icon: Icons.play_arrow_rounded,
-          label: 'Começar',
-          onPressed: () =>
-              _openGym(context, FreyaBeginWorkout(routine.id!, day.id!, today.data.iteration)),
+        Row(
+          children: [
+            FreyaIconTile(
+              icon: Icons.swap_horiz_rounded,
+              label: FreyaTexts.of(context).anotherWorkout,
+              onPressed: () =>
+                  unawaited(Navigator.of(context).push(FreyaWorkoutsScreen.route(except: day.id))),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: FreyaPrimaryButton(
+                key: const ValueKey('freya-today-begin'),
+                icon: Icons.play_arrow_rounded,
+                iconOnly: true,
+                label: FreyaTexts.of(context).start,
+                onPressed: () => _openGym(
+                  context,
+                  FreyaBeginWorkout(routine.id!, day.id!, today.data.iteration),
+                ),
+              ),
+            ),
+          ],
         ),
-        const SizedBox(height: 6),
-        FreyaLinkRow(
-          title: 'Outro treino',
-          style: Theme.of(context).textTheme.bodyLarge,
-          onTap: () =>
-              unawaited(Navigator.of(context).push(FreyaWorkoutsScreen.route(except: day.id))),
-        ),
+        const SizedBox(height: 10),
       ],
     );
   }
@@ -258,23 +262,32 @@ class _Open extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = FreyaColors.of(context);
+    final t = FreyaTexts.of(context);
     final total = today.total;
-    final sets = Text(
-      total == null
-          ? freyaCount(today.done, 'série registrada', 'séries registradas')
-          : '${today.done}/${freyaCount(total, 'série', 'séries')}',
-      semanticsLabel: total == null
-          ? null
-          : '${today.done} de ${freyaCount(total, 'série', 'séries')}',
+    final sets = FreyaFact(
+      total == null ? '${today.done}' : '${today.done}/$total',
+      sets: true,
+      label: total == null
+          ? FreyaTexts.of(context).setsLogged(today.done)
+          : FreyaTexts.of(context).setsDone(today.done, total),
       style: Theme.of(context).textTheme.titleMedium,
     );
-    final since = Text(
-      'desde ${DateFormat.Hm(formatLocale(context).toString()).format(today.start.toLocal())}',
+    final start = MaterialLocalizations.of(context).formatTimeOfDay(
+      TimeOfDay.fromDateTime(today.start.toLocal()),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    final since = FreyaFact(
+      start,
+      icon: Icons.schedule_rounded,
+      label: t.since(start),
       style: _quiet(context),
     );
     return FreyaDashCard(
       children: [
-        _Hero('Treino aberto', today.name ?? 'Treino'),
+        _Hero(
+          today.name ?? t.workout,
+          label: t.openWorkout(today.name ?? t.workout),
+        ),
         const SizedBox(height: 8),
         Wrap(
           alignment: WrapAlignment.spaceBetween,
@@ -292,7 +305,8 @@ class _Open extends StatelessWidget {
             key: const ValueKey('freya-today-continue'),
             icon: Icons.play_arrow_rounded,
             // Begun elsewhere, gym mode has none of its sets: it opens the list and restarts nothing.
-            label: today.resumes ? 'Continuar' : 'Abrir',
+            iconOnly: today.resumes,
+            label: today.resumes ? FreyaTexts.of(context).resume : FreyaTexts.of(context).open,
             onPressed: () => _openGym(
               context,
               today.resumes
@@ -302,7 +316,9 @@ class _Open extends StatelessWidget {
           )
         else
           FreyaSecondaryButton(
-            label: 'Escolher treino',
+            icon: Icons.swap_horiz_rounded,
+            iconOnly: true,
+            label: FreyaTexts.of(context).chooseWorkout,
             onPressed: () => unawaited(Navigator.of(context).push(FreyaWorkoutsScreen.route())),
           ),
       ],
@@ -320,6 +336,7 @@ class _Done extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = FreyaColors.of(context);
+    final t = FreyaTexts.of(context);
     final next = today.next;
     return FreyaDashCard(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
@@ -336,7 +353,7 @@ class _Done extends StatelessWidget {
                 ),
                 child: SizedBox.square(
                   dimension: 60,
-                  child: Icon(Icons.check_rounded, color: c.success, size: 32),
+                  child: FreyaIcon(Icons.check_rounded, color: c.success, size: 32),
                 ),
               ),
             ),
@@ -347,17 +364,22 @@ class _Done extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _Hero(
-                      null,
-                      today.name ?? 'Treino',
-                      label: 'Treino de hoje feito: ${today.name ?? 'Treino'}',
+                      today.name ?? t.workout,
+                      label: t.doneToday(today.name ?? t.workout),
                     ),
                     const SizedBox(height: 2),
-                    Text(
-                      [
-                        if (today.sets > 0) freyaCount(today.sets, 'série', 'séries'),
-                        if (today.duration != null) freyaDurationText(today.duration!),
-                      ].join(' · '),
-                      style: _quiet(context),
+                    Wrap(
+                      spacing: 18,
+                      children: [
+                        if (today.sets > 0)
+                          FreyaFact('${today.sets}', sets: true, label: t.sets(today.sets)),
+                        if (today.duration != null)
+                          FreyaFact(
+                            freyaDurationText(today.duration!),
+                            icon: Icons.schedule_rounded,
+                            label: t.spokenDuration(today.duration!),
+                          ),
+                      ],
                     ),
                   ],
                 ),
@@ -368,9 +390,11 @@ class _Done extends StatelessWidget {
         const SizedBox(height: 12),
         Divider(height: 1, thickness: 1, color: c.separator),
         FreyaLinkRow(
+          icon: next == null ? Icons.swap_horiz_rounded : Icons.arrow_forward_rounded,
+          titleLabel: next == null ? t.anotherWorkout : _nextLabel(context, next, date),
           title: next == null
-              ? 'Outro treino'
-              : 'Próximo: ${next.day!.name} · ${freyaDayFrom(context, next.date, date)}',
+              ? ''
+              : '${next.day!.name} · ${freyaDayFrom(context, next.date, date)}',
           style: Theme.of(context).textTheme.bodyLarge,
           onTap: () => unawaited(Navigator.of(context).push(FreyaWorkoutsScreen.route())),
         ),
@@ -388,15 +412,39 @@ class _Rest extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = FreyaTexts.of(context);
     final next = today.next;
-    return FreyaNoteCard(
-      hero: true,
-      title: today.planned ? 'Dia de descanso' : 'Nenhum treino marcado',
-      text: next == null
-          ? 'A rotina não tem mais treinos marcados.'
-          : 'Próximo: ${next.day!.name} · ${freyaDayFrom(context, next.date, date)}',
-      button: 'Escolher treino',
-      onPressed: () => unawaited(Navigator.of(context).push(FreyaWorkoutsScreen.route())),
+    return FreyaDashCard(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
+      children: [
+        Row(
+          children: [
+            if (today.planned) ...[
+              FreyaIcon(
+                Icons.bedtime_outlined,
+                size: 30,
+                color: FreyaColors.of(context).secondaryLabel,
+              ),
+              const SizedBox(width: 12),
+            ],
+            Expanded(
+              child: _Hero(
+                today.planned ? t.restDay : t.noWorkout,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        FreyaLinkRow(
+          icon: next == null ? Icons.swap_horiz_rounded : Icons.arrow_forward_rounded,
+          titleLabel: next == null ? t.chooseWorkout : _nextLabel(context, next, date),
+          title: next == null
+              ? ''
+              : '${next.day!.name} · ${freyaDayFrom(context, next.date, date)}',
+          style: Theme.of(context).textTheme.bodyLarge,
+          onTap: () => unawaited(Navigator.of(context).push(FreyaWorkoutsScreen.route())),
+        ),
+      ],
     );
   }
 }
@@ -475,23 +523,23 @@ class FreyaWeekCard extends ConsumerWidget {
     if (loaded == null) {
       return week.hasError
           ? FreyaNoteCard(
-              title: 'Semana',
-              text: 'Não foi possível carregar.',
-              button: 'Tentar de novo',
+              sign: Icons.fitness_center_rounded,
+              title: FreyaTexts.of(context).notLoaded,
+              button: FreyaTexts.of(context).tryAgain,
+              icon: Icons.refresh_rounded,
+              iconOnly: true,
               onPressed: () => ref
                 ..invalidate(reminderSettingsProvider)
                 ..invalidate(routinesRiverpodProvider)
                 ..invalidate(workoutSessionProvider),
             )
-          : const FreyaLoadingCard(title: 'Semana', heights: [40]);
+          : FreyaLoadingCard(title: FreyaTexts.of(context).week, heights: const [40]);
     }
     final report = freyaWeekNow(ref, loaded, at);
     final reminders = ref.watch(remindersFeatureOnProvider);
     final synced = ref.watch(freyaFirstSyncProvider);
-    final missed = ref.watch(missedBannerProvider);
     final c = FreyaColors.of(context);
     final setDays = reminders && !report.trainingDaysSet;
-    final sub = _quiet(context);
 
     return FreyaDashCard(
       padding: EdgeInsets.fromLTRB(16, 6, 16, setDays ? 6 : 16),
@@ -499,12 +547,13 @@ class FreyaWeekCard extends ConsumerWidget {
         FreyaLinkRow(
           key: const ValueKey('freya-week-open'),
           header: true,
+          icon: Icons.fitness_center_rounded,
           title: report.missedLogicOn
-              ? '${report.trained}/${freyaCount(report.expected, 'treino', 'treinos')}'
-              : freyaCount(report.sessions, 'treino', 'treinos'),
+              ? '${report.trained}/${report.expected}'
+              : '${report.sessions}',
           titleLabel: report.missedLogicOn
-              ? '${report.trained} de ${freyaCount(report.expected, 'treino', 'treinos')} nesta semana'
-              : '${freyaCount(report.sessions, 'treino', 'treinos')} nesta semana',
+              ? FreyaTexts.of(context).ofThisWeek(report.trained, report.expected)
+              : FreyaTexts.of(context).thisWeek(report.sessions),
           onTap: () => unawaited(
             Navigator.of(
               context,
@@ -530,27 +579,13 @@ class FreyaWeekCard extends ConsumerWidget {
               ),
           ],
         ),
-        if (missed != null) ...[
-          const SizedBox(height: 12),
-          Divider(height: 1, thickness: 1, color: c.separator),
-          const SizedBox(height: 12),
-          Text(bannerMissed(ReminderLang.ptBr, missed.missed), style: sub),
-          const SizedBox(height: 10),
-          FreyaSecondaryButton(
-            key: const ValueKey('freya-week-dismiss'),
-            label: bannerDismiss(ReminderLang.ptBr),
-            onPressed: () => unawaited(
-              ref
-                  .read(bannerDismissalProvider.notifier)
-                  .dismiss(BannerDismissal(missed.weekStart, missed.missed)),
-            ),
-          ),
-        ],
         if (setDays) ...[
           const SizedBox(height: 12),
           Divider(height: 1, thickness: 1, color: c.separator),
           FreyaLinkRow(
-            title: 'Definir dias de treino',
+            icon: Icons.edit_calendar_rounded,
+            titleLabel: FreyaTexts.of(context).setTrainingDays,
+            title: FreyaTexts.of(context).trainingDays,
             style: Theme.of(context).textTheme.bodyLarge,
             onTap: () => unawaited(Navigator.of(context).push(FreyaTrainingDaysScreen.route())),
           ),
@@ -569,9 +604,9 @@ class _WeekDay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final t = FreyaTexts.of(context);
     final c = FreyaColors.of(context);
-    final long = weekdayLong(ReminderLang.ptBr, day.day.weekday);
-    final short = weekdayShort(ReminderLang.ptBr, day.day.weekday).replaceAll('.', '');
+    final long = weekdayLong(t.reminders, day.day.weekday);
     Widget diamond({required bool filled}) => Transform.rotate(
       angle: 0.7854,
       child: Container(
@@ -587,11 +622,11 @@ class _WeekDay extends StatelessWidget {
       container: true,
       label: [
         long,
-        if (isToday && status != DayStatus.today) 'hoje',
+        if (isToday && status != DayStatus.today) t.today,
         if (status == DayStatus.extra)
-          'treino extra, fora dos dias definidos'
+          t.extraWorkout
         else
-          weekStatusSemantics(ReminderLang.ptBr, status).toLowerCase(),
+          weekStatusSemantics(t.reminders, status).toLowerCase(),
       ].join(', '),
       excludeSemantics: true,
       child: Column(
@@ -600,9 +635,24 @@ class _WeekDay extends StatelessWidget {
             height: 28,
             child: Center(
               child: switch (status) {
-                DayStatus.trained => Icon(Icons.check_rounded, color: c.success, size: 24),
-                DayStatus.extra => Icon(Icons.add_rounded, color: c.success, size: 24),
-                DayStatus.missed => Icon(Icons.close_rounded, color: c.secondaryLabel, size: 20),
+                DayStatus.trained => FreyaIcon(
+                  max: 1.3,
+                  Icons.check_rounded,
+                  color: c.success,
+                  size: 24,
+                ),
+                DayStatus.extra => FreyaIcon(
+                  max: 1.3,
+                  Icons.add_rounded,
+                  color: c.success,
+                  size: 24,
+                ),
+                DayStatus.missed => FreyaIcon(
+                  max: 1.3,
+                  Icons.close_rounded,
+                  color: c.secondaryLabel,
+                  size: 20,
+                ),
                 DayStatus.today => diamond(filled: true),
                 DayStatus.planned => diamond(filled: false),
                 DayStatus.none => Container(
@@ -621,7 +671,7 @@ class _WeekDay extends StatelessWidget {
               ),
             ),
             child: Text(
-              freyaCapital(freyaBigText(context) ? short.substring(0, 1) : short),
+              DateFormat('EEEEE', formatLocale(context).toString()).format(day.day),
               maxLines: 1,
               style: Theme.of(context).textTheme.bodySmall!.copyWith(
                 fontSize: 13,
@@ -674,16 +724,27 @@ class FreyaWorkoutsScreen extends ConsumerWidget {
                       Semantics(
                         header: true,
                         child: Text(
-                          except == null ? 'Escolher treino' : 'Outro treino',
+                          routine?.name ?? '',
                           style: freyaHeroStyle(context),
                           textScaler: freyaTitleScaler(context),
                         ),
                       ),
-                      if (routine != null) Text(routine.name, style: _quiet(context)),
                     ],
                   ),
                 ),
                 const SizedBox(width: 12),
+                if (routine != null) ...[
+                  FreyaSquareButton(
+                    icon: Icons.list_alt_rounded,
+                    tooltip: FreyaTexts.of(context).viewRoutine,
+                    onPressed: () => unawaited(
+                      Navigator.of(
+                        context,
+                      ).pushNamed(RoutineScreen.routeName, arguments: routine.id),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 FreyaSquareButton(
                   icon: Icons.close_rounded,
                   tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
@@ -693,9 +754,8 @@ class FreyaWorkoutsScreen extends ConsumerWidget {
             ),
             const SizedBox(height: 16),
             if (days.isEmpty)
-              const FreyaNoteCard(
-                title: 'Nenhum outro treino',
-                text: 'A rotina não tem outros treinos.',
+              FreyaNoteCard(
+                title: FreyaTexts.of(context).noOtherWorkout,
               )
             else
               FreyaDashCard(
@@ -705,21 +765,6 @@ class FreyaWorkoutsScreen extends ConsumerWidget {
                     if (i > 0) Divider(height: 1, thickness: 1, color: c.separator),
                     _workout(context, text, routine!, d, today),
                   ],
-                ],
-              ),
-            if (routine != null)
-              FreyaDashCard(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                children: [
-                  FreyaLinkRow(
-                    title: 'Ver rotina',
-                    style: text.bodyLarge,
-                    onTap: () => unawaited(
-                      Navigator.of(
-                        context,
-                      ).pushNamed(RoutineScreen.routeName, arguments: routine.id),
-                    ),
-                  ),
                 ],
               ),
           ],
@@ -756,12 +801,17 @@ class FreyaWorkoutsScreen extends ConsumerWidget {
                   children: [
                     Text(day.nameWithType, style: text.titleMedium),
                     const SizedBox(height: 2),
-                    Text(
-                      [
-                        freyaCount(size.sets, 'série', 'séries'),
-                        if (!dateOnly(d.date).isBefore(today)) freyaDayFrom(context, d.date, today),
-                      ].join(' · '),
-                      style: _quiet(context),
+                    Wrap(
+                      spacing: 18,
+                      children: [
+                        FreyaFact(
+                          '${size.sets}',
+                          sets: true,
+                          label: FreyaTexts.of(context).sets(size.sets),
+                        ),
+                        if (!dateOnly(d.date).isBefore(today))
+                          Text(freyaDayFrom(context, d.date, today), style: _quiet(context)),
+                      ],
                     ),
                   ],
                 ),
@@ -772,7 +822,7 @@ class FreyaWorkoutsScreen extends ConsumerWidget {
         const SizedBox(width: 12),
         FreyaSquareButton(
           icon: Icons.play_arrow_rounded,
-          tooltip: 'Começar ${day.name}',
+          tooltip: FreyaTexts.of(context).startNamed(day.name),
           onPressed: () => open(FreyaBeginWorkout(routine.id!, day.id!, d.iteration)),
         ),
       ],

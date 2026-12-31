@@ -35,6 +35,7 @@ import 'package:wger/lamaral/gym_ui/dashboard/freya_today_card.dart';
 
 import '../../../../test_data/body_weight.dart';
 import '../../reminders/helpers.dart' hide routine;
+import '../finders.dart';
 import 'dash_fixture.dart';
 
 void main() {
@@ -66,19 +67,19 @@ void main() {
       expect(bars, [closeTo(1448 / 2400, 1e-6), closeTo(86.88 / 160, 1e-6)]);
     });
 
-    testDash('over the goal, in words', (tester) async {
+    testDash('over the goal: the numbers say so, the bar is full', (tester) async {
       await pump(tester, dashPlan(grams: 2500));
-      expect(find.text('100\u00A0kcal acima'), findsOneWidget);
+      expect(find.text('2.500 /\u00A02.400\u00A0kcal'), findsOneWidget);
+      expect(spoken('2.500 de 2.400~kcal'), findsOneWidget);
     });
 
     testDash('exactly the goal', (tester) async {
       await pump(tester, dashPlan(grams: 2400));
-      expect(find.text('Meta atingida'), findsOneWidget);
+      expect(find.text('2.400 /\u00A02.400\u00A0kcal'), findsOneWidget);
     });
 
     testDash('without goals only what was eaten', (tester) async {
       await pump(tester, dashPlan(goals: false));
-      expect(find.text('Hoje'), findsOneWidget, reason: 'the page');
       expect(find.text('1.448\u00A0kcal'), findsOneWidget);
       expect(find.byType(FreyaBar), findsNothing);
     });
@@ -86,7 +87,7 @@ void main() {
     testDash('its three ways on', (tester) async {
       final plan = dashPlan();
       final dash = await pump(tester, plan);
-      await tapAndBack(tester, find.text('Nutrição'));
+      await tapAndBack(tester, spoken(RegExp('^Nutrição')));
       await tapAndBack(tester, find.text('Refeição'));
       await tapAndBack(tester, find.text('Alimento'));
       expect(dash.pushed.map((p) => p.name), [
@@ -112,7 +113,7 @@ void main() {
             : Stream.value(NutritionState(plans: [dashPlan()])),
       ),
     );
-    await tester.tap(find.text('Tentar de novo'));
+    await tester.tap(spoken('Tentar de novo'));
     await tester.pumpAndSettle();
     expect(find.text('1.448 /\u00A02.400\u00A0kcal'), findsOneWidget);
   });
@@ -146,8 +147,8 @@ void main() {
       final dash = await pump(tester);
       expect(numberShown(tester), startsWith('80'));
       // From 80,6; the 90 is 36 days old.
-      expect(find.text('−0,6\u00A0kg · 30\u00A0dias'), findsOneWidget);
-      await tapAndBack(tester, find.text('Peso'));
+      expect(find.text('−0,6\u00A0kg   30\u00A0d'), findsOneWidget);
+      await tapAndBack(tester, spoken('Peso'));
       final semantics = tester.ensureSemantics();
       expect(
         tester.getSemantics(find.byTooltip('Registrar Peso')),
@@ -161,12 +162,12 @@ void main() {
     testDash('in pounds for a pound profile', (tester) async {
       await pump(tester, metric: false);
       expect(numberShown(tester), startsWith('176,4'));
-      expect(find.text('−1,3\u00A0lb · 30\u00A0dias'), findsOneWidget);
+      expect(find.text('−1,3\u00A0lb   30\u00A0d'), findsOneWidget);
     });
 
     testDash('a single entry says when', (tester) async {
       await pump(tester, entries: [entry(80, DateTime(2026, 12, 28, 23, 59))]);
-      expect(find.text('ontem'), findsOneWidget);
+      expect(find.text('1\u00A0d'), findsOneWidget);
       expect(tester.widgetList(find.byType(FreyaSpark)), isEmpty);
     });
 
@@ -175,7 +176,7 @@ void main() {
         tester,
         entries: [entry(80.5, DateTime(2026, 12, 27, 23)), entry(80, DateTime(2026, 12, 29, 1))],
       );
-      expect(find.text('−0,5\u00A0kg · 2\u00A0dias'), findsOneWidget);
+      expect(find.text('−0,5\u00A0kg   2\u00A0d'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
       await pump(
         tester,
@@ -189,7 +190,7 @@ void main() {
         tester,
         entries: [entry(80, DateTime(2026, 12, 20)), entry(80.02, DateTime(2026, 12, 28))],
       );
-      expect(find.text('igual há 8\u00A0dias'), findsOneWidget);
+      expect(find.text('=   8\u00A0d'), findsOneWidget);
     });
   });
 
@@ -230,8 +231,7 @@ void main() {
       );
       expect(find.byTooltip('Registrar IMC'), findsNothing);
       expect(find.byTooltip('Registrar Braço'), findsOneWidget);
-      expect(find.text('—'), findsNWidgets(2));
-      expect(find.text('Nenhum registro'), findsNWidgets(2));
+      expect(find.bySemanticsLabel(RegExp('Nenhuma medida')), findsNWidgets(2));
     });
   });
 
@@ -240,8 +240,8 @@ void main() {
       final dash = await pumpDash(tester, cards: [DashboardWidget.trophies]);
       expect(find.text('2'), findsOneWidget);
       expect(find.text('Semana completa'), findsOneWidget);
-      expect(find.text('22 de dezembro'), findsOneWidget);
-      await tapAndBack(tester, find.text('Troféus'));
+      expect(find.text('22 dez'), findsOneWidget);
+      await tapAndBack(tester, spoken('Troféus'));
       expect(dash.pushed.single.name, TrophyScreen.routeName);
     });
 
@@ -251,8 +251,8 @@ void main() {
         cards: [DashboardWidget.trophies],
         overrides: dashOverrides(trophies: [], online: false),
       );
-      expect(find.text('Nenhum troféu ainda.'), findsNothing);
-      expect(find.textContaining('Sem internet.'), findsOneWidget);
+      expect(spoken('Nenhum troféu'), findsNothing);
+      expect(spoken('Sem internet'), findsOneWidget);
     });
   });
 
@@ -276,7 +276,26 @@ void main() {
       [
         for (final n in [0, 1, 6, 7]) freyaDayFrom(context, dashDay(n), dashToday),
       ],
-      ['hoje', 'amanhã', 'segunda', '5 de janeiro'],
+      ['hoje', 'amanhã', 'seg', '5 jan'],
+    );
+    expect(
+      [
+        for (final n in [1, 6, 7]) freyaDayFrom(context, dashDay(n), dashToday, spoken: true),
+      ],
+      ['amanhã', 'segunda-feira', 'terça-feira, 5 de janeiro'],
+    );
+    expect(
+      [
+        for (final d in [
+          DateTime(2026, 12, 29, 23),
+          DateTime(2026, 12, 28),
+          DateTime(2026, 11, 29),
+          DateTime(2026, 11, 28),
+          DateTime(2025, 5, 3),
+        ])
+          freyaShortAgo(context, d),
+      ],
+      ['hoje', '1\u00A0d', '30\u00A0d', '28 nov', '3 mai 2025'],
     );
   });
 }

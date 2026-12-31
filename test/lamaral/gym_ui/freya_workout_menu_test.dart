@@ -1,0 +1,150 @@
+/*
+ * This file is part of wger Workout Manager <https://github.com/wger-project>.
+ * Copyright (c) 2026 wger Team
+ *
+ * wger Workout Manager is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU Affero General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU Affero General Public License for more details.
+ *
+ * You should have received a copy of the GNU Affero General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ */
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+import 'package:wger/features/routines/providers/gym_state.dart';
+import 'package:wger/features/routines/providers/gym_state_notifier.dart';
+import 'package:wger/features/routines/widgets/gym_mode/workout_menu.dart';
+import 'package:wger/lamaral/gym_ui/freya_end_page.dart';
+import 'package:wger/lamaral/gym_ui/freya_log_page.dart';
+import 'package:wger/lamaral/gym_ui/freya_workout_menu.dart';
+import 'package:wger/lamaral/lamaral.dart';
+
+import '../../helpers/fake_connectivity.dart';
+import 'finders.dart';
+import 'freya_a11y.dart';
+import 'progression/gym_harness.dart';
+import 'progression/harness.dart';
+
+void main() {
+  installFakeConnectivity();
+  setUpAll(loadRealFonts);
+  setUp(
+    () => SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty(),
+  );
+
+  FakeWger two() => FakeWger([
+    entryJson(exercise: 5, weight: 60, reps: 8),
+    entryJson(id: 2, slot: 2, exercise: 6, weight: 40, reps: 10),
+  ]);
+
+  Future<void> openMenu(GymHarness g) => g.tap('Menu do treino');
+  Finder menu() => find.byType(FreyaWorkoutMenu);
+  Finder inMenu(Finder f) => find.descendant(of: menu(), matching: f);
+
+  group('the workout menu', () {
+    testGym('one list: each exercise with its sets; a tap goes there', (t) async {
+      final g = await GymHarness.open(t, two());
+      await g.log(8, 60);
+      await openMenu(g);
+      expect(inMenu(find.byType(TabBar)), findsNothing);
+      final sets = g.state.pages
+          .expand((p) => p.slotPages)
+          .where((s) => s.type == SlotPageType.log)
+          .length;
+      expect(inMenu(find.byType(FreyaSetDot)), findsNWidgets(sets));
+      expect(
+        t.widgetList<FreyaSetDot>(inMenu(find.byType(FreyaSetDot))).where((d) => d.done),
+        hasLength(1),
+      );
+      expect(spoken(RegExp(r'^Ir para Supino reto\. 1 de \d séries feitas$')), findsOneWidget);
+      await g.tap('Ir para Remada baixa. 0 de 3 séries feitas');
+      expect(menu(), findsNothing);
+      expect(g.shows('Remada baixa'), isTrue);
+      final page = g.state.pages.firstWhere((p) => p.exercises.any((e) => e.id == 6));
+      expect(g.state.currentPage, page.pageIndex);
+      await g.close();
+    });
+
+    testGym('swap and add open in their place, one at a time', (t) async {
+      final g = await GymHarness.open(t, two());
+      await openMenu(g);
+      await g.tap('Trocar exercício, só neste treino: Supino reto');
+      expect(t.widget<ExerciseSwapWidget>(find.byType(ExerciseSwapWidget)).pageKey, _key(g, 5));
+      await g.tap('Trocar exercício, só neste treino: Remada baixa');
+      expect(t.widget<ExerciseSwapWidget>(find.byType(ExerciseSwapWidget)).pageKey, _key(g, 6));
+      await g.tap('Adicionar exercício, só neste treino');
+      expect(find.byType(ExerciseSwapWidget), findsNothing);
+      // A new one goes to the end of the workout
+      expect(t.widget<ExerciseAddWidget>(find.byType(ExerciseAddWidget)).pageKey, _key(g, 6));
+      await g.tap('Trocar exercício, só neste treino: Supino reto');
+      expect(find.byType(ExerciseAddWidget), findsNothing);
+      // The same button again closes it
+      await g.tap('Trocar exercício, só neste treino: Supino reto');
+      expect(find.byType(ExerciseSwapWidget), findsNothing);
+      await g.close();
+    });
+
+    testGym('an exercise with every set done can not be swapped', (t) async {
+      final g = await GymHarness.open(t, two());
+      final first = g.state.pages.firstWhere((p) => p.exercises.any((e) => e.id == 5));
+      for (final s in first.slotPages.where((s) => s.type == SlotPageType.log)) {
+        g.h.container.read(gymStateProvider.notifier).markSlotPageAsDone(s.key, isDone: true);
+      }
+      await openMenu(g);
+      expect(spoken(RegExp('^Trocar exercício.*Supino')), findsNothing);
+      expect(spoken(RegExp('^Trocar exercício.*Remada')), findsOneWidget);
+      await g.close();
+    });
+
+    testGym('closing leaves the workout where it was; "Terminar" opens the end page', (t) async {
+      final g = await GymHarness.open(t, two());
+      final before = g.state.currentPage;
+      await openMenu(g);
+      await t.tap(inMenu(spoken('Fechar')).first);
+      await g.settle();
+      expect(menu(), findsNothing);
+      expect(g.state.currentPage, before);
+      await openMenu(g);
+      await g.tap('Terminar');
+      expect(menu(), findsNothing);
+      expect(find.byType(FreyaEndPage), findsOneWidget);
+      expect(g.state.isInitialized, isTrue, reason: 'still there to save');
+      await g.close();
+    });
+
+    for (final (name, size, scale) in [
+      ('iPhone', const Size(393, 852), 1.0),
+      ('small iPhone, large text', const Size(375, 667), 2.0),
+      ('small iPhone, the largest text', const Size(375, 667), 3.1),
+    ]) {
+      testGym('nothing overflows, all can be touched: $name', (t) async {
+        final g = await GymHarness.open(t, two(), size: size, textScale: scale);
+        await openMenu(g);
+        expect(t.takeException(), isNull);
+        await expectTouchable(t, reason: name);
+        await g.close();
+      });
+    }
+
+    testGym('in English', (t) async {
+      final g = await GymHarness.open(t, two(), locale: const Locale('en'));
+      await g.tap('Workout menu');
+      expect(spoken(RegExp(r'^Go to .*\. 0 of 3 sets done$')), findsNWidgets(2));
+      expect(spoken('Add exercise, only in this workout'), findsOneWidget);
+      expect(find.text('Finish'), findsOneWidget);
+      await g.close();
+    });
+  }, skip: !FreyaFeatures.gymUi);
+}
+
+String _key(GymHarness g, int exercise) =>
+    g.state.pages.firstWhere((p) => p.exercises.any((e) => e.id == exercise)).key;

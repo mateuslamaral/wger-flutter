@@ -31,7 +31,7 @@ import 'package:wger/features/routines/providers/gym_state.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/features/routines/widgets/gym_mode/elapsed_time.dart';
 import 'package:wger/features/routines/widgets/gym_mode/workout_menu.dart';
-import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
+import 'package:wger/lamaral/gym_ui/strings.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 
 import 'freya_end_page.dart';
@@ -59,7 +59,7 @@ int freyaGymEndPageIndex(GymModeState gym) => gym.pageIndexOf('session') ?? gym.
 bool freyaBigText(BuildContext context) => MediaQuery.textScalerOf(context).scale(17) > 17 * 1.35;
 
 /// "62,5" / "10": a number the PT-BR way, without trailing zeros.
-/// The repetition unit's name, or null for plain repetitions (shown as "rep." / "Repetições").
+/// The repetition unit's name, or null for plain repetitions (shown as "reps" / "Repetições").
 String? freyaRepUnit(RepetitionUnit? unit) =>
     unit == null || unit.id == REP_UNIT_REPETITIONS_ID ? null : unit.name;
 
@@ -67,7 +67,7 @@ String freyaNum(BuildContext context, num value) =>
     NumberFormat('#,##0.##', Localizations.localeOf(context).toString()).format(value);
 
 /// "10 × 60 kg" from reps/weight; null when there are no reps. [repUnit] is the repetition unit's name when it is
-/// not plain repetitions (e.g. "Seconds" for a plank); null = "rep.".
+/// not plain repetitions (e.g. "Seconds" for a plank); null = "reps".
 String? freyaSetText(
   BuildContext context,
   num? reps,
@@ -80,10 +80,10 @@ String? freyaSetText(
   }
   final r = repUnit == null ? freyaNum(context, reps) : '${freyaNum(context, reps)}\u00A0$repUnit';
   if (weight == null || weight == 0) {
-    return repUnit == null ? '$r\u00A0rep.' : r;
+    return repUnit == null ? FreyaTexts.reps(reps, r) : r;
   }
   // Non-breaking spaces: "10 × 60 kg" never wraps inside.
-  return '$r\u00A0×\u00A0${freyaNum(context, weight)}\u00A0${unit ?? 'kg'}';
+  return '$r\u00A0×\u00A0${freyaNum(context, weight)}\u00A0${unit ?? FreyaTexts.kg}';
 }
 
 /// Gym-mode top bar (direction A): the workout clock as an elapsed chip at the left, square menu and close
@@ -123,11 +123,11 @@ class _FreyaGymTopBarState extends ConsumerState<FreyaGymTopBar> {
     final shown = elapsed.isNegative ? Duration.zero : elapsed;
     final bar = FreyaTopBar(
       elapsed: gymState.showWorkoutDuration ? ElapsedWorkoutTimer.format(shown) : null,
-      elapsedLabel: 'Treino, ${shown.inMinutes} minutos',
+      elapsedLabel: FreyaTexts.of(context).elapsed(shown.inMinutes),
       actions: [
         FreyaSquareButton(
           icon: Icons.more_horiz_rounded,
-          tooltip: MaterialLocalizations.of(context).showMenuTooltip,
+          tooltip: FreyaTexts.of(context).menu,
           onPressed: () => showDialog<void>(
             context: context,
             builder: (ctx) => const WorkoutMenuDialog(),
@@ -145,25 +145,22 @@ class _FreyaGymTopBarState extends ConsumerState<FreyaGymTopBar> {
   }
 }
 
-/// The page's title with the day and routine under it; menu and close as on the other gym pages. Close leaves the
+/// The page's title; menu and close as on the other gym pages. Close leaves the
 /// workout open, so it can be taken up again.
 class FreyaGymHeader extends StatelessWidget {
   const FreyaGymHeader({
     super.key,
     required this.title,
-    required this.subtitle,
     this.canEnd = false,
   });
 
   final String title;
-  final String subtitle;
 
   /// Whether the menu offers to end the workout.
   final bool canEnd;
 
   @override
   Widget build(BuildContext context) {
-    final c = FreyaColors.of(context);
     final text = Theme.of(context).textTheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 8, 16, 8),
@@ -178,14 +175,6 @@ class FreyaGymHeader extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Semantics(header: true, child: Text(title, style: text.headlineSmall)),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    semanticsLabel: subtitle,
-                    maxLines: freyaBigText(context) ? 3 : 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
-                  ),
                 ],
               ),
             ),
@@ -193,7 +182,7 @@ class FreyaGymHeader extends StatelessWidget {
           const SizedBox(width: 12),
           FreyaSquareButton(
             icon: Icons.more_horiz_rounded,
-            tooltip: MaterialLocalizations.of(context).showMenuTooltip,
+            tooltip: FreyaTexts.of(context).menu,
             onPressed: () => showDialog<void>(
               context: context,
               builder: (_) => WorkoutMenuDialog(showEndWorkoutButton: canEnd),

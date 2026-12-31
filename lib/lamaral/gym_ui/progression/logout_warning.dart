@@ -21,6 +21,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:wger/lamaral/gym_ui/progression/progression.dart';
+import 'package:wger/lamaral/gym_ui/strings.dart';
 
 /// Hook H9: warns when a logout would delete targets the server doesn't have yet. Only asks; the queue and the saved
 /// copy are deleted when the session really ends.
@@ -41,21 +42,16 @@ Future<bool> freyaConfirmUnsentTargets(
     context: context,
     builder: (ctx) => AlertDialog(
       content: Text(
-        n == null
-            ? 'Não deu para verificar as mudanças de meta guardadas neste aparelho. '
-                  'As que ainda não foram enviadas serão apagadas.'
-            : n == 1
-            ? '1 mudança de meta ainda não foi enviada e será apagada.'
-            : '$n mudanças de meta ainda não foram enviadas e serão apagadas.',
+        FreyaTexts.of(ctx).unsentChanges(n),
       ),
       actions: [
         TextButton(
           onPressed: () => Navigator.of(ctx).pop(false),
-          child: const Text('Cancelar'),
+          child: Text(FreyaTexts.of(ctx).cancel),
         ),
         TextButton(
           onPressed: () => Navigator.of(ctx).pop(true),
-          child: const Text('Sair mesmo assim'),
+          child: Text(FreyaTexts.of(ctx).signOutAnyway),
         ),
       ],
     ),

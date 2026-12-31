@@ -24,27 +24,50 @@ import 'package:clock/clock.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:wger/core/formatting/formatting.dart';
+import 'package:wger/lamaral/gym_ui/strings.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_facts.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 
-/// "Terça, 29 de dezembro"; short ("Ter., 29 de dez.") where large text leaves no room.
-String freyaLongDate(BuildContext context, DateTime day, {bool short = false}) {
-  final format = short ? "EEE, d 'de' MMM" : "EEEE, d 'de' MMMM";
+/// "Ter, 29 dez" / "Tue, Dec 29".
+String freyaLongDate(BuildContext context, DateTime day) {
+  final format = FreyaTexts.of(context).dayPattern;
   return freyaCapital(
-    DateFormat(format, formatLocale(context).toString()).format(day).replaceFirst('-feira', ''),
+    DateFormat(format, formatLocale(context).toString()).format(day).replaceAll('.', ''),
   );
 }
 
-/// "amanhã", "sexta" within the week, then "12 de janeiro". Both are calendar days (date-only UTC).
-String freyaDayFrom(BuildContext context, DateTime day, DateTime today) {
+/// "amanhã", "sex" within the week, then "12 jan"; [spoken]: "sexta-feira". Both are calendar days (date-only UTC).
+String freyaDayFrom(BuildContext context, DateTime day, DateTime today, {bool spoken = false}) {
   final days = DateTime.utc(day.year, day.month, day.day).difference(today).inDays;
   final locale = formatLocale(context).toString();
   return switch (days) {
-    0 => 'hoje',
-    1 => 'amanhã',
-    < 7 => DateFormat('EEEE', locale).format(day).replaceFirst('-feira', ''),
-    _ => DateFormat("d 'de' MMMM", locale).format(day),
+    0 => FreyaTexts.of(context).today,
+    1 => FreyaTexts.of(context).tomorrow,
+    < 7 => DateFormat(spoken ? 'EEEE' : 'EEE', locale).format(day).replaceAll('.', ''),
+    _ => spoken ? freyaSpokenDate(context, day) : freyaShortDate(context, day),
   };
+}
+
+/// "22 dez" / "Dec 22".
+String freyaShortDate(BuildContext context, DateTime day) => DateFormat(
+  FreyaTexts.of(context).shortDatePattern,
+  formatLocale(context).toString(),
+).format(day).replaceAll('.', '');
+
+/// "5 d", then "3 mai"; stands beside the icon for the last time.
+String freyaShortAgo(BuildContext context, DateTime date) {
+  DateTime cut(DateTime d) => DateTime.utc(d.year, d.month, d.day);
+  final days = cut(clock.now()).difference(cut(date)).inDays;
+  if (days <= 0) {
+    return FreyaTexts.of(context).today;
+  }
+  if (days <= 30) {
+    return FreyaTexts.shortDays(days);
+  }
+  final short = freyaShortDate(context, date);
+  return date.year == clock.now().year ? short : '$short ${date.year}';
 }
 
 /// "hoje", "ontem", "há 5 dias", then "em 3 de maio" (upstream's relativeDate isn't translated).
@@ -52,50 +75,51 @@ String freyaAgo(BuildContext context, DateTime date) {
   DateTime cut(DateTime d) => DateTime.utc(d.year, d.month, d.day);
   final now = clock.now();
   final days = cut(now).difference(cut(date)).inDays;
-  final format = date.year == now.year ? "d 'de' MMMM" : "d 'de' MMMM 'de' y";
+  final t = FreyaTexts.of(context);
+  final format = date.year == now.year ? t.spokenDatePattern : t.spokenDateYearPattern;
   return switch (days) {
-    <= 0 => 'hoje',
-    1 => 'ontem',
-    <= 30 => 'há $days dias',
-    _ => 'em ${DateFormat(format, formatLocale(context).toString()).format(date)}',
+    <= 0 => t.today,
+    1 => t.yesterday,
+    <= 30 => t.daysAgo(days),
+    _ => t.onDate(DateFormat(format, formatLocale(context).toString()).format(date)),
   };
 }
 
 String freyaCapital(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
 
+/// The date in full, for VoiceOver.
+String freyaSpokenDate(BuildContext context, DateTime day) => DateFormat(
+  FreyaTexts.of(context).spokenDayPattern,
+  formatLocale(context).toString(),
+).format(day);
+
 /// "52 min", "1h 5min".
 String freyaDurationText(Duration d) => d.inHours == 0
-    ? '${d.inMinutes}\u00A0min'
-    : '${d.inHours}h\u00A0${d.inMinutes.remainder(60)}min';
+    ? FreyaTexts.minutes(d.inMinutes)
+    : FreyaTexts.hoursMinutes(d.inHours, d.inMinutes.remainder(60));
 
-/// "52 minutos", "1 hora e 1 minuto", for VoiceOver.
-String freyaDurationSpoken(Duration d) {
-  final h = d.inHours, m = d.inMinutes.remainder(60);
-  return [
-    if (h > 0) '$h ${h == 1 ? 'hora' : 'horas'}',
-    if (h == 0 || m > 0) '$m ${m == 1 ? 'minuto' : 'minutos'}',
-  ].join(' e ');
-}
-
-String freyaCount(int n, String one, String many) => '$n\u00A0${n == 1 ? one : many}';
-
-/// "18 séries · última: 52 min": counts, and how long it took the last time.
+/// "◆ 18  ↺ 52 min": the sets, and how long it took the last time.
 class FreyaFacts extends StatelessWidget {
-  const FreyaFacts(this.facts, {super.key, this.last});
+  const FreyaFacts(this.sets, {super.key, this.last});
 
-  final List<String> facts;
+  final int sets;
   final Duration? last;
 
   @override
   Widget build(BuildContext context) {
-    final c = FreyaColors.of(context);
-    return Text(
-      [...facts, if (last != null) 'última: ${freyaDurationText(last!)}'].join(' · '),
-      semanticsLabel: [
-        ...facts,
-        if (last != null) 'última vez ${freyaDurationSpoken(last!)}',
-      ].join(', '),
-      style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: c.secondaryLabel),
+    final t = FreyaTexts.of(context);
+    return Wrap(
+      spacing: 18,
+      runSpacing: 4,
+      children: [
+        FreyaFact('$sets', sets: true, label: FreyaTexts.of(context).sets(sets)),
+        if (last != null)
+          FreyaFact(
+            freyaDurationText(last!),
+            icon: Icons.history_rounded,
+            label: t.lastTime(t.spokenDuration(last!)),
+          ),
+      ],
     );
   }
 }
@@ -129,7 +153,14 @@ class FreyaLinkRow extends StatelessWidget {
     this.noteLabel,
     this.style,
     this.header = false,
+    this.icon,
+    this.noteStyle,
   });
+
+  final TextStyle? noteStyle;
+
+  /// In place of the title, which VoiceOver still says.
+  final IconData? icon;
 
   final String title;
   final String? note;
@@ -161,18 +192,32 @@ class FreyaLinkRow extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   spacing: 12,
                   children: [
-                    Text(title, semanticsLabel: titleLabel, style: style ?? text.titleMedium),
-                    if (note != null)
+                    if (icon != null)
+                      FreyaFact(
+                        title,
+                        icon: icon,
+                        label: titleLabel,
+                        size: 24,
+                        style: style ?? text.titleMedium,
+                      )
+                    else
+                      Text(title, semanticsLabel: titleLabel, style: style ?? text.titleMedium),
+                    if (note != null && noteStyle != null)
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(note!, semanticsLabel: noteLabel, style: noteStyle),
+                      )
+                    else if (note != null)
                       Text(
                         note!,
                         semanticsLabel: noteLabel,
-                        style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
+                        style: noteStyle ?? text.bodyMedium!.copyWith(color: c.secondaryLabel),
                       ),
                   ],
                 ),
               ),
               const SizedBox(width: 4),
-              Icon(Icons.chevron_right_rounded, color: c.secondaryLabel, size: 24),
+              FreyaIcon(Icons.chevron_right_rounded, color: c.secondaryLabel, size: 24),
             ],
           ),
         ),
@@ -186,14 +231,26 @@ class FreyaNoteCard extends StatelessWidget {
   const FreyaNoteCard({
     super.key,
     required this.title,
-    required this.text,
+    this.text = '',
+    this.titleLabel,
     this.caption,
     this.button,
     this.icon,
     this.onPressed,
     this.primary = false,
     this.hero = false,
+    this.sign,
+    this.iconOnly = false,
+    this.trailing,
   });
+
+  /// The card's icon before its title.
+  final IconData? sign;
+
+  /// What VoiceOver says for a title that is only a sign.
+  final String? titleLabel;
+  final bool iconOnly;
+  final Widget? trailing;
 
   final String? caption;
   final String title;
@@ -214,20 +271,46 @@ class FreyaNoteCard extends StatelessWidget {
       children: [
         if (caption != null)
           Text(caption!, style: style.bodyMedium!.copyWith(color: c.secondaryLabel)),
-        Semantics(
-          header: true,
-          child: caption == null && !hero
-              ? Text(title, style: style.titleMedium)
-              : Text(title, style: freyaHeroStyle(context), textScaler: freyaTitleScaler(context)),
+        Row(
+          children: [
+            if (sign case final icon?) ...[
+              FreyaIcon(
+                icon,
+                size: hero ? 30 : 24,
+                color: c.secondaryLabel,
+              ),
+              const SizedBox(width: 10),
+            ],
+            Expanded(
+              child: Semantics(
+                header: true,
+                child: caption == null && !hero
+                    ? Text(title, semanticsLabel: titleLabel, style: style.titleMedium)
+                    : Text(
+                        title,
+                        style: freyaHeroStyle(context),
+                        textScaler: freyaTitleScaler(context),
+                      ),
+              ),
+            ),
+            ?trailing,
+          ],
         ),
-        const SizedBox(height: 4),
-        Text(text, style: style.bodyMedium!.copyWith(color: c.secondaryLabel)),
+        if (text.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(text, style: style.bodyMedium!.copyWith(color: c.secondaryLabel)),
+        ],
         if (button != null) ...[
           const SizedBox(height: 14),
           if (primary)
-            FreyaPrimaryButton(onPressed: onPressed, label: button!, icon: icon)
+            FreyaPrimaryButton(onPressed: onPressed, label: button!, icon: icon, iconOnly: iconOnly)
           else
-            FreyaSecondaryButton(onPressed: onPressed, label: button!, icon: icon),
+            FreyaSecondaryButton(
+              onPressed: onPressed,
+              label: button!,
+              icon: icon,
+              iconOnly: iconOnly,
+            ),
         ],
       ],
     );
@@ -254,7 +337,7 @@ class FreyaLoadingCard extends StatelessWidget {
     final c = FreyaColors.of(context);
     return Semantics(
       container: true,
-      label: '$title, carregando',
+      label: FreyaTexts.of(context).loading(title),
       excludeSemantics: true,
       child: FreyaDashCard(
         children: [

@@ -22,6 +22,7 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 
 /// The glow: two crimson shadows (blur 24 + blur 6), only on the hero and the primary button.
@@ -182,8 +183,11 @@ class FreyaPrimaryButton extends StatelessWidget {
     this.icon,
     this.color,
     this.foregroundColor,
+    this.iconOnly = false,
   });
 
+  /// The icon alone; VoiceOver says [label].
+  final bool iconOnly;
   final VoidCallback? onPressed;
   final String label;
   final IconData? icon;
@@ -233,7 +237,13 @@ class FreyaPrimaryButton extends StatelessWidget {
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                   child: Center(
-                    child: _Label(label: label, icon: icon, style: text, color: fg),
+                    child: _Label(
+                      label: label,
+                      icon: icon,
+                      style: text,
+                      color: fg,
+                      iconOnly: iconOnly,
+                    ),
                   ),
                 ),
               ),
@@ -253,10 +263,18 @@ class FreyaSecondaryButton extends StatelessWidget {
     required this.label,
     this.icon,
     this.compact = false,
+    this.iconOnly = false,
+    this.spoken,
   });
+
+  /// The icon alone; VoiceOver says [label].
+  final bool iconOnly;
 
   final VoidCallback? onPressed;
   final String label;
+
+  /// What VoiceOver says in place of a short [label].
+  final String? spoken;
   final IconData? icon;
 
   /// Smaller text, for a sentence inside a card.
@@ -291,7 +309,14 @@ class FreyaSecondaryButton extends StatelessWidget {
             child: Padding(
               padding: EdgeInsets.symmetric(horizontal: compact ? 6 : 16, vertical: 12),
               child: Center(
-                child: _Label(label: label, icon: icon, style: text, color: fg),
+                child: _Label(
+                  label: label,
+                  spoken: spoken,
+                  icon: icon,
+                  style: text,
+                  color: fg,
+                  iconOnly: iconOnly,
+                ),
               ),
             ),
           ),
@@ -302,17 +327,37 @@ class FreyaSecondaryButton extends StatelessWidget {
 }
 
 class _Label extends StatelessWidget {
-  const _Label({required this.label, required this.icon, required this.style, required this.color});
+  const _Label({
+    required this.label,
+    required this.icon,
+    required this.style,
+    required this.color,
+    this.iconOnly = false,
+    this.spoken,
+  });
 
+  final bool iconOnly;
   final String label;
+  final String? spoken;
   final IconData? icon;
   final TextStyle style;
   final Color color;
 
   @override
   Widget build(BuildContext context) {
+    final icon = this.icon;
+    if (iconOnly && icon != null) {
+      return FreyaIcon(
+        icon,
+        color: color,
+        size: 32,
+        max: 1.5,
+        semanticLabel: label,
+      );
+    }
     final t = Text(
       label,
+      semanticsLabel: spoken,
       style: style,
       textAlign: TextAlign.center,
       // At the largest accessibility sizes "Começar" would break inside the word.
@@ -324,7 +369,7 @@ class _Label extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, color: color, size: 24),
+        FreyaIcon(icon, color: color, size: 24),
         const SizedBox(width: 8),
         Flexible(child: t),
       ],
@@ -371,7 +416,7 @@ class FreyaSquareButton extends StatelessWidget {
               onTap: onPressed,
               child: SizedBox.square(
                 dimension: side,
-                child: Icon(icon, color: c.label, size: 22),
+                child: FreyaIcon(icon, color: c.label, size: 22, max: 1.3),
               ),
             ),
           ),
@@ -420,7 +465,7 @@ class FreyaTopBar extends StatelessWidget {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.schedule_rounded, size: 20, color: c.secondaryLabel),
+                            FreyaIcon(Icons.schedule_rounded, size: 20, color: c.secondaryLabel),
                             const SizedBox(width: 8),
                             Flexible(
                               child: FittedBox(
@@ -508,7 +553,9 @@ class FreyaLinkLabel extends StatelessWidget {
       children: [
         Flexible(child: Text(text)),
         const SizedBox(width: 2),
-        ExcludeSemantics(child: Icon(Icons.chevron_right_rounded, color: c.accentBright, size: 22)),
+        ExcludeSemantics(
+          child: FreyaIcon(Icons.chevron_right_rounded, color: c.accentBright, size: 22),
+        ),
       ],
     );
   }

@@ -36,11 +36,10 @@ import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 
 import '../../../../test_data/exercises.dart';
 import '../../../helpers/fake_connectivity.dart';
+import '../finders.dart';
 import '../freya_a11y.dart';
 import 'gym_harness.dart';
 import 'harness.dart';
-
-const _use = 'meta para';
 
 FakeWger _bench({int sets = 4}) => FakeWger([
   entryJson(exercise: 5, weight: 60, reps: 8, sets: sets, rest: 90),
@@ -68,10 +67,10 @@ void main() {
     final g = await GymHarness.open(t, _bench());
     await g.log(8, 60);
     expect(g.shows('A seguir'), isTrue);
-    expect(g.shows(_use), isFalse);
+    expect(g.offers, isEmpty);
     await g.skipRest();
     await g.log(8, 62.5);
-    expect(g.texts, contains('Subir meta para  62,5 kg'));
+    expect(g.offers, contains('Atualizar carga: 62,5 kg'));
     expect(g.server.writes, isEmpty, reason: 'nothing changes before the tap');
     await g.close();
   });
@@ -81,26 +80,26 @@ void main() {
   ) async {
     final g = await GymHarness.open(t, _bench());
     await g.log(8, 62.5);
-    await g.tap('Subir meta para  62,5~kg');
+    await g.update('62,5~kg');
     expect(g.server.weightOf(1), 62.5);
     expect(g.server.weightOf(2), 40);
     expect(g.server.changes(1).single['set_nr'], 1);
-    expect(g.texts, contains('Meta  8 × 62,5 kg'));
-    expect(g.texts, contains('e nos próximos treinos'));
-    expect(g.shows(_use), isFalse);
+    expect(g.shows('Plano atualizado: 62,5 kg. Vale para as próximas séries e treinos.'), isTrue);
+    expect(g.texts, contains('8 × 62,5 kg'));
+    expect(g.offers, isEmpty);
     await g.undo();
     expect(g.server.weightOf(1), 60);
-    expect(g.texts, contains('Subir meta para  62,5 kg'));
-    await g.tap('Subir meta para  62,5~kg');
+    expect(g.offers, contains('Atualizar carga: 62,5 kg'));
+    await g.update('62,5~kg');
     await g.skipRest();
-    expect(g.texts, contains('Meta  8 × 62,5 kg'));
+    expect(g.texts, contains('\uFFFC 8 × 62,5 kg'), reason: 'with the sign for a changed plan');
     expect(g.draft.weight, 62.5);
     expect(g.draft.weightTarget, 62.5);
     // The next rest offers nothing: he did the new target
     await g.log(8, null);
     expect(g.shows('A seguir'), isTrue);
     expect(find.byType(FreyaTargetCard).hitTestable(), findsNothing);
-    expect(g.shows('Nova meta'), isFalse);
+    expect(g.shows('Plano atualizado: '), isFalse);
     await g.close();
   });
 
@@ -122,7 +121,7 @@ void main() {
   testGym('closed and opened again: the workout has the new target', (t) async {
     final g = await GymHarness.open(t, _bench());
     await g.log(8, 62.5);
-    await g.tap('Subir meta para  62,5~kg');
+    await g.update('62,5~kg');
     await g.skipRest();
     await g.restart();
     expect(g.draft.weightTarget, 62.5);
@@ -140,12 +139,12 @@ void main() {
   testGym('fewer reps than the target: says what the button changes', (t) async {
     final g = await GymHarness.open(t, FakeWger([entryJson(rest: 90, config: _config())]));
     await g.log(10, 42.5);
-    expect(g.texts, contains('Subir meta para  10 × 42,5 kg'));
+    expect(g.offers, contains('Atualizar: 10 × 42,5 kg'));
     expect(find.bySemanticsLabel(RegExp('Agora é 12.×.40.kg')), findsOne);
     await g.skipRest();
     await g.log(7, 42.5);
-    expect(g.texts, contains('Subir meta para  8 × 42,5 kg'));
-    expect(g.texts, contains('mínimo: 8 rep.'));
+    expect(g.offers, contains('Atualizar: 8 × 42,5 kg'));
+    expect(g.shows('Mínimo: 8 reps.'), isTrue);
     await g.close();
   });
 
@@ -160,12 +159,12 @@ void main() {
       fail('a superset has no rest inside the round');
     }
     await g.log(10, 45);
-    expect(g.texts, containsAllInOrder(['Supino reto', 'Subir meta para  42,5 kg']));
-    expect(g.texts, containsAllInOrder(['Remada baixa', 'Subir meta para  45 kg']));
-    await g.tap('Subir meta para  45~kg');
+    expect(g.texts, containsAllInOrder(['Supino reto', 'Atualizar carga:', '42,5 kg']));
+    expect(g.texts, containsAllInOrder(['Remada baixa', 'Atualizar carga:', '45 kg']));
+    await g.update('45~kg');
     expect((server.weightOf(1), server.weightOf(2)), (40, 45));
-    expect(g.texts, contains('Subir meta para  42,5 kg'));
-    expect(g.texts, contains('Meta  10 × 45 kg'));
+    expect(g.offers, contains('Atualizar carga: 42,5 kg'));
+    expect(g.shows('Plano atualizado: 45 kg. Vale para as próximas séries e treinos.'), isTrue);
     await g.close();
   });
 
@@ -183,20 +182,20 @@ void main() {
     ]);
     final g = await GymHarness.open(t, server);
     await g.log(8, 32.5);
-    await g.tap('Começar');
+    await g.tap('Começar série');
     await g.log(8, 25);
-    await g.tap('Começar');
+    await g.tap('Começar série');
     await g.log(8, 20);
-    expect(g.texts, contains('só a 1ª carga'));
-    expect(find.bySemanticsLabel(RegExp('Subir meta de Tríceps corda, 1ª carga, ')), findsOne);
-    await g.tap('Subir meta para  32,5~kg');
+    expect(g.texts, contains('30 → 32,5 kg'));
+    expect(find.bySemanticsLabel(RegExp('carga: 32,5.kg. Tríceps corda, 1ª carga. ')), findsOne);
+    await g.update('30 → 32,5~kg');
     expect(
       [
         for (final i in [1, 2, 3]) server.weightOf(i),
       ],
       [32.5, 25, 20],
     );
-    expect(g.texts, contains('1ª carga · e nos próximos treinos'));
+    expect(g.shows('Plano atualizado: 32,5 kg. 1ª carga. '), isTrue);
     await g.close();
   });
 
@@ -207,26 +206,27 @@ void main() {
     ]);
     final g = await GymHarness.open(t, server);
     await g.log(8, 30);
-    await g.tap('Começar');
+    await g.tap('Começar série');
     await g.log(8, 27.5);
-    expect(g.texts, contains('só a 2ª carga'));
+    expect(g.shows('2ª carga'), isTrue);
     g.h.online(false);
-    await g.tap('Subir meta para  27,5~kg');
-    expect(g.texts, contains('2ª carga · envia depois'));
+    await g.update('25 → 27,5~kg');
+    expect(g.shows('Plano atualizado: 27,5 kg. 2ª carga. '), isTrue);
+    expect(g.shows('Envia quando houver internet'), isTrue);
     server.beforeWrite = (_, _) => throw WgerHttpException(http.Response('{}', 400));
     g.h.online(true);
     await g.settle();
-    expect(g.texts, contains('Tríceps corda · 2ª carga'));
-    expect(g.texts, contains('Meta de 27,5 kg não foi salva'));
+    expect(g.shows('Tríceps corda, 2ª carga'), isTrue);
+    expect(g.texts, contains('Carga não atualizada: 27,5 kg'));
     await g.close();
   });
 
   testGym('lighter: the arrow and the word go down', (t) async {
     final g = await GymHarness.open(t, _bench());
     await g.log(8, 55);
-    expect(g.texts, contains('Baixar meta para  55 kg'));
-    expect(find.byIcon(Icons.arrow_downward_rounded), findsOneWidget);
-    expect(find.byIcon(Icons.arrow_upward_rounded), findsNothing);
+    expect(g.offers, contains('Atualizar carga: 55 kg'));
+    expect(freyaIcon(Icons.arrow_downward_rounded), findsOneWidget);
+    expect(freyaIcon(Icons.arrow_upward_rounded), findsNothing);
     await g.close();
   });
 
@@ -256,7 +256,7 @@ void main() {
       await expectTouchable(t, reason: 'set');
       await g.log(8, 62.5);
       await expectTouchable(t, reason: 'offer');
-      await g.tap(scale == 1 ? 'Subir meta para  62,5~kg' : '62,5~kg');
+      await g.update('62,5~kg');
       await expectTouchable(t, reason: 'taken');
       final semantics = t.ensureSemantics();
       await t.pump();
@@ -264,7 +264,7 @@ void main() {
       semantics.dispose();
       g.server.beforeWrite = (_, _) => throw WgerHttpException(http.Response('{}', 400));
       await g.undo();
-      expect(g.shows('Não consegui desfazer'), isTrue);
+      expect(g.shows('Não desfez'), isTrue);
       await expectTouchable(t, reason: 'problem');
       await g.close();
     });
@@ -285,7 +285,7 @@ void main() {
       );
       await g.log(8, 60);
       await g.skipRest();
-      final row = find.byIcon(Icons.history_rounded);
+      final row = freyaIcon(Icons.history_rounded);
       await t.dragUntilVisible(row, find.byType(ListView).first, const Offset(0, -100));
       await t.ensureVisible(row);
       await g.settle();
@@ -304,7 +304,8 @@ void main() {
         matching: find.textContaining('8\u00A0×\u00A057,5'),
       );
       expect(t.getSize(old).width, greaterThan(60));
-      expect(find.text('em 28 de novembro de 2025'), findsOneWidget);
+      expect(find.text('28 nov 2025'), findsOneWidget);
+      expect(g.shows('em 28 de novembro de 2025'), isTrue);
       expect(find.text('hoje'), findsNothing);
       await g.close();
     });
@@ -340,10 +341,14 @@ void main() {
   testGym('last set of an exercise: from the next workout', (t) async {
     final g = await GymHarness.open(t, _bench(sets: 1));
     await g.log(8, 62.5);
-    await g.tap('Subir meta para  62,5~kg');
+    await g.update('62,5~kg');
     expect(
       g.texts,
-      containsAllInOrder(['Supino reto', 'Meta  8 × 62,5 kg', 'nos próximos treinos']),
+      containsAllInOrder(['Supino reto', '62,5 kg']),
+    );
+    expect(
+      g.shows('Plano atualizado: 62,5 kg'),
+      isTrue,
     );
     await g.close();
   });
@@ -354,13 +359,13 @@ void main() {
       FakeWger([entryJson(exercise: 5, weight: 60, reps: 8, sets: 2, rest: 90)]),
       restPages: false,
     );
-    expect(g.shows(_use), isFalse);
+    expect(g.offers, isEmpty);
     await g.log(8, 62.5);
-    expect(g.texts, contains('Subir meta para  62,5 kg'));
-    expect(g.texts, contains('Registrar'));
+    expect(g.offers, contains('Atualizar carga: 62,5 kg'));
+    expect(g.shows('Registrar série'), isTrue);
     await g.log(8, 65);
-    expect(g.texts, contains('Subir meta para  65 kg'));
-    expect(g.texts, isNot(contains('Registrar')));
+    expect(g.offers, contains('Atualizar carga: 65 kg'));
+    expect(g.shows('Registrar série'), isFalse);
     await g.close();
   });
 
@@ -368,14 +373,14 @@ void main() {
     final g = await GymHarness.open(t, _bench());
     g.h.online(false);
     await g.log(8, 62.5);
-    await g.tap('Subir meta para  62,5~kg');
-    expect(g.texts, contains('envia depois'));
+    await g.update('62,5~kg');
+    expect(g.shows('Envia quando houver internet'), isTrue);
     expect(g.server.writes, isEmpty);
     g.h.online(true);
     await g.settle();
     expect(g.server.weightOf(1), 62.5);
-    expect(g.shows('envia depois'), isFalse);
-    expect(g.shows('e nos próximos treinos'), isTrue);
+    expect(g.shows('Envia quando houver internet'), isFalse);
+    expect(g.shows('Plano atualizado: 62,5 kg'), isTrue);
     await g.close();
   });
 
@@ -383,13 +388,13 @@ void main() {
     final g = await GymHarness.open(t, _bench());
     await g.log(8, 62.5);
     g.server.beforeWrite = (_, _) => throw WgerHttpException(http.Response('{}', 503));
-    await g.tap('Subir meta para  62,5~kg');
-    expect(g.shows('envia depois'), isTrue);
+    await g.update('62,5~kg');
+    expect(g.shows('Envia quando houver internet'), isTrue);
     g.server.beforeWrite = null;
     await t.pump(const Duration(minutes: 2, seconds: 1));
     await g.settle();
     expect(g.server.weightOf(1), 62.5);
-    expect(g.shows('envia depois'), isFalse);
+    expect(g.shows('Envia quando houver internet'), isFalse);
     await g.close();
   });
 
@@ -401,24 +406,24 @@ void main() {
       tries++;
       throw WgerHttpException(http.Response('{}', 400));
     };
-    await g.tap('Subir meta para  62,5~kg');
+    await g.update('62,5~kg');
     expect(
       g.texts,
-      containsAllInOrder(['Supino reto', 'Meta de 62,5 kg não foi salva']),
+      containsAllInOrder(['Supino reto', 'Carga não atualizada: 62,5 kg']),
     );
     final before = tries;
     await t.pump(const Duration(minutes: 5));
     await g.settle();
     expect(tries, before);
-    await g.tap('Tentar de novo');
+    await g.tap('Reenviar');
     expect(tries, before + 1);
     expect(g.shows('Não deu de novo.'), isTrue);
     await t.pump(const Duration(seconds: 5));
     await g.settle();
     g.server.beforeWrite = null;
-    await g.tap('Tentar de novo');
+    await g.tap('Reenviar');
     expect(g.server.weightOf(1), 62.5);
-    expect(g.shows('não foi salva'), isFalse);
+    expect(g.shows('não atualizada'), isFalse);
     await g.close();
   });
 
@@ -426,9 +431,9 @@ void main() {
     final g = await GymHarness.open(t, _bench());
     await g.log(8, 62.5);
     g.server.beforeWrite = (_, _) => throw WgerHttpException(http.Response('{}', 400));
-    await g.tap('Subir meta para  62,5~kg');
+    await g.update('62,5~kg');
     await g.tap('Desfazer');
-    expect(g.shows('não foi salva'), isFalse);
+    expect(g.shows('não atualizada'), isFalse);
     expect(g.texts, contains('8 × 60 kg'));
     expect(g.server.weightOf(1), 60);
     await g.close();
@@ -439,13 +444,13 @@ void main() {
       final g = await GymHarness.open(t, _bench(), restPages: restPages);
       g.h.online(false);
       await g.log(8, 62.5);
-      await g.tap('Subir meta para  62,5~kg');
+      await g.update('62,5~kg');
       g.server.setValue(1, 'weight_configs', 65);
       g.h.online(true);
       await g.settle();
       expect(
         g.texts,
-        containsAllInOrder(['Supino reto', 'A meta mudou em outro lugar']),
+        containsAllInOrder(['Supino reto', 'A carga mudou em outro lugar']),
       );
       expect(g.server.weightOf(1), 65);
       return g;
@@ -457,11 +462,11 @@ void main() {
       expect(g.server.weightOf(1), 65);
       expect(g.shows('em outro lugar'), isFalse);
       expect(g.texts, contains('8 × 65 kg'));
-      expect(g.shows(_use), isFalse, reason: 'he just answered that');
+      expect(g.offers, isEmpty, reason: 'he just answered that');
       // The next set can be offered again
       await g.skipRest();
       await g.log(8, 67.5);
-      expect(g.texts, contains('Subir meta para  67,5 kg'));
+      expect(g.offers, contains('Atualizar carga: 67,5 kg'));
       await g.close();
     });
 
@@ -471,7 +476,7 @@ void main() {
       final g = await GymHarness.open(t, _bench());
       g.h.online(false);
       await g.log(8, 62.5);
-      await g.tap('Subir meta para  62,5~kg');
+      await g.update('62,5~kg');
       expect(g.texts, contains('8 × 62,5 kg'), reason: 'A seguir has the new target');
       // The plan got a second number, for later weeks
       final loads = g.server.entry(1)['weight_configs'] as List;
@@ -485,12 +490,12 @@ void main() {
       g.h.online(true);
       await g.settle();
       expect(reads, greaterThan(1));
-      expect(g.texts, contains('O plano mudou. Meta de 62,5 kg não foi salva'));
+      expect(g.texts, contains('A rotina mudou. Carga não atualizada: 62,5 kg'));
       expect(g.texts, contains('8 × 60 kg'));
       expect(g.texts, isNot(contains('8 × 62,5 kg')));
       g.server.duringRead = null;
       await g.tap('OK');
-      expect(g.shows('não foi salva'), isFalse);
+      expect(g.shows('não atualizada'), isFalse);
       expect(g.texts, contains('8 × 60 kg'));
       await g.skipRest();
       expect(g.draft.weightTarget, 60);
@@ -502,11 +507,11 @@ void main() {
     ) async {
       final g = await GymHarness.open(t, _bench());
       await g.log(8, 62.5);
-      await g.tap('Subir meta para  62,5~kg');
+      await g.update('62,5~kg');
       expect(g.server.weightOf(1), 62.5);
       g.h.online(false);
       await g.undo();
-      await g.tap('Subir meta para  62,5~kg');
+      await g.update('62,5~kg');
       g.server.setValue(1, 'weight_configs', 70);
       var reads = 0;
       g.server.duringRead = () async {
@@ -516,7 +521,7 @@ void main() {
       };
       g.h.online(true);
       await g.settle();
-      expect(g.texts, contains('A meta mudou em outro lugar'));
+      expect(g.texts, contains('A carga mudou em outro lugar'));
       expect(g.texts, contains('8 × 70 kg'));
       expect(g.shows('62,5 kg'), isFalse);
       expect(find.byTooltip('Desfazer'), findsNothing, reason: 'nothing was saved');
@@ -531,7 +536,7 @@ void main() {
         final g = await GymHarness.open(t, _bench());
         await g.log(8, 62.5);
         g.h.online(false);
-        await g.tap('Subir meta para  62,5~kg');
+        await g.update('62,5~kg');
         gymNow = gymNow.add(const Duration(days: 1));
         final next = [set(9, 62.5, exercise: g.logs.first.exerciseId, session: 's2')];
         final offer = await g.h.offer(next);
@@ -566,7 +571,7 @@ void main() {
     testGym('an undo that met another number: the reload fails, that number shows', (t) async {
       final g = await GymHarness.open(t, _bench());
       await g.log(8, 62.5);
-      await g.tap('Subir meta para  62,5~kg');
+      await g.update('62,5~kg');
       g.h.online(false);
       await g.undo();
       expect(g.texts, contains('8 × 60 kg'));
@@ -589,7 +594,7 @@ void main() {
       final g = await GymHarness.open(t, _bench());
       g.h.online(false);
       await g.log(8, 62.5);
-      await g.tap('Subir meta para  62,5~kg');
+      await g.update('62,5~kg');
       g.server.setValue(1, 'weight_configs', 65);
 
       // Only the check before the write gets an answer, no reload
@@ -619,9 +624,9 @@ void main() {
     testGym('rest screens off: the next set is offered again', (t) async {
       final g = await conflict(t, restPages: false);
       await g.tap('Manter 65~kg');
-      expect(g.shows(_use), isFalse);
+      expect(g.offers, isEmpty);
       await g.log(8, 67.5);
-      expect(g.texts, contains('Subir meta para  67,5 kg'));
+      expect(g.offers, contains('Atualizar carga: 67,5 kg'));
       await g.close();
     });
 
@@ -638,7 +643,7 @@ void main() {
   testGym('a double tap changes the plan once', (t) async {
     final g = await GymHarness.open(t, _bench());
     await g.log(8, 62.5);
-    final button = find.text('Subir meta para  62,5\u00A0kg');
+    final button = find.text('62,5\u00A0kg');
     await t.tap(button);
     await t.tap(button, warnIfMissed: false);
     await g.settle();
@@ -653,8 +658,8 @@ void main() {
       FakeWger([entryJson(exercise: 5, weight: 100, reps: 8, weightUnit: 2, rest: 90)]),
     );
     await g.log(8, 105);
-    expect(g.texts, contains('Subir meta para  105 metric tonnes'));
-    await g.tap('Subir meta para  105~metric tonnes');
+    expect(g.offers, contains('Atualizar carga: 105 metric tonnes'));
+    await g.update('105~metric tonnes');
     expect(g.server.freya(1)!['weight_unit'], 'lb');
     await g.skipRest();
     expect(g.draft.weightUnitId, 2);
@@ -665,24 +670,51 @@ void main() {
     for (final (name, size, scale, first) in [
       ('iPhone', const Size(393, 852), 1.0, false),
       ('small iPhone', const Size(375, 667), 1.0, false),
-      ('large text', const Size(393, 852), 2.0, true),
+      ('large text', const Size(393, 852), 2.0, false),
+      ('small iPhone, large text', const Size(375, 667), 2.0, true),
     ]) {
       testGym(name, (t) async {
         final g = await GymHarness.open(t, _bench(), size: size, textScale: scale);
         await g.log(8, 62.5);
-        // With large text the number is on a line of its own
-        final button = scale == 1
-            ? find.text('Subir meta para  62,5\u00A0kg')
-            : find.text('62,5\u00A0kg');
+        final button = find.text('62,5\u00A0kg');
         expect(button.hitTestable(at: const Alignment(0, 0.9)), findsOneWidget);
         expect(
-          t.getTopLeft(button).dy < t.getTopLeft(find.text('A seguir')).dy,
+          t.getTopLeft(button).dy < t.getTopLeft(spoken(RegExp('^A seguir'))).dy,
           first,
         );
         expect(t.takeException(), isNull);
         await g.close();
       });
     }
+  });
+
+  testGym("the button's name for VoiceOver says how far the change reaches", (t) async {
+    final g = await GymHarness.open(t, _bench());
+    await g.log(8, 62.5);
+    expect(
+      find.bySemanticsLabel(
+        RegExp('Atualizar carga: 62,5.kg. Supino reto. Vale para as próximas séries e treinos.'),
+      ),
+      findsOneWidget,
+    );
+    await g.close();
+  });
+
+  testGym('in English: the words of the button, the undo and a done set', (t) async {
+    final g = await GymHarness.open(t, _bench(), locale: const Locale('en'));
+    final page = g.state.currentPage;
+    await g.log(8, 62.5);
+    expect(g.shows('Update load: 62.5 kg. Supino reto. For the next sets and workouts.'), isTrue);
+    await g.update('62.5~kg');
+    expect(g.shows('Plan updated: 62.5 kg'), isTrue);
+    await t.tap(find.byTooltip('Undo'));
+    await g.settle();
+    expect(g.shows('Update load: 62.5 kg'), isTrue);
+    g.h.container.read(gymStateProvider.notifier).goTo(page);
+    await g.settle();
+    expect(find.text('Edit'), findsOneWidget);
+    expect(g.shows('Save set'), isFalse);
+    await g.close();
   });
 
   testGym('VoiceOver hears the new target and the undo', (t) async {
@@ -705,9 +737,9 @@ void main() {
     final g = await GymHarness.open(t, _bench());
     await g.log(8, 62.5);
     said.clear();
-    await g.tap('Subir meta para  62,5~kg');
+    await g.update('62,5~kg');
     await g.undo();
-    expect(said, ['Nova meta: 62,5 kg', 'Desfeito']);
+    expect(said, ['62,5 kg', 'Desfeito']);
     await g.close();
   });
 
@@ -723,7 +755,7 @@ void main() {
     await g.settle();
     await g.log(8, 62.5);
     expect(g.shows('A seguir'), isTrue);
-    expect(g.shows(_use), isFalse);
+    expect(g.offers, isEmpty);
     expect(g.server.writes, isEmpty);
     await g.close();
   });
@@ -740,7 +772,7 @@ void main() {
     expect(g.draft.exerciseId, 7);
     await g.log(12, 30);
     expect(g.logs.last.exerciseId, 7);
-    expect(g.shows(_use), isFalse);
+    expect(g.offers, isEmpty);
     expect(g.server.writes, isEmpty);
     await g.close();
   });
@@ -762,7 +794,7 @@ void main() {
     await g.log(8, 70);
     expect(g.logs, hasLength(2));
     expect(g.logs.last.slotEntryId, 1, reason: "it borrows the entry's id");
-    expect(g.shows(_use), isFalse);
+    expect(g.offers, isEmpty);
     expect([for (final l in freyaSetsToday(g.state, 5, g.logs)) l.weight], [60]);
     await g.close();
   });
@@ -775,9 +807,9 @@ void main() {
     final g = await GymHarness.open(t, server, restPages: false);
     await g.log(8, 42.5);
     expect(g.texts, contains('Remada baixa'));
-    expect(g.shows(_use), isFalse);
+    expect(g.offers, isEmpty);
     await g.log(10, 40);
-    expect(g.texts, contains('Subir meta para  42,5 kg'));
+    expect(g.offers, contains('Atualizar carga: 42,5 kg'));
     await g.close();
   });
 
@@ -785,11 +817,11 @@ void main() {
     final g = await GymHarness.open(t, _bench());
     await g.log(8, 62.5);
     g.server.beforeWrite = (_, _) => throw WgerHttpException(http.Response('{}', 400));
-    await g.tap('Subir meta para  62,5~kg');
-    expect(g.shows('não foi salva'), isTrue);
+    await g.update('62,5~kg');
+    expect(g.shows('não atualizada'), isTrue);
     await g.skipRest();
-    expect(g.texts, contains('Registrar'));
-    expect(g.shows('não foi salva'), isFalse);
+    expect(g.shows('Registrar série'), isTrue);
+    expect(g.shows('não atualizada'), isFalse);
     await g.close();
   });
 
@@ -797,11 +829,11 @@ void main() {
     final g = await GymHarness.open(t, _bench());
     await g.log(8, 62.5);
     g.server.beforeWrite = (_, _) => throw WgerHttpException(http.Response('{}', 503));
-    await g.tap('Subir meta para  62,5~kg');
-    expect(g.shows('envia depois'), isTrue);
+    await g.update('62,5~kg');
+    expect(g.shows('Envia quando houver internet'), isTrue);
     g.h.online(false);
     await g.settle();
-    expect(g.shows('envia depois'), isTrue);
+    expect(g.shows('Envia quando houver internet'), isTrue);
     await g.close();
   });
 
@@ -832,7 +864,7 @@ void main() {
       // Nothing is loaded on the way back
       g.h.online(false);
     });
-    expect(g.texts, contains('Meta  8 × 65 kg'));
+    expect(g.texts, contains('8 × 65 kg'));
     expect(g.draft.weightTarget, 65);
     await g.close();
   });
@@ -850,7 +882,7 @@ void main() {
 
     weeks(60);
     await g.log(8, 62.5);
-    await g.tap('Subir meta para  62,5~kg');
+    await g.update('62,5~kg');
     weeks(62.5);
     await g.close();
   });
@@ -882,7 +914,7 @@ void main() {
             g.state.pages.expand((p) => p.slotPages).firstWhere((p) => p.key == next.key).pageIndex,
           );
       await g.settle();
-      expect(g.shows(_use), isFalse);
+      expect(g.offers, isEmpty);
       await g.close();
     });
   }
@@ -891,11 +923,11 @@ void main() {
     Future<GymHarness> refused(WidgetTester t) async {
       final g = await GymHarness.open(t, _bench());
       await g.log(8, 62.5);
-      await g.tap('Subir meta para  62,5~kg');
+      await g.update('62,5~kg');
       g.server.beforeWrite = (_, _) => throw WgerHttpException(http.Response('{}', 403));
       await g.undo();
-      expect(g.shows('Não consegui desfazer'), isTrue);
-      expect(g.shows(_use), isFalse, reason: 'no new change behind a refused one');
+      expect(g.shows('Não desfez'), isTrue);
+      expect(g.offers, isEmpty, reason: 'no new change behind a refused one');
       return g;
     }
 
@@ -903,8 +935,8 @@ void main() {
       final g = await refused(t);
       g.server.beforeWrite = null;
       await g.tap('Manter 62,5~kg');
-      expect(g.shows('Não consegui desfazer'), isFalse);
-      expect(g.shows(_use), isFalse);
+      expect(g.shows('Não desfez'), isFalse);
+      expect(g.offers, isEmpty);
       expect(g.texts, contains('8 × 62,5 kg'));
       expect(g.server.weightOf(1), 62.5);
       await g.skipRest();
@@ -915,9 +947,9 @@ void main() {
     testGym('his retry puts the old target back', (t) async {
       final g = await refused(t);
       g.server.beforeWrite = null;
-      await g.tap('Tentar de novo');
+      await g.tap('Reenviar');
       expect(g.server.weightOf(1), 60);
-      expect(g.shows('Não consegui desfazer'), isFalse);
+      expect(g.shows('Não desfez'), isFalse);
       await g.close();
     });
   });
@@ -925,7 +957,7 @@ void main() {
   testGym('a slower double tap low on the button does not undo it at once', (t) async {
     final g = await GymHarness.open(t, _bench());
     await g.log(8, 62.5);
-    final at = t.getCenter(find.text('Subir meta para  62,5\u00A0kg')) + const Offset(0, 18);
+    final at = t.getCenter(find.text('62,5\u00A0kg')) + const Offset(0, 18);
     await t.tapAt(at);
     for (var i = 0; i < 4; i++) {
       await t.pump(const Duration(milliseconds: 50));
@@ -933,7 +965,7 @@ void main() {
     await t.tap(find.byTooltip('Desfazer'));
     await g.settle();
     expect(g.server.weightOf(1), 62.5);
-    expect(g.texts, contains('Meta  8 × 62,5 kg'));
+    expect(g.shows('Plano atualizado: 62,5 kg. Vale para as próximas séries e treinos.'), isTrue);
     await g.undo();
     expect(g.server.weightOf(1), 60);
     await g.close();
@@ -944,8 +976,8 @@ void main() {
       final g = await GymHarness.open(t, _bench(), size: size);
       g.h.container.read(gymLogProvider.notifier).setWeight(62.5);
       await t.pump();
-      await t.tap(find.text('Registrar'));
-      final button = find.text('Subir meta para  62,5\u00A0kg');
+      await t.tap(spoken('Registrar série'));
+      final button = find.text('62,5\u00A0kg');
       final seen = <double>{};
       for (var i = 0; i < 60; i++) {
         await t.pump(const Duration(milliseconds: 16));
@@ -966,12 +998,12 @@ void main() {
     await g.log(9, 60);
     await g.skipRest();
     await g.log(11, 60);
-    expect(g.texts, contains('Subir meta para  9 rep.'));
-    expect(g.texts, contains('menor série de hoje'));
+    expect(g.offers, contains('Atualizar reps: 9'));
+    expect(g.shows('Menor série de hoje.'), isTrue);
     await g.skipRest();
     await g.log(8, 63);
-    expect(g.texts, contains('de 2,5 em 2,5 kg'));
-    expect(find.bySemanticsLabel(RegExp(r'Agora é .*\. de 2,5 em 2,5.kg\.$')), findsOne);
+    expect(g.shows('De 2,5 em 2,5 kg.'), isTrue);
+    expect(find.bySemanticsLabel(RegExp(r'Agora é .*\. De 2,5 em 2,5.kg\.$')), findsOne);
     await g.close();
   });
 
@@ -982,8 +1014,8 @@ void main() {
     );
     await g.log(10, 62.5);
     expect(find.bySemanticsLabel(RegExp('Agora é 8–12.×.60.kg')), findsOne);
-    await g.tap('Subir meta para  62,5~kg');
-    expect(g.texts, contains('Meta  8–12 × 62,5 kg'));
+    await g.update('62,5~kg');
+    expect(g.shows('Plano atualizado: 62,5 kg. Vale para as próximas séries e treinos.'), isTrue);
     expect(g.server.repsOf(1), 8);
     await g.close();
   });
@@ -1013,7 +1045,7 @@ void main() {
       final page = g.state.pages.expand((p) => p.slotPages).firstWhere((p) => p.key == key);
       gym.setCurrentPage(page.pageIndex);
       await g.settle();
-      await g.tap('Série');
+      await g.tap('Adicionar série');
       await g.log(more, 60);
       expect(g.logs, hasLength(reps.length + 1));
       return g;
@@ -1021,13 +1053,13 @@ void main() {
 
     testGym('the lowest of the day counts', (t) async {
       final g = await again(t, [8], 11);
-      expect(g.shows(_use), isFalse);
+      expect(g.offers, isEmpty);
       await g.close();
     });
 
     testGym('after the last planned set, the best planned number of them', (t) async {
       final g = await again(t, [10, 10, 10], 6);
-      expect(g.texts, contains('Subir meta para  10 rep.'));
+      expect(g.offers, contains('Atualizar reps: 10'));
       await g.close();
     });
   });
@@ -1036,12 +1068,12 @@ void main() {
     final g = await GymHarness.open(t, _bench());
     await g.log(8, 62.5);
     g.server.beforeWrite = (_, _) => throw WgerHttpException(http.Response('{}', 400));
-    await g.tap('Subir meta para  62,5~kg');
+    await g.update('62,5~kg');
     await g.tap('Desfazer');
     g.server.beforeWrite = null;
     await g.skipRest();
     await g.log(8, 65);
-    await g.tap('Subir meta para  65~kg');
+    await g.update('65~kg');
     expect(g.server.weightOf(1), 65);
     await g.close();
   });
@@ -1054,7 +1086,7 @@ void main() {
     await g.log(9, null);
     await g.skipRest();
     await g.log(11, null);
-    expect(g.texts, contains('menor série de hoje'));
+    expect(g.shows('Menor série de hoje.'), isTrue);
     await g.close();
   });
 }
