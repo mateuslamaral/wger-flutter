@@ -33,6 +33,7 @@ import 'package:wger/features/routines/widgets/gym_mode/elapsed_time.dart';
 import 'package:wger/features/routines/widgets/gym_mode/workout_menu.dart';
 import 'package:wger/lamaral/gym_ui/strings.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
+import 'package:wger/lamaral/gym_ui/toast.dart';
 
 import 'freya_end_page.dart';
 import 'freya_log_page.dart';
@@ -239,12 +240,12 @@ class FreyaGymFrame extends StatelessWidget {
                 children: [
                   if (low) header,
                   ...children,
-                  if (low && !pinButtons) buttons,
+                  if (low && !pinButtons) FreyaToastFloor(child: buttons),
                 ],
               ),
             ),
           ),
-          if (!low || pinButtons) buttons,
+          if (!low || pinButtons) FreyaToastFloor(child: buttons),
         ],
       );
     },

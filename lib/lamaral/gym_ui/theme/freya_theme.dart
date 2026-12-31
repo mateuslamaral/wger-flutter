@@ -478,6 +478,8 @@ ThemeData _build(Brightness brightness) {
     snackBarTheme: SnackBarThemeData(
       backgroundColor: dark ? c.fill : const Color(0xFF1F1719),
       contentTextStyle: text.bodyMedium!.copyWith(color: Colors.white),
+      // A toast is dark in light mode too
+      actionTextColor: _crimsonBright,
       behavior: SnackBarBehavior.floating,
       shape: const RoundedRectangleBorder(borderRadius: r12),
     ),

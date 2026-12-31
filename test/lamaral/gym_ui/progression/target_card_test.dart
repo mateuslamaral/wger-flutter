@@ -433,6 +433,7 @@ void main() {
     await g.tap('Reenviar');
     expect(tries, before + 1);
     expect(g.shows('Não deu de novo.'), isTrue);
+    expect(find.byIcon(Icons.warning_rounded), findsOneWidget);
     await t.pump(const Duration(seconds: 5));
     await g.settle();
     g.server.beforeWrite = null;
