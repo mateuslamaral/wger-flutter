@@ -14,6 +14,7 @@
 		0EDAA3372F88854CC52C9496 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2E4FB56FA3B1B73E318543F /* Session.swift */; };
 		2A4B8554BFD3786853FD6A0A /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = D063BA4010E37C64C6E9A0DC /* Theme.swift */; };
 		2A682761EADEB267C250C653 /* ComplicationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87CFA3E87D75E02BD64E4EBC /* ComplicationViews.swift */; };
+		3124507119692D8A194AD5FA /* FollowViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B74F2C5F5CE5A21253C55350 /* FollowViews.swift */; };
 		3B014FD428DE5346915F20D1 /* Queue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CF7CFEFD5B09EFB4893D6C7 /* Queue.swift */; };
 		3DCABF029F3D6256491E7E6B /* EndViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F7386A3724492119EF7F402 /* EndViews.swift */; };
 		40C23DA39A69661EB1ED07E9 /* Localizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D780FA73CA2A4DE44E472A1 /* Localizer.swift */; };
@@ -36,9 +37,11 @@
 		7D95B17EE123D717B3C05A88 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E7603F3170AF71955281EBD /* HomeView.swift */; };
 		84C13DA201180D0A3D7978BF /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = D063BA4010E37C64C6E9A0DC /* Theme.swift */; };
 		8800FF9E5B96B7B5729F8387 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 865BEFF601FA1EFA0067D9E5 /* AppModel.swift */; };
+		8840F3BC36EB5AFC03F43F26 /* Follow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72216A58210B39F3ADA5D097 /* Follow.swift */; };
 		8EB4104FCFBD858CB21B675C /* FreyaWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92F1165DE47A693B1E765069 /* FreyaWatchApp.swift */; };
 		918EC7E381C03250A0DC6413 /* SetFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEA77C3C0FE490034F5C5F26 /* SetFormat.swift */; };
 		9EB245C50F4DB5B3DA228C79 /* copy_basic.json in Resources */ = {isa = PBXBuildFile; fileRef = 0C02CC9E534280EC98E8FDE9 /* copy_basic.json */; };
+		9F77680778D91629BC9DF3C3 /* Follow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72216A58210B39F3ADA5D097 /* Follow.swift */; };
 		A9C7BA57952AA4E3C0D79283 /* Link.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA9437A1511ACFD4B7DB5EED /* Link.swift */; };
 		AE72BC3BB77AB01E082751BF /* Connectivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = C21EF5609F49331176D1C0CA /* Connectivity.swift */; };
 		B5B0CB4256B73994947E71DC /* FreyaWatchWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 257B75FD581D9A3F2199E751 /* FreyaWatchWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -88,6 +91,7 @@
 		5F22D1BE78C8B0C2B22A59EB /* Workout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Workout.swift; sourceTree = "<group>"; };
 		6D48837454177155E36F38A1 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
 		6EB12CAEA03AC5C5FC900061 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		72216A58210B39F3ADA5D097 /* Follow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Follow.swift; sourceTree = "<group>"; };
 		7F7386A3724492119EF7F402 /* EndViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EndViews.swift; sourceTree = "<group>"; };
 		81CDEC85409B19DB28DDAC7C /* AdjustView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdjustView.swift; sourceTree = "<group>"; };
 		81EF612CE0827E75E0C65EA9 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
@@ -97,6 +101,7 @@
 		8D780FA73CA2A4DE44E472A1 /* Localizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Localizer.swift; sourceTree = "<group>"; };
 		92F1165DE47A693B1E765069 /* FreyaWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FreyaWatchApp.swift; sourceTree = "<group>"; };
 		B3C37287DE34FCE03B67BABD /* FreyaWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FreyaWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B74F2C5F5CE5A21253C55350 /* FollowViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FollowViews.swift; sourceTree = "<group>"; };
 		BEA77C3C0FE490034F5C5F26 /* SetFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetFormat.swift; sourceTree = "<group>"; };
 		C21EF5609F49331176D1C0CA /* Connectivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Connectivity.swift; sourceTree = "<group>"; };
 		C92F58AABCEF1A54610B7632 /* FreyaWatchWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FreyaWatchWidgets.swift; sourceTree = "<group>"; };
@@ -153,6 +158,7 @@
 				C21EF5609F49331176D1C0CA /* Connectivity.swift */,
 				8789768742C7D2B56852E635 /* Debug.swift */,
 				7F7386A3724492119EF7F402 /* EndViews.swift */,
+				B74F2C5F5CE5A21253C55350 /* FollowViews.swift */,
 				E7005F664F28A70F64C8D091 /* FreyaWatch.entitlements */,
 				92F1165DE47A693B1E765069 /* FreyaWatchApp.swift */,
 				2E7603F3170AF71955281EBD /* HomeView.swift */,
@@ -171,6 +177,7 @@
 			isa = PBXGroup;
 			children = (
 				F8EE0BD23B88331F2B8B4464 /* Complication.swift */,
+				72216A58210B39F3ADA5D097 /* Follow.swift */,
 				DBE66F971D5B0AD7EC789967 /* Home.swift */,
 				FA9437A1511ACFD4B7DB5EED /* Link.swift */,
 				8D780FA73CA2A4DE44E472A1 /* Localizer.swift */,
@@ -339,6 +346,8 @@
 				AE72BC3BB77AB01E082751BF /* Connectivity.swift in Sources */,
 				EF6F0CCFB5FE9BD2D982C108 /* Debug.swift in Sources */,
 				3DCABF029F3D6256491E7E6B /* EndViews.swift in Sources */,
+				8840F3BC36EB5AFC03F43F26 /* Follow.swift in Sources */,
+				3124507119692D8A194AD5FA /* FollowViews.swift in Sources */,
 				8EB4104FCFBD858CB21B675C /* FreyaWatchApp.swift in Sources */,
 				45E06039B33DD0A92685DAE7 /* Home.swift in Sources */,
 				7D95B17EE123D717B3C05A88 /* HomeView.swift in Sources */,
@@ -361,6 +370,7 @@
 			files = (
 				BFD698A0CB2BB73330C9553A /* Complication.swift in Sources */,
 				51132ED73BE4CD573780E791 /* ComplicationViews.swift in Sources */,
+				9F77680778D91629BC9DF3C3 /* Follow.swift in Sources */,
 				0630F67229EB79E04238FA93 /* FreyaWatchWidgets.swift in Sources */,
 				71C2643794D82D3D64BF8444 /* Home.swift in Sources */,
 				56B78F8201C1846F99BFF52A /* Link.swift in Sources */,

@@ -1,0 +1,536 @@
+// sources: test/lamaral/watch/swift/harness.swift tool/lamaral/watch/FreyaWatchCore/Protocol.swift tool/lamaral/watch/FreyaWatchCore/Link.swift tool/lamaral/watch/FreyaWatchCore/Localizer.swift tool/lamaral/watch/FreyaWatchCore/SetFormat.swift tool/lamaral/watch/FreyaWatchCore/Session.swift tool/lamaral/watch/FreyaWatchCore/Queue.swift tool/lamaral/watch/FreyaWatchCore/Home.swift tool/lamaral/watch/FreyaWatchCore/Complication.swift tool/lamaral/watch/FreyaWatchCore/Follow.swift
+// Freya watch: follow mode (step 4, tool/lamaral/watch/FOLLOW-PLAN.md revision 4) on the copy_basic day 11.
+// Pages: 101:1 (60 s) · 102:1–3 (90 s) · 103/104 superset · 105:1 · 106:1 · 107:1 · 108:1.
+import Foundation
+
+let owner = "7@3f2a9c1e"
+let sidA = "0193f1a2-7b00-7c3d-8e4f-00000000000a"
+let sidB = "0193f1a2-7b00-7c3d-8e4f-00000000000b"
+let t0 = iso("2026-12-30T10:00:00.000Z")
+func ms(_ d: Date) -> Int64 { RestClock.millis(d) }
+func at(_ seconds: TimeInterval) -> Date { t0.addingTimeInterval(seconds) }
+
+func live(_ sid: String = sidA, sentAt: Date = t0, setKey: String? = "101:1", done: [String] = [], lastSeq: Int = 0,
+          rest: LinkRest? = nil, dayId: Int = 11, owner o: String = owner, phase: LinkPhase = .active,
+          exercise: String? = "Supino reto", start: Date = at(-600), draft: LinkValues? = nil) -> LinkLive {
+  LinkLive(owner: o, sessionId: sid, routineId: 3, dayId: dayId, iteration: 1, setKey: setKey, draft: draft, canLog: true,
+           rest: rest, paused: false, phase: phase, done: done, lastSeq: lastSeq, workoutStart: ms(start),
+           sentAt: ms(sentAt), exercise: exercise)
+}
+
+let copy = basicCopy()
+
+/// A follow that began from a led start with `l`.
+func following(_ l: LinkLive = live(), now: Date = t0) -> FollowData {
+  var f = FollowData()
+  _ = f.ledStart(now: now)
+  let e = f.receive(l, copy: copy, now: now)
+  check(e == .began(healthStart: Date(timeIntervalSince1970: TimeInterval(l.workoutStart) / 1000)), "began", "\(e)")
+  return f
+}
+
+func decodedCommand(_ json: String) -> NSDictionary { jsonObject(json) }
+
+@main
+struct FollowTests {
+  static func main() {
+    run("a led start starts HealthKit and waits; a second start brings it forward; the wait has a limit") {
+      var f = FollowData()
+      check(f.ledStart(now: t0) == .startHealthKit(askStatus: false), "first led start")
+      check(f.isFollowing, "counts as following for start requests")
+      check(f.ledStart(now: at(5)) == .bringForward, "a repeated start")
+      check(f.waitScreen(now: at(10)) == .waiting, "waiting")
+      check(f.waitScreen(now: at(30)) == .offerAlone, "Treinar só no relógio offered from 30 s")
+      check(f.waitScreen(now: at(179)) == .offerAlone, "still offered")
+      check(f.waitScreen(now: at(180)) == .giveUp, "3 min: give up")
+      f.stopWaiting()
+      check(f.waitScreen(now: at(10)) == nil && !f.isFollowing, "stopped waiting")
+    }
+
+    run("the Action button, Hoje and a repeated start bring a followed workout forward") {
+      let f = following()
+      check(StartRequest.decide(session: nil, home: .firstUse, following: f.isFollowing) == .bringForward, "following")
+      check(StartRequest.decide(session: nil, home: .firstUse, following: false) == .openHoje, "not following: as today")
+    }
+
+    run("a live's age is judged by sentAt, never by arrival: 2 min for a led start, 20 min for Acompanhar") {
+      var f = FollowData()
+      _ = f.ledStart(now: t0)
+      check(f.receive(live(sentAt: at(-121)), copy: copy, now: t0) == .ignored, "a led start skips a 2 min old live")
+      check(f.current == nil, "nothing followed")
+      check(f.receive(live(sentAt: at(-119)), copy: copy, now: t0) != .ignored, "a fresh one starts it")
+      let g = FollowData()
+      check(g.acompanharOffer(live(sentAt: at(-19 * 60)), copyOwner: owner, now: t0, sessionRunning: false), "19 min")
+      check(!g.acompanharOffer(live(sentAt: at(-21 * 60)), copyOwner: owner, now: t0, sessionRunning: false), "21 min")
+      check(!g.acompanharOffer(live(sentAt: t0), copyOwner: owner, now: t0, sessionRunning: true), "a workout runs here")
+      check(!g.acompanharOffer(live(sentAt: t0, owner: "8@3f2a9c1e"), copyOwner: owner, now: t0, sessionRunning: false),
+            "another account")
+      check(!g.acompanharOffer(live(sentAt: t0, phase: .ended), copyOwner: owner, now: t0, sessionRunning: false), "ended")
+    }
+
+    run("a led start while a workout is ending waits its turn and never saves twice") {
+      var f = following(live(done: ["101:1"]))
+      check(f.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(60)), now: at(61)) == .finish(save: true, endedAt: at(60)),
+            "the end")
+      check(f.ledStart(now: at(62)) == .waitTurn, "the next start waits")
+      check(f.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(60)), now: at(63)) == .ignored, "a second end")
+      check(f.endHere(save: true, endedAt: at(64)) == .ignored, "a timeout while ending")
+      var w = f
+      check(w.wipe(WipePlan(.routine), now: at(65)) == .ignored && w.pendingEnd?.save == true, "a wipe while ending")
+      check(!w.ledStartPending, "a wipe drops the waiting start (the account signed out)")
+      check(!f.finished(ok: false), "a failed save: no start yet")
+      check(f.pendingEnd?.save == true, "still ending after a failure")
+      check(f.finished(ok: true), "saved: the waiting start runs now")
+      check(f.current == nil && !f.ledStartPending, "cleared")
+    }
+
+    run("live acceptance: newer sentAt and a lastSeq covering this watch's commands") {
+      var f = following(live(sentAt: at(0)))
+      let (_, _) = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(10), outstanding: [])!
+      let accepted = f.current!
+      check(f.receive(live(sentAt: at(0), setKey: "102:1"), copy: copy, now: at(20)) == .stale, "not newer")
+      check(f.current!.view.index == accepted.view.index, "a stale live moves nothing")
+      check(f.current!.lastContact == at(0), "an old live is old contact, not contact now")
+      guard case .behind(let resend) = f.receive(live(sentAt: at(15), setKey: "101:1", lastSeq: 0), copy: copy, now: at(21))
+      else { return check(false, "behind") }
+      check(resend.map(\.seq) == [1], "the uncovered command is sent again")
+      check(f.current!.lastContact == at(15), "timers moved, to when the phone built it")
+      check(f.outbox.count == 1, "still waiting")
+      let e = f.receive(live(sentAt: at(16), setKey: "102:1", done: ["101:1"], lastSeq: 1), copy: copy, now: at(22))
+      guard case .accepted = e else { return check(false, "accepted", "\(e)") }
+      check(f.outbox.isEmpty, "covered")
+      check(f.current!.view.page.key == "102:1", "the phone's set")
+    }
+
+    run("seq continues from the phone's count, the watch's own and what is still in flight") {
+      var f = following(live(lastSeq: 7))
+      check(f.nextSeq(outstanding: []) == 8, "a watch without state continues from the phone's lastSeq")
+      check(f.nextSeq(outstanding: [9]) == 10, "never reuses a seq still in flight")
+      let (json, _) = try f.log(SetValues(reps: 8, weight: 60, rir: nil), now: at(5), outstanding: [])!
+      check(decodedCommand(json)["seq"] as? Int == 8 && f.current!.highestSent == 8, "seq 8 sent")
+      check(f.nextSeq(outstanding: []) == 9, "then 9")
+    }
+
+    run("a log is a command with its owner, session, seq, set and time; nothing else is queued") {
+      var f = following()
+      let (json, tap) = try f.log(SetValues(reps: 10, weight: 60, rir: 2), now: at(5), outstanding: [])!
+      let c = decodedCommand(json)
+      check(c["kind"] as? String == "cmd" && c["op"] as? String == "log", "a cmd log")
+      check(c["owner"] as? String == owner && c["sessionId"] as? String == sidA, "owner and session")
+      check(c["setKey"] as? String == "101:1" && (c["at"] as? NSNumber)?.int64Value == ms(at(5)), "set and time")
+      check((try? Inbound.parse(json)) == nil, "never an importer event")
+      check(tap == .restStart, "101:1 rests 60 s")
+      check(f.outbox.count == 1 && f.unsentCount == 1, "waiting, counted as unsent")
+      check(f.current!.anySet, "a set in this Health workout")
+    }
+
+    run("no set key on the phone: the log button hides") {
+      var f = following(live(setKey: nil))
+      check(!f.canLog, "no set key")
+      check(try f.log(SetValues(reps: 1, weight: nil, rir: nil), now: at(1), outstanding: []) == nil, "nothing logged")
+      _ = f.receive(live(sentAt: at(2), setKey: "102:1"), copy: copy, now: at(2))
+      check(f.canLog, "a set key again")
+    }
+
+    run("a swipe has no seq, goes only while reachable and is never queued") {
+      var f = following()
+      check(try f.select(index: 1, now: at(1), reachable: false) == nil, "away: not sent")
+      check(f.current!.view.page.key == "102:1", "shown here")
+      let json = try f.select(index: 2, now: at(2), reachable: true)!
+      let c = decodedCommand(json)
+      check(c["op"] as? String == "select" && c["seq"] is NSNull && c["owner"] as? String == owner, "no seq")
+      check(f.outbox.isEmpty && f.current!.highestSent == 0, "never queued, no seq used")
+    }
+
+    run("waiting commands outlive the end, Encerrar, a session switch and a wipe that isn't full") {
+      var f = following()
+      _ = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(5), outstanding: [])
+      _ = f.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(60)), now: at(61))
+      _ = f.finished(ok: true)
+      check(f.outbox.count == 1, "the end keeps it")
+      var g = following()
+      _ = try g.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(5), outstanding: [])
+      _ = try g.encerrar(now: at(6), outstanding: [])
+      check(g.outbox.count == 2, "Encerrar keeps it, with its end after it")
+      _ = g.wipe(WipePlan(.routine), now: at(7))
+      check(g.outbox.count == 2, "an expired login's wipe keeps them")
+      var h = following()
+      _ = try h.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(5), outstanding: [])
+      _ = h.receive(live(sidB, sentAt: at(6)), copy: copy, now: at(6))
+      check(h.outbox.count == 1, "a switch keeps it")
+      _ = h.wipe(WipePlan(.all), now: at(8))
+      check(h.outbox.isEmpty, "a full wipe deletes it")
+    }
+
+    run("a Desligar relógio wipe that showed fewer sets than wait keeps them, counted with the queue") {
+      var f = following()
+      _ = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(5), outstanding: [])
+      var data = WatchData()
+      data.copy = copy
+      var q = EventQueue()
+      guard case .wiped(let plan) = data.receive(.wipe(WipeCommand(scope: .all, unsent: 0)), queue: &q,
+                                                 sessionRunning: false, waitingCommands: f.unsentCount)
+      else { return check(false, "wiped") }
+      check(!plan.deleteQueue, "it showed 0, one waits: kept")
+      _ = f.wipe(plan, now: at(6))
+      check(f.outbox.count == 1, "the command stays")
+      var g = following()
+      _ = try g.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(5), outstanding: [])
+      var d2 = WatchData()
+      guard case .wiped(let p2) = d2.receive(.wipe(WipeCommand(scope: .all, unsent: 1)), queue: &q,
+                                             sessionRunning: false, waitingCommands: g.unsentCount)
+      else { return check(false, "wiped 2") }
+      check(p2.deleteQueue, "it showed all: deleted")
+    }
+
+    run("a closed session's command clears when its transfer finishes; an open one's waits for a live") {
+      var f = following()
+      let (json, _) = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(5), outstanding: [])!
+      f.transferFinished(json: json, ok: true)
+      check(f.outbox.count == 1, "open session: kept until a live covers it")
+      _ = f.end(LinkEnd(sessionId: sidA, save: false, endedAt: at(9)), now: at(9))
+      _ = f.finished(ok: true)
+      check(f.outbox.isEmpty, "delivered before the close: cleared at the close")
+      var g = following()
+      let (j2, _) = try g.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(5), outstanding: [])!
+      _ = try g.encerrar(now: at(6), outstanding: [])
+      g.transferFinished(json: j2, ok: false)
+      check(g.outbox.count == 2, "a failed transfer keeps it")
+      g.transferFinished(json: j2, ok: true)
+      check(g.outbox.count == 1 && g.outbox[0].isEnd && g.unsentCount == 1, "finished: cleared, the unsent count drops")
+    }
+
+    run("waiting commands are queued again after 24 h unless WatchConnectivity still holds them") {
+      var f = following()
+      let (json, _) = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(0), outstanding: [])!
+      check(f.dueForResend(now: at(3600), outstanding: []).isEmpty, "not yet")
+      check(f.dueForResend(now: at(86_400), outstanding: [json]).isEmpty, "still in flight")
+      check(f.dueForResend(now: at(86_400), outstanding: []) == [json], "queued again")
+      check(f.dueForResend(now: at(86_401), outstanding: []).isEmpty, "once per 24 h")
+    }
+
+    run("only a new session id splits the Health workout; a new day under the same id doesn't") {
+      var f = following()
+      let oldStart = f.current!.healthStart
+      _ = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(30), outstanding: [])
+      let e = f.receive(live(sidB, sentAt: at(40), start: at(35)), copy: copy, now: at(41))
+      check(e == .switched(saveOld: true, oldStart: oldStart, oldEnd: at(30), healthStart: at(35)),
+            "a set logged: the old part is saved, from its own start", "\(e)")
+      check(f.partSaving == FollowHeldPart(start: oldStart, endedAt: at(30), nextStart: at(35)),
+            "the part being saved is recorded")
+      check(f.current!.sessionId == sidB && f.current!.highestSent == 0, "follows the new id, seq from its count")
+      var g = following()
+      let gStart = g.current!.healthStart
+      let e2 = g.receive(live(sidB, sentAt: at(40), start: at(35)), copy: copy, now: at(41))
+      check(e2 == .switched(saveOld: false, oldStart: gStart, oldEnd: at(0), healthStart: at(35)), "no set: discarded",
+            "\(e2)")
+      var h = following()
+      let e3 = h.receive(live(sentAt: at(50), setKey: nil, dayId: 12), copy: copy, now: at(51))
+      guard case .accepted = e3 else { return check(false, "same id, another day", "\(e3)") }
+      check(h.current!.dayId == 12 && h.current!.sessionId == sidA, "the display follows the day, same workout")
+    }
+
+    run("the phone's end: the followed id only, once; a failure keeps it pending") {
+      var f = following()
+      check(f.end(LinkEnd(sessionId: sidB, save: true, endedAt: at(9)), now: at(9)) == .ignored, "another id")
+      check(f.current?.isActive == true, "still following")
+      check(f.end(LinkEnd(sessionId: sidA, save: false, endedAt: at(10)), now: at(10)) == .finish(save: false, endedAt: at(10)),
+            "discard")
+      check(f.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(11)), now: at(11)) == .ignored,
+            "a second end while one is saving: never a second save")
+      check(!f.finished(ok: false) && f.pendingEnd?.save == false, "kept after a failure")
+      _ = f.finished(ok: true)
+      check(f.current == nil, "cleared after it succeeded")
+      check(f.receive(live(sentAt: at(20)), copy: copy, now: at(20)) == .ignored, "a later live of an ended session")
+    }
+
+    run("timers: 20 min asks the phone, no answer shows the prompt, 60 min saves at the later of contact and use") {
+      var f = following()
+      check(f.timeout(now: at(19 * 60), reachable: true) == FollowTimeout.none, "19 min")
+      check(f.timeout(now: at(20 * 60), reachable: true) == .askStatus, "20 min, reachable")
+      f.askedStatus(now: at(20 * 60))
+      check(f.timeout(now: at(20 * 60 + 5), reachable: true) == FollowTimeout.none, "waiting for the answer")
+      f.statusUnanswered()
+      check(f.timeout(now: at(20 * 60 + 6), reachable: true) == .prompt, "no answer: the prompt")
+      var g = following()
+      check(g.timeout(now: at(20 * 60), reachable: false) == .prompt, "not reachable: the prompt")
+      g.use(now: at(30 * 60))
+      check(g.timeout(now: at(45 * 60), reachable: false) == FollowTimeout.none, "a tap restarts the timers")
+      check(g.timeout(now: at(90 * 60), reachable: false) == .autoSave(endedAt: at(30 * 60)),
+            "60 min after the last use: saved, ending at it")
+      var h = following()
+      _ = h.receive(live(sentAt: at(40 * 60)), copy: copy, now: at(40 * 60))
+      check(h.timeout(now: at(59 * 60), reachable: false) == FollowTimeout.none, "any live restarts them")
+      check(h.endHere(save: true, endedAt: h.current!.endTime) == .finish(save: true, endedAt: at(40 * 60)), "end time")
+    }
+
+    run("Encerrar ends both: asked only with sets left; its end after every waiting set; no rejoin while it waits") {
+      var f = following(live(done: ["101:1"]))
+      check(f.encerrarAsks, "sets left: Encerrar agora?")
+      _ = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(50), outstanding: [])
+      let plan = try f.encerrar(now: at(100), outstanding: [4])!
+      check(plan.stopWatch && plan.tellPhone && plan.keepCommands && plan.endedAt == at(100), "ends both, at the tap")
+      let c = decodedCommand(plan.json!)
+      check(c["op"] as? String == "end" && c["seq"] as? Int == 5 && (c["at"] as? NSNumber)?.int64Value == ms(at(100))
+            && c["saveToHealth"] is NSNull && c["owner"] as? String == owner, "a sequenced end after every waiting set")
+      check(f.outbox.map(\.seq) == [1, 5] && f.outbox.last!.isEnd, "the set, then the end, both waiting")
+      check(f.current!.phase == .stopped(endedAt: at(100)), "the summary")
+      check(f.receive(live(sentAt: at(101)), copy: copy, now: at(101)) == .ignored, "its lives change nothing")
+      check(f.endStopped(save: true) == .finish(save: true, endedAt: at(100)), "Salvar: Health once, at the tap")
+      check(f.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(102)), now: at(102)) == .ignored,
+            "the phone's end coming back saves nothing again")
+      _ = f.finished(ok: true)
+      check(f.outbox.map(\.seq) == [1], "the phone ended it: the end has nothing left to do, the set still waits")
+      var g = following()
+      _ = try g.encerrar(now: at(10), outstanding: [])
+      _ = g.endStopped(save: false)
+      _ = g.finished(ok: true)
+      _ = g.ledStart(now: at(20))
+      check(g.receive(live(sentAt: at(20)), copy: copy, now: at(20)) == .ignored && g.current == nil,
+            "no rejoin while the end waits, even with a live built after it")
+      g.transferFinished(json: g.outbox.last!.json, ok: true)
+      check(g.outbox.isEmpty, "the end reached the phone")
+      check(g.receive(live(sentAt: at(9)), copy: copy, now: at(21)) == .ignored, "a live from before the tap")
+      var h = following(live(setKey: "108:1", done: copy.day(11)!.pages.map(\.key).filter { $0 != "108:1" }))
+      check(h.encerrarAsks, "one set left")
+      _ = try h.log(SetValues(reps: 5, weight: nil, rir: nil), now: at(5), outstanding: [])
+      check(!h.encerrarAsks, "none left: Encerrar ends at once")
+      var k = following(live(setKey: "108:1", done: copy.day(11)!.pages.map(\.key)))
+      _ = k.receive(live(sentAt: at(9), setKey: "901:1", done: copy.day(11)!.pages.map(\.key)), copy: copy, now: at(9))
+      check(k.encerrarAsks, "the only set left is in an exercise added on the phone")
+    }
+
+    run("\"Encerrar agora?\" stays through the phone's lives until it is answered") {
+      var f = following(live(done: ["101:1"]))
+      f.current!.view.phase = .endPrompt
+      _ = f.receive(live(sentAt: at(5), setKey: "102:2", done: ["101:1", "102:1"]), copy: copy, now: at(5))
+      check(f.current!.view.phase == .endPrompt, "still asking")
+      check(Set(f.current!.view.logs.keys) == ["101:1", "102:1"], "with the set count current")
+    }
+
+    run("a workout reopened under the same id is followed again by a live built after its end") {
+      var f = following(live(done: ["101:1"]))
+      _ = f.end(LinkEnd(sessionId: sidA, save: false, endedAt: at(60)), now: at(61))
+      _ = f.finished(ok: true)
+      _ = f.ledStart(now: at(65))
+      check(f.receive(live(sentAt: at(59)), copy: copy, now: at(65)) == .ignored, "a live from before the end")
+      check(f.receive(live(sentAt: at(64)), copy: copy, now: at(65)) == .began(healthStart: at(-600)),
+            "built after the end: the phone reopened it")
+    }
+
+    run("following the same session again never reuses a seq the phone may hold") {
+      var f = following()
+      _ = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(5), outstanding: [])
+      _ = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(6), outstanding: [])
+      _ = f.wipe(WipePlan(.routine), now: at(7))
+      _ = f.finished(ok: true)
+      _ = f.ledStart(now: at(100))
+      _ = f.receive(live(sentAt: at(100), lastSeq: 0), copy: copy, now: at(100))
+      f.outbox.removeAll()  // delivered and swept: only the book remembers
+      check(f.nextSeq(outstanding: []) == 3, "after the two sent before")
+    }
+
+    run("a failed Health save keeps the workout and asks; only missing permission discards it, and says so") {
+      var f = following(live(done: ["101:1"]))
+      _ = f.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(60)), now: at(60))
+      f.saving()
+      check(f.current!.saveStarted, "the save's start is recorded")
+      check(f.saveFailed(denied: false) == .ignored, "nothing discarded alone")
+      check(f.current!.saveFailed && f.pendingEnd?.save == true && !f.current!.saveStarted, "kept, the question shows")
+      check(f.autoEnd == nil, "no check or relaunch retries it by itself")
+      check(f.retrySave() == .finish(save: true, endedAt: at(60)) && !f.current!.saveFailed, "Tentar de novo")
+      _ = f.saveFailed(denied: false)
+      check(f.endStopped(save: false) == .finish(save: false, endedAt: at(60)) && !f.current!.saveFailed, "Não salvar")
+      var g = following(live(done: ["101:1"]))
+      _ = g.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(60)), now: at(60))
+      check(g.saveFailed(denied: true) == .finish(save: false, endedAt: at(60)), "no permission: discarded")
+      check(g.healthDeniedNotice, "and the watch says so")
+    }
+
+    run("the end's route: HealthKit; wait while recovering; never a save without a session once one had started") {
+      var f = following(live(done: ["101:1"]))
+      _ = f.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(60)), now: at(60))
+      check(f.endRoute(hasSession: true, recovering: true) == .healthKit, "a session: HealthKit")
+      check(f.endRoute(hasSession: false, recovering: true) == .wait, "recovery may bring it back")
+      check(f.endRoute(hasSession: false, recovering: false) == .withoutSession, "never saved: from the recorded start")
+      f.saving()
+      check(f.endRoute(hasSession: false, recovering: false) == .clear, "a save had started: never again")
+      var h = following(live(done: ["101:1"]))
+      _ = h.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(60)), now: at(60))
+      h.saving()
+      check(FollowRecovery.decide(h, hkRecovered: false, system: false, afterGrace: true) == .clearEnded,
+            "recovery agrees: cleared, not saved again")
+      var d = following()
+      _ = d.end(LinkEnd(sessionId: sidA, save: false, endedAt: at(60)), now: at(60))
+      check(d.endRoute(hasSession: false, recovering: false) == .clear, "a discard without a session: nothing to do")
+    }
+
+    run("a switch whose old part fails to save keeps it and asks; the new part's end waits for the answer") {
+      var f = following()
+      check(f.partSaveFailed(start: at(-600), endedAt: at(30), nextStart: at(35), denied: false) == .hold, "kept")
+      check(f.heldPart == FollowHeldPart(start: at(-600), endedAt: at(30), nextStart: at(35)), "asked")
+      _ = f.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(60)), now: at(60))
+      check(f.endRoute(hasSession: true, recovering: false) == .wait && f.autoEnd == nil,
+            "the current end waits: the session is still the old part's")
+      check(f.answerPart(retry: true) == .retry(endedAt: at(30), nextStart: at(35)) && f.heldPart != nil, "Tentar de novo")
+      check(f.answerPart(retry: false) == .discardThenStart(nextStart: at(35)) && f.heldPart == nil, "Não salvar")
+      var g = following()
+      check(g.partSaveFailed(start: at(0), endedAt: at(30), nextStart: at(35), denied: true)
+            == .discardThenStart(nextStart: at(35)) && g.heldPart == nil && g.healthDeniedNotice,
+            "no permission: discarded, and said")
+    }
+
+    run("a held or saving old part: a second switch waits; a relaunch starts no new session") {
+      let sidC = "0193f1a2-7b00-7c3d-8e4f-00000000000c"
+      var f = following()
+      _ = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(30), outstanding: [])
+      _ = f.receive(live(sidB, sentAt: at(40), start: at(35)), copy: copy, now: at(41))
+      check(f.receive(live(sidC, sentAt: at(50), start: at(45)), copy: copy, now: at(51)) == .ignored,
+            "the old part is being saved: the next switch waits")
+      check(f.current!.sessionId == sidB, "still on the first switch's session")
+      _ = f.partSaveFailed(start: f.partSaving!.start, endedAt: at(30), nextStart: at(35), denied: false)
+      check(f.partSaving == nil && f.heldPart != nil, "held")
+      check(f.receive(live(sidC, sentAt: at(60), start: at(45)), copy: copy, now: at(61)) == .ignored,
+            "held: the next switch waits")
+      check(FollowRecovery.decide(f, hkRecovered: false, system: false, afterGrace: true) == .nothing,
+            "a relaunch without the old session starts no new one while the part is held")
+      _ = f.answerPart(retry: false)
+      f.partSaved()
+      guard case .switched = f.receive(live(sidC, sentAt: at(70), start: at(45)), copy: copy, now: at(71)) else {
+        return check(false, "answered: the next switch goes on")
+      }
+      var k = following()
+      _ = try k.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(30), outstanding: [])
+      _ = k.receive(live(sidB, sentAt: at(40), start: at(35)), copy: copy, now: at(41))
+      k.partSaved()
+      guard case .switched = k.receive(live(sidC, sentAt: at(50), start: at(45)), copy: copy, now: at(51)) else {
+        return check(false, "the old part saved: the next switch goes on")
+      }
+      var r = following()
+      _ = try r.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(30), outstanding: [])
+      _ = r.receive(live(sidB, sentAt: at(40), start: at(35)), copy: copy, now: at(41))
+      let saving = r.partSaving
+      r.recoverPart(hkRecovered: true)
+      check(r.heldPart == saving && r.partSaving == nil, "relaunched mid-save, the session back: kept and asked")
+      var q = following()
+      _ = try q.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(30), outstanding: [])
+      _ = q.receive(live(sidB, sentAt: at(40), start: at(35)), copy: copy, now: at(41))
+      q.recoverPart(hkRecovered: false)
+      check(q.heldPart == nil && q.partSaving == nil, "without the session: never saved again")
+    }
+
+    run("a wipe while waiting ends the led start's session; a led start during the summary waits its turn") {
+      var f = FollowData()
+      _ = f.ledStart(now: t0)
+      check(f.wipe(WipePlan(.routine), now: at(5)) == .stopWaiting && !f.isFollowing, "the waiting session ends")
+      var g = following()
+      _ = try g.encerrar(now: at(10), outstanding: [])
+      check(g.ledStart(now: at(11)) == .waitTurn, "the summary shows: the start waits")
+      _ = g.endStopped(save: true)
+      check(g.finished(ok: true), "then runs")
+      check(g.ledStart(now: at(40), waited: true) == .startHealthKit(askStatus: true), "and asks the phone for status")
+      var h = FollowData()
+      check(h.ledStart(now: at(0)) == .startHealthKit(askStatus: false), "a fresh start uses the phone's live")
+    }
+
+    run("an answer from the phone closes the 20 min question") {
+      var f = following()
+      f.askedStatus(now: at(20 * 60))
+      f.statusUnanswered()
+      _ = f.receive(live(sentAt: at(20 * 60 + 30)), copy: copy, now: at(20 * 60 + 30))
+      check(!f.current!.prompt && f.current!.statusAskedAt == nil, "the prompt goes")
+    }
+
+    run("an expired login (a wipe that isn't full) saves where the part ended; a new login follows on from there") {
+      var f = following(live(done: ["101:1"]))
+      f.use(now: at(300))
+      check(f.wipe(WipePlan(.routine), now: at(310)) == .finish(save: true, endedAt: at(300)), "saved at the last use")
+      _ = f.finished(ok: true)
+      _ = f.ledStart(now: at(400))
+      check(f.receive(live(sentAt: at(400)), copy: copy, now: at(400)) == .began(healthStart: at(300)),
+            "the next follow starts at the saved end")
+      var g = following()
+      check(g.wipe(WipePlan(.routine), now: at(10)) == .finish(save: false, endedAt: at(0)), "no set: discarded")
+      var h = following(live(done: ["101:1"]))
+      check(h.wipe(WipePlan(.all), now: at(10)) == .finish(save: false, endedAt: at(0)), "a full wipe discards")
+    }
+
+    run("rest and taps: a known rest only when it ends more than 2 s ahead, once; a phone log without rest taps") {
+      var f = following()
+      let r = LinkRest(endsAt: ms(at(90)), total: 90)
+      check(f.receive(live(sentAt: at(1), setKey: "102:1", done: ["101:1"], rest: r), copy: copy, now: at(1))
+            == .accepted(tap: .restStart, alertAt: ms(at(90))), "a new rest")
+      check(f.receive(live(sentAt: at(2), setKey: "102:1", done: ["101:1"], rest: r), copy: copy, now: at(2))
+            == .accepted(tap: nil, alertAt: nil), "the same rest again: no second tap")
+      let near = LinkRest(endsAt: ms(at(4)), total: 60)
+      check(f.receive(live(sentAt: at(3), setKey: "102:2", done: ["101:1", "102:1"], rest: near), copy: copy, now: at(3))
+            == .accepted(tap: .logged, alertAt: nil), "a rest ending within 2 s: no alert, a log tap")
+      check(f.receive(live(sentAt: at(5), setKey: "102:3", done: ["101:1", "102:1", "102:2"]), copy: copy, now: at(5))
+            == .accepted(tap: .logged, alertAt: nil), "a phone log without rest")
+    }
+
+    run("the display: the copy's day, the phone's set, draft and exercise; a stale copy shows the phone's set alone") {
+      let f = following(live(setKey: "102:2", done: ["101:1", "102:1"], exercise: "Supino inclinado",
+                             draft: LinkValues(reps: 9, weight: 62.5, rir: 1)))
+      let v = f.current!.view
+      check(v.pages.count == copy.day(11)!.pages.count, "the copy's pages")
+      check(v.page.key == "102:2" && v.page.exerciseName == "Supino inclinado", "current set, swapped exercise name")
+      check(v.page.reps == 9 && v.page.weight == 62.5 && v.page.rir == 1, "the phone's draft")
+      check(Set(v.logs.keys) == ["101:1", "102:1"], "done")
+      var g = FollowData()
+      _ = g.ledStart(now: t0)
+      var other = live(setKey: "901:1", exercise: "Remada")
+      other.routineId = 99
+      _ = g.receive(other, copy: copy, now: t0)
+      check(g.current!.view.pages.map(\.key) == ["901:1"] && g.current!.view.page.exerciseName == "Remada",
+            "the phone's one set")
+      check(g.canLog, "and it can be logged")
+    }
+
+    run("link drop: a set logged on the watch starts the rest by the shared rule and shows the next set") {
+      var f = following(live(setKey: "102:1", done: ["101:1"]))
+      f.dropped()
+      check(f.current!.phase == .dropped, "dropped")
+      let (_, tap) = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(10), outstanding: [])!
+      check(tap == .restStart && f.current!.view.rest?.total == 90, "102:1 rests 90 s")
+      check(f.current!.setKey == "102:2", "the next planned set")
+      check(f.current!.knownRests.contains(ms(at(100))), "its own rest is known")
+    }
+
+    run("+30 s and Pular apply here first and name the rest they acted on") {
+      var f = following()
+      let r = LinkRest(endsAt: ms(at(90)), total: 90)
+      _ = f.receive(live(sentAt: at(1), setKey: "102:1", done: ["101:1"], rest: r), copy: copy, now: at(1))
+      let add = decodedCommand(try f.restCommand(.addRest, now: at(10), outstanding: [])!)
+      check((add["rest"] as? NSNumber)?.int64Value == ms(at(90)), "+30 s names the old end")
+      check(f.current!.view.rest?.endsAt == at(120) && f.current!.knownRests.contains(ms(at(120))), "moved here")
+      let skip = decodedCommand(try f.restCommand(.skipRest, now: at(11), outstanding: [])!)
+      check((skip["rest"] as? NSNumber)?.int64Value == ms(at(120)) && f.current!.view.rest == nil, "Pular")
+      check(f.outbox.map(\.seq) == [1, 2], "both wait for the phone")
+    }
+
+    run("recovery keeps following, carries out a pending end, restarts at the Health start") {
+      var f = following()
+      check(FollowRecovery.decide(f, hkRecovered: true, system: true, afterGrace: false) == .resume, "recovered")
+      check(FollowRecovery.decide(f, hkRecovered: false, system: false, afterGrace: false) == .waitGrace, "grace")
+      check(FollowRecovery.decide(f, hkRecovered: false, system: false, afterGrace: true) == .restart(at: at(-600)),
+            "restart at the Health start")
+      _ = f.end(LinkEnd(sessionId: sidA, save: true, endedAt: at(60)), now: at(60))
+      check(FollowRecovery.decide(f, hkRecovered: true, system: false, afterGrace: false) == .resume, "end after recovery")
+      check(FollowRecovery.decide(f, hkRecovered: false, system: false, afterGrace: true)
+            == .endWithoutSession(save: true, endedAt: at(60)), "no session: saved from the recorded start")
+      check(FollowRecovery.decide(FollowData(), hkRecovered: true, system: true, afterGrace: false) == .nothing,
+            "no follow: today's rules")
+    }
+
+    run("follow state round-trips through follow.json") {
+      var f = following(live(done: ["101:1"]))
+      _ = try f.log(SetValues(reps: 10, weight: 60, rir: nil), now: at(5), outstanding: [])
+      _ = try f.encerrar(now: at(6), outstanding: [])
+      let back = try JSONDecoder().decode(FollowData.self, from: try JSONEncoder().encode(f))
+      check(back == f, "same state after a relaunch")
+    }
+
+    finish()
+  }
+}

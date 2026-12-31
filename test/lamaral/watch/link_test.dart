@@ -51,7 +51,7 @@ void main() {
     'number forms: ids, seq and times are whole JSON integers on both sides (fixtures/link_number_forms.json)',
     () {
       final cases = (_json('link_number_forms')! as List).cast<Map<String, Object?>>();
-      expect(cases, hasLength(11));
+      expect(cases, hasLength(16));
       for (final c in cases) {
         final src = _fixture(c['fixture']! as String);
         final from = c['from']! as String;
@@ -109,6 +109,24 @@ void main() {
     expect(parseWatchLink(_fixture('link_cmd_end')).error, WatchParseError.value);
   });
 
+  test("the watch's end (Together): parsed, and encoded equal to its fixture", () {
+    final end = _ok<WatchLinkCommand>('link_cmd_end_watch');
+    expect((end.op, end.owner, end.sessionId, end.seq), (WatchLinkOp.end, '7@3f2a9c1e', _sid, 11));
+    expect(end.loggedAt, DateTime.fromMillisecondsSinceEpoch(1797510000000, isUtc: true));
+    expect(
+      (end.setKey, end.values, end.rest, end.paused, end.saveToHealth),
+      (null, null, null, null, null),
+    );
+    const built = WatchLinkCommand.watchEnd(
+      owner: '7@3f2a9c1e',
+      sessionId: _sid,
+      seq: 11,
+      at: 1797510000000,
+    );
+    expect(jsonDecode(encodeWatchLink(built)), _json('link_cmd_end_watch'));
+    expect(jsonDecode(encodeWatchLink(end)), _json('link_cmd_end_watch'), reason: 'round trip');
+  });
+
   test('the phone encodes what it sends equal to the shared fixtures', () {
     const live = WatchLinkLive(
       owner: '7@3f2a9c1e',
@@ -125,6 +143,9 @@ void main() {
       done: ['101:1', '102:1'],
       lastSeq: 4,
       unsent: 0,
+      workoutStart: 1797508800000,
+      sentAt: 1797509160000,
+      exercise: 'Supino reto',
     );
     const ended = WatchLinkLive(
       owner: '7@3f2a9c1e',
@@ -141,12 +162,16 @@ void main() {
       done: ['101:1', '102:1', '102:2'],
       lastSeq: 5,
       unsent: 0,
+      workoutStart: 1797508800000,
+      sentAt: 1797509160000,
+      exercise: null,
     );
     final sent = <String, WatchLinkMessage>{
       'link_live_active': live,
       'link_live_ended': ended,
       'link_status': const WatchLinkStatus(),
       'link_cmd_log': const WatchLinkCommand.log(
+        owner: '7@3f2a9c1e',
         at: 1797509190000,
         sessionId: _sid,
         seq: 5,
@@ -154,17 +179,29 @@ void main() {
         values: WatchLinkValues(reps: 10, weight: 62.5, rir: null),
       ),
       'link_cmd_skip_rest': const WatchLinkCommand.skipRest(
+        owner: '7@3f2a9c1e',
         sessionId: _sid,
         seq: 6,
         rest: 1797509250123,
       ),
       'link_cmd_add_rest': const WatchLinkCommand.addRest(
+        owner: '7@3f2a9c1e',
         sessionId: _sid,
         seq: 7,
         rest: 1797509250123,
       ),
-      'link_cmd_pause': const WatchLinkCommand.pause(sessionId: _sid, seq: 9, paused: true),
-      'link_cmd_end': const WatchLinkCommand.end(sessionId: _sid, seq: 10, saveToHealth: true),
+      'link_cmd_pause': const WatchLinkCommand.pause(
+        owner: '7@3f2a9c1e',
+        sessionId: _sid,
+        seq: 9,
+        paused: true,
+      ),
+      'link_cmd_end': const WatchLinkCommand.end(
+        owner: '7@3f2a9c1e',
+        sessionId: _sid,
+        seq: 10,
+        saveToHealth: true,
+      ),
       'link_end': WatchLinkEnd(
         sessionId: _sid,
         save: true,
@@ -216,6 +253,10 @@ void main() {
       'live without unsent': ('link_live_active', (m) => m.remove('unsent')),
       'live with a negative unsent': ('link_live_active', (m) => m['unsent'] = -1),
       'idle without unsent': ('link_idle', (m) => m.remove('unsent')),
+      'watch end without its time': ('link_cmd_end_watch', (m) => m['at'] = null),
+      'watch end without a seq': ('link_cmd_end_watch', (m) => m['seq'] = null),
+      'watch end with the Health choice': ('link_cmd_end_watch', (m) => m['saveToHealth'] = true),
+      'watch end with a setKey': ('link_cmd_end_watch', (m) => m['setKey'] = '102:2'),
     };
     for (final MapEntry(key: name, value: (fixture, mutate)) in rejected.entries) {
       test(name, () => expect(_mutated(fixture, mutate).error, isNotNull));

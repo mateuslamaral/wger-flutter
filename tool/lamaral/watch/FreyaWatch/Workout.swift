@@ -14,6 +14,8 @@ final class WorkoutManager: NSObject, ObservableObject {
 
   private var session: HKWorkoutSession?
   private var builder: HKLiveWorkoutBuilder?
+  /// The builder collects (its start is set). A led start runs the session first and sets the start later.
+  private var collecting = false
 
   static var available: Bool { HKHealthStore.isHealthDataAvailable() }
 
@@ -49,14 +51,17 @@ final class WorkoutManager: NSObject, ObservableObject {
   }
 
   func start(at date: Date) {
-    guard Self.available, session == nil else { return }
+    guard Self.available else { return }
+    if session != nil {
+      // A led start's session already runs ("Treinar só no relógio", or the phone's first `live`): start collecting.
+      beginCollection(at: date)
+      return
+    }
     do {
       let s = try HKWorkoutSession(healthStore: store, configuration: Self.configuration)
       attach(s, configuration: Self.configuration)
       s.startActivity(with: date)
-      builder?.beginCollection(withStart: date) { ok, _ in
-        if !ok { Log.error("hk.begin.failed") }
-      }
+      beginCollection(at: date)
       isRunning = true
       sawHeartRate = false
       heartRate = nil
@@ -64,6 +69,33 @@ final class WorkoutManager: NSObject, ObservableObject {
       Log.code("hk.started")
     } catch {
       Log.error("hk.start.failed")
+    }
+  }
+
+  /// A led start (follow mode): the session runs at once, so the app stays alive with the wrist down; the builder's
+  /// start is set when the phone's first `live` says where the workout started.
+  func startWaiting(at date: Date) {
+    guard Self.available, session == nil else { return }
+    do {
+      let s = try HKWorkoutSession(healthStore: store, configuration: Self.configuration)
+      attach(s, configuration: Self.configuration)
+      s.startActivity(with: date)
+      isRunning = true
+      sawHeartRate = false
+      heartRate = nil
+      averageHeartRate = nil
+      Log.code("hk.waiting")
+    } catch {
+      Log.error("hk.start.failed")
+    }
+  }
+
+  /// Sets the workout's start (backdated to the phone's start, or where an earlier saved part ended). Once.
+  func beginCollection(at date: Date) {
+    guard let b = builder, !collecting else { return }
+    collecting = true
+    b.beginCollection(withStart: date) { ok, _ in
+      if !ok { Log.error("hk.begin.failed") }
     }
   }
 
@@ -86,6 +118,9 @@ final class WorkoutManager: NSObject, ObservableObject {
         Task { @MainActor in
           guard let s, error == nil else { cont.resume(returning: false); return }
           self.attach(s, configuration: s.workoutConfiguration)
+          // A recovered builder keeps its start when it had one; a led start recovered before it got one gets it
+          // from the follow state.
+          self.collecting = self.builder?.startDate != nil
           self.isRunning = s.state == .running || s.state == .paused
           Log.code("hk.recovered")
           cont.resume(returning: true)
@@ -112,17 +147,47 @@ final class WorkoutManager: NSObject, ObservableObject {
 
   /// Salvar no Saúde → finishWorkout (no metadata added); Não salvar → discardWorkout (W-D12: sets stay).
   /// The collection end is awaited first (also for a session recovered after Encerrar).
+  /// Watch alone: a failed save still clears the session, so the next workout gets a HealthKit session of its own.
   func finish(save: Bool, end date: Date) async {
-    guard let b = builder else { reset(); return }
+    if await !finishReporting(save: save, end: date) { endDiscarding() }
+  }
+
+  /// As `finish`, returning whether it succeeded. A failed save keeps the session and the builder, so follow mode's
+  /// `ending` can try again; nothing is cleared on a failure.
+  func finishReporting(save: Bool, end date: Date) async -> Bool {
+    guard let b = builder else { reset(); return !save }
+    if !collecting && save {
+      // A led start that never got its start: nothing was recorded.
+      endDiscarding()
+      return true
+    }
     if endTask == nil { end(at: date) }
     await endTask?.value
     if save {
-      do { _ = try await b.finishWorkout(); Log.code("hk.saved") } catch { Log.error("hk.save.failed") }
+      do { _ = try await b.finishWorkout(); Log.code("hk.saved") } catch { Log.error("hk.save.failed"); return false }
     } else {
       b.discardWorkout()
       Log.code("hk.discarded")
     }
     reset()
+    return true
+  }
+
+  /// Follow mode, a pending save with no session left to recover (the app was gone too long): a workout from the
+  /// recorded start to the end, without heart rate. No metadata, as always.
+  func saveWithoutSession(start: Date, end: Date) async -> Bool {
+    guard Self.available, end > start else { return true }
+    let b = HKWorkoutBuilder(healthStore: store, configuration: Self.configuration, device: .local())
+    do {
+      try await b.beginCollection(at: start)
+      try await b.endCollection(at: end)
+      _ = try await b.finishWorkout()
+      Log.code("hk.saved.nosession")
+      return true
+    } catch {
+      Log.error("hk.save.failed")
+      return false
+    }
   }
 
   /// Ends an orphan/wiped session without saving anything to Health.
@@ -133,6 +198,7 @@ final class WorkoutManager: NSObject, ObservableObject {
   }
 
   private func reset() {
+    collecting = false
     endTask = nil
     session = nil
     builder = nil

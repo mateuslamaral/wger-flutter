@@ -9,7 +9,7 @@ struct SessionView: View {
   @State private var selection = 0
 
   var body: some View {
-    if let s = m.session {
+    if let s = m.shown {
       TabView(selection: $selection) {
         ControlsPage().tag(-1)
         ForEach(s.pages.indices, id: \.self) { i in
@@ -18,7 +18,7 @@ struct SessionView: View {
       }
       .tabViewStyle(.verticalPage)
       .onAppear { selection = m.debugShowControls ? -1 : s.index }
-      .onChange(of: m.session?.index) { _, new in
+      .onChange(of: m.shown?.index) { _, new in
         if let new, selection != new { selection = new }
       }
       .onChange(of: selection) { _, new in
@@ -80,7 +80,7 @@ struct SessionPage: View {
   let index: Int
 
   var body: some View {
-    if let s = m.session {
+    if let s = m.shown {
       if let r = s.rest, r.nextIndex == index {
         RestView(rest: r)
       } else if let h = s.hold, h.key == s.pages[index].key {
@@ -97,7 +97,7 @@ struct SessionPage: View {
 struct ControlsPage: View {
   @EnvironmentObject private var m: AppModel
   var body: some View {
-    if let s = m.session {
+    if let s = m.shown {
       ScrollView {
         VStack(spacing: Theme.stackSpacing) {
           SessionHeaderRow(s: s)
@@ -195,7 +195,7 @@ struct SetPageView: View {
   @State private var menu = false
 
   var body: some View {
-    if let s = m.session {
+    if let s = m.shown {
       let p = s.pages[index]
       let draft = SessionEngine.draft(s, at: index)
       let isPlan = SessionEngine.draftIsPlan(s, at: index)
@@ -236,7 +236,8 @@ struct SetPageView: View {
                 .foregroundStyle(Theme.secondary)
             }
           }
-          VStack(spacing: Theme.stackSpacing) {
+          // Follow mode hides Registrar while the phone shows no set (FOLLOW-PLAN: no set key, no log button).
+          if m.canLog { VStack(spacing: Theme.stackSpacing) {
             if timed && !dim {
               Button { m.select(index); m.startHold() } label: { Label(m.L.t("Iniciar"), systemImage: "timer") }
                 .freyaButton()
@@ -250,7 +251,9 @@ struct SetPageView: View {
                 .freyaButton(.secondary)
             }
           }
-          .padding(.top, 4)
+          .padding(.top, 4) } else {
+            Text(m.L.t("Treino no iPhone")).font(.footnote).foregroundStyle(Theme.secondary).padding(.top, 4)
+          }
         }
       }
       .toolbar {
@@ -299,7 +302,7 @@ struct RestView: View {
   @ScaledMetric(relativeTo: .headline) private var titleSize: CGFloat = 16
 
   var body: some View {
-    if let s = m.session {
+    if let s = m.shown {
       let next = s.pages[rest.nextIndex]
       let pos = SessionEngine.position(s, rest.nextIndex)
       let setLine = pos.map { m.L.t("série %lld de %lld", $0.n, $0.of) } ?? m.L.t("aquecimento")
@@ -501,7 +504,7 @@ struct HoldView: View {
   let hold: HoldState
 
   var body: some View {
-    if let s = m.session {
+    if let s = m.shown {
       let p = s.pages[index]
       let target = SessionEngine.holdTarget(s, at: index)
       ScrollView {
@@ -531,7 +534,7 @@ struct HoldView: View {
         guard let target, !m.demo else { return }
         let wait = hold.start.addingTimeInterval(target).timeIntervalSinceNow
         if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
-        guard !Task.isCancelled, m.session?.hold == hold else { return }
+        guard !Task.isCancelled, m.shown?.hold == hold else { return }
         m.finishHold(at: hold.start.addingTimeInterval(target))
       }
     }

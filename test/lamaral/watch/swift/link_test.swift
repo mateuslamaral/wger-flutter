@@ -6,6 +6,7 @@
 import Foundation
 
 let sid = "0193f1a2-7b00-7c3d-8e4f-1a2b3c4d5e6f"
+let owner = "7@3f2a9c1e"
 
 /// Mutates a fixture's JSON and returns whether the watch's parser rejects it.
 func linkRejects(_ name: String, _ mutate: (NSMutableDictionary) -> Void) -> Bool {
@@ -26,6 +27,8 @@ struct LinkTests {
       check(l.setKey == "102:2" && l.draft == LinkValues(reps: 10, weight: 62.5, rir: 2) && l.canLog, "set")
       check(l.rest == LinkRest(endsAt: 1_797_509_250_123, total: 90) && !l.paused && l.phase == .active, "rest")
       check(l.done == ["101:1", "102:1"] && l.lastSeq == 4, "done/lastSeq")
+      check(l.workoutStart == 1_797_508_800_000 && l.sentAt == 1_797_509_160_000 && l.exercise == "Supino reto",
+            "start, send time, exercise")
       guard case .live(let e) = try LinkMessage.parse(fixture("link_live_ended")) else { return check(false, "ended") }
       check(e.phase == .ended && e.setKey == nil && e.draft == nil && e.rest == nil && !e.canLog, "ended")
       guard case .end(let end) = try LinkMessage.parse(fixture("link_end")) else { return check(false, "end") }
@@ -45,6 +48,11 @@ struct LinkTests {
       check(pause.paused == true, "pause names its target")
       guard case .cmd(let endCmd) = try LinkMessage.parse(fixture("link_cmd_end")) else { return }
       check(endCmd.saveToHealth == true, "end carries the Health choice")
+      guard case .cmd(let watchEnd) = try LinkMessage.parse(fixture("link_cmd_end_watch")) else {
+        return check(false, "the watch's end (Together)")
+      }
+      check(watchEnd.at == 1_797_510_000_000 && watchEnd.saveToHealth == nil && watchEnd.seq == 11,
+            "the watch's end carries the tap, no Health choice")
     }
 
     run("watch rejects the kinds it never receives: idle, and the Together-only select") {
@@ -56,21 +64,24 @@ struct LinkTests {
       let live = LinkLive(owner: "7@3f2a9c1e", sessionId: sid, routineId: 3, dayId: 11, iteration: 2, setKey: "102:2",
                           draft: LinkValues(reps: 10, weight: 62.5, rir: 2), canLog: true,
                           rest: LinkRest(endsAt: 1_797_509_250_123, total: 90), paused: false, phase: .active,
-                          done: ["101:1", "102:1"], lastSeq: 4)
+                          done: ["101:1", "102:1"], lastSeq: 4, workoutStart: 1_797_508_800_000,
+                          sentAt: 1_797_509_160_000, exercise: "Supino reto")
       check(try encoded(.live(live)) == jsonObject(fixture("link_live_active")), "live active")
       let ended = LinkLive(owner: "7@3f2a9c1e", sessionId: sid, routineId: 3, dayId: 11, iteration: 2, setKey: nil,
                            draft: nil, canLog: false, rest: nil, paused: false, phase: .ended,
-                           done: ["101:1", "102:1", "102:2"], lastSeq: 5)
+                           done: ["101:1", "102:1", "102:2"], lastSeq: 5, workoutStart: 1_797_508_800_000,
+                           sentAt: 1_797_509_160_000, exercise: nil)
       check(try encoded(.live(ended)) == jsonObject(fixture("link_live_ended")), "live ended")
       check(try encoded(.idle(unsent: 0)) == jsonObject(fixture("link_idle")), "idle")
       check(try encoded(.status) == jsonObject(fixture("link_status")), "status")
       let cmds: [(String, LinkCommand)] = [
-        ("link_cmd_log", LinkCommand(op: .log, sessionId: sid, seq: 5, setKey: "102:2",
+        ("link_cmd_log", LinkCommand(op: .log, owner: owner, sessionId: sid, seq: 5, setKey: "102:2",
                                      values: LinkValues(reps: 10, weight: 62.5, rir: nil), at: 1_797_509_190_000)),
-        ("link_cmd_skip_rest", LinkCommand(op: .skipRest, sessionId: sid, seq: 6, rest: 1_797_509_250_123)),
-        ("link_cmd_add_rest", LinkCommand(op: .addRest, sessionId: sid, seq: 7, rest: 1_797_509_250_123)),
-        ("link_cmd_select", LinkCommand(op: .select, sessionId: sid, seq: 8, setKey: "103:1")),
-        ("link_cmd_pause", LinkCommand(op: .pause, sessionId: sid, seq: 9, paused: true)),
+        ("link_cmd_skip_rest", LinkCommand(op: .skipRest, owner: owner, sessionId: sid, seq: 6, rest: 1_797_509_250_123)),
+        ("link_cmd_add_rest", LinkCommand(op: .addRest, owner: owner, sessionId: sid, seq: 7, rest: 1_797_509_250_123)),
+        ("link_cmd_select", LinkCommand(op: .select, owner: owner, sessionId: sid, seq: nil, setKey: "103:1")),
+        ("link_cmd_pause", LinkCommand(op: .pause, owner: owner, sessionId: sid, seq: 9, paused: true)),
+        ("link_cmd_end_watch", LinkCommand(op: .end, owner: owner, sessionId: sid, seq: 11, at: 1_797_510_000_000)),
       ]
       for (name, c) in cmds { check(try encoded(.cmd(c)) == jsonObject(fixture(name)), name) }
       check(try LinkMessage.live(live).message.keys.sorted() == ["freya"], "one string under the freya key")
@@ -105,12 +116,23 @@ struct LinkTests {
       check(linkRejects("link_cmd_pause") { $0["at"] = 1_797_509_190_000 }, "pause with a time")
       check(linkRejects("link_cmd_pause") { $0.removeObject(forKey: "at") }, "cmd without the at key")
       check(linkRejects("link_live_active") { $0.removeObject(forKey: "unsent") }, "live without unsent")
+      check(linkRejects("link_live_active") { $0.removeObject(forKey: "sentAt") }, "live without its send time")
+      check(linkRejects("link_live_active") { $0["sentAt"] = 1000 }, "send time out of range")
+      check(linkRejects("link_live_active") { $0["workoutStart"] = NSNull() }, "live without the workout start")
+      check(linkRejects("link_live_active") { $0["exercise"] = "" }, "empty exercise name")
+      check(linkRejects("link_live_active") { $0["exercise"] = String(repeating: "a", count: 121) }, "exercise over 120")
+      check(linkRejects("link_live_active") { $0["exercise"] = "Supino\u{0}reto" }, "exercise with a control character")
+      check(!linkRejects("link_live_active") { $0["exercise"] = String(repeating: "a", count: 120) }, "exercise at 120")
+      check(linkRejects("link_cmd_log") { $0.removeObject(forKey: "owner") }, "cmd without its owner")
+      check(linkRejects("link_cmd_log") { $0["owner"] = "ana" }, "cmd with a bad owner")
+      check(linkRejects("link_cmd_log") { $0["seq"] = NSNull() }, "a sequenced op without a seq")
       check(linkRejects("link_live_active") { $0["unsent"] = -1 }, "negative unsent")
       check(linkRejects("link_cmd_skip_rest") { $0["rest"] = NSNull() }, "skipRest without its rest")
       check(linkRejects("link_cmd_skip_rest") { $0["setKey"] = "102:2" }, "skipRest with a setKey")
       check(linkRejects("link_cmd_pause") { $0["paused"] = NSNull() }, "pause without its target")
       check(linkRejects("link_cmd_end") { $0["saveToHealth"] = NSNull() }, "end without the Health choice")
       check(linkRejects("link_cmd_end") { $0["paused"] = false }, "end with a pause target")
+      check(linkRejects("link_cmd_end_watch") { $0["saveToHealth"] = true }, "an end with both the tap and a Health choice")
       check(linkRejects("link_end") { $0["endedAt"] = "2026-12-17T12:48:00Z" }, "end date without ms")
       check(linkRejects("link_end") { $0.removeObject(forKey: "save") }, "end without save")
       check(linkRejects("link_status") { $0["sessionId"] = sid }, "status with a key")
@@ -123,7 +145,7 @@ struct LinkTests {
 
     run("number forms: ids, seq and times are whole JSON integers on both sides (fixtures/link_number_forms.json)") {
       let cases = (try? JSONSerialization.jsonObject(with: Data(fixture("link_number_forms").utf8))) as? [[String: Any]] ?? []
-      check(cases.count == 11, "all cases read")
+      check(cases.count == 16, "all cases read")
       for c in cases {
         let from = c["from"] as! String, to = c["to"] as! String, accept = c["accept"] as! Bool
         let src = fixture(c["fixture"] as! String)
@@ -154,7 +176,7 @@ struct LinkTests {
       // Typed bindings: if any of these went back to Int, this test would no longer compile.
       let ms: Int64 = RestClock.millis(Date(timeIntervalSince1970: 4_102_444_799.999))
       let ends: Int64 = LinkRest(endsAt: ms, total: 90).endsAt
-      let named: Int64? = LinkCommand(op: .skipRest, sessionId: sid, seq: 1, rest: ms).rest
+      let named: Int64? = LinkCommand(op: .skipRest, owner: owner, sessionId: sid, seq: 1, rest: ms).rest
       check(ms == 4_102_444_799_999 && ends == ms && named == ms, "2099-12-31T23:59:59.999Z in ms")
       check(ms > Int64(Int32.max) * 1000, "well past 2^31")
       check(RestClock.matches(4_102_444_799_999, Date(timeIntervalSince1970: 4_102_444_799.999)), "matches past 2^31")
@@ -166,7 +188,7 @@ struct LinkTests {
         check(live == ok && cmd == ok, "endsAt \(v) accepted: \(ok)")
       }
       // Encoded as the same plain JSON integer the phone sends and expects.
-      let c = LinkMessage.cmd(LinkCommand(op: .addRest, sessionId: sid, seq: 2, rest: 4_102_444_800_000))
+      let c = LinkMessage.cmd(LinkCommand(op: .addRest, owner: owner, sessionId: sid, seq: 2, rest: 4_102_444_800_000))
       let text = try c.json()
       check(text.contains("\"rest\":4102444800000"), "rest is a plain integer on the wire")
       check((jsonObject(text)["rest"] as? NSNumber)?.int64Value == 4_102_444_800_000, "reads back exactly")

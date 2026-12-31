@@ -217,9 +217,11 @@ class FreyaWatchChannel {
     }
   }
 
-  Future<WatchStartResult> startWatchApp() async {
+  /// [led]: gym mode leads the watch (Together); the watch then follows instead of starting its own workout. The
+  /// settings tile's start is not led.
+  Future<WatchStartResult> startWatchApp({bool led = false}) async {
     try {
-      final r = await _channel.invokeMethod<String>('startWatchApp');
+      final r = await _channel.invokeMethod<String>('startWatchApp', led ? {'led': true} : null);
       return switch (r) {
         'started' => WatchStartResult.started,
         'notInstalled' => WatchStartResult.notInstalled,

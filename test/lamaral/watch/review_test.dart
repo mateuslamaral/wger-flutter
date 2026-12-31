@@ -72,8 +72,8 @@ void main() {
     await holdLateWatchCommand(
       ledger: env.ledger,
       paths: env.paths,
-      owner: fixtureOwner,
       command: WatchLinkCommand.log(
+        owner: fixtureOwner,
         at: 1797509190000,
         sessionId: session,
         seq: seq,

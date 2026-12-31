@@ -233,8 +233,8 @@ class FakeWatchChannel extends FreyaWatchChannel {
   }
 
   @override
-  Future<WatchStartResult> startWatchApp() async {
-    calls.add(('startWatchApp', null));
+  Future<WatchStartResult> startWatchApp({bool led = false}) async {
+    calls.add(('startWatchApp', led ? 'led' : null));
     return WatchStartResult.started;
   }
 
