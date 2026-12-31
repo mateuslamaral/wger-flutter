@@ -20,6 +20,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+import 'package:wger/features/exercises/providers/exercises_notifier.dart';
+import 'package:wger/features/exercises/widgets/autocompleter.dart';
 import 'package:wger/features/routines/providers/gym_state.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/features/routines/widgets/gym_mode/workout_menu.dart';
@@ -174,6 +176,64 @@ void main() {
       });
     }
 
+    for (final overview in [false, true]) {
+      testGym('an exercise added on the end page gets its own form (overview pages: $overview)', (
+        t,
+      ) async {
+        final g = await GymHarness.open(t, two(), restPages: false);
+        g.h.container.read(gymStateProvider.notifier).setShowExercisePages(overview);
+        await g.settle();
+        final sets = [
+          for (final p in g.state.pages)
+            for (final s in p.slotPages)
+              if (s.type == SlotPageType.log) (p.exercises.first.id, s.key),
+        ];
+        for (final (_, key) in sets) {
+          g.h.container
+              .read(gymStateProvider.notifier)
+              .goTo(g.state.getSlotPageByKey(key)!.pageIndex);
+          await g.settle();
+          await g.log(8, 60);
+        }
+        expect(find.byType(FreyaEndPage), findsOneWidget);
+        final done = [for (final l in g.logs) (l.id, l.exerciseId, l.repetitions, l.weight)];
+        expect(done, hasLength(sets.length));
+
+        await openMenu(g);
+        await g.tap('Adicionar exercício, só neste treino');
+        await _pick(t, g, 7);
+        expect(menu(), findsNothing);
+        final page = g.state.pages.firstWhere((p) => p.exercises.any((e) => e.id == 7));
+        expect(g.state.currentPage, page.pageIndex);
+        if (overview) {
+          g.h.container.read(gymStateProvider.notifier).nextPage();
+          await g.settle();
+        }
+        expect(g.shows('Tríceps corda'), isTrue);
+        await g.log(12, 25);
+
+        expect(
+          [for (final l in g.logs) (l.id, l.exerciseId, l.repetitions, l.weight)],
+          [...done, ('log${done.length + 1}', 7, 12, 25)],
+        );
+        await g.close();
+      });
+    }
+
+    testGym('an exercise added on the way leaves the open set where it is', (t) async {
+      final g = await GymHarness.open(t, two());
+      final before = g.state.currentPage;
+      await openMenu(g);
+      await g.tap('Adicionar exercício, só neste treino');
+      await _pick(t, g, 7);
+      expect(menu(), findsOneWidget);
+      expect(find.byType(ExerciseAddWidget), findsNothing);
+      expect(g.state.pages.any((p) => p.exercises.any((e) => e.id == 7)), isTrue);
+      expect(g.state.currentPage, before);
+      expect(g.draft.exerciseId, 5);
+      await g.close();
+    });
+
     testGym('on the end page there is nothing to finish', (t) async {
       final g = await GymHarness.open(t, two());
       await openMenu(g);
@@ -197,3 +257,12 @@ void main() {
 
 String _key(GymHarness g, int exercise) =>
     g.state.pages.firstWhere((p) => p.exercises.any((e) => e.id == exercise)).key;
+
+/// Picks an exercise in the open search, as a tap on a result does.
+Future<void> _pick(WidgetTester t, GymHarness g, int id) async {
+  final exercises = await g.h.container.read(exercisesProvider.future);
+  t
+      .widget<ExerciseAutocompleter>(find.byType(ExerciseAutocompleter))
+      .onExerciseSelected(exercises.exercises.firstWhere((e) => e.id == id));
+  await g.settle();
+}

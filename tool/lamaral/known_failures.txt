@@ -49,7 +49,8 @@ test/features/routines/providers/routines_repository_test.dart::Slot entries, RE
 #
 # 90_gym_ui pages: Freya's log and rest pages replace upstream's LogPage/TimerWidget in gym mode, so upstream's gym-mode
 # widget tests no longer find upstream's widgets. test/lamaral/gym_ui covers saving, moving on, resting and the end; not
-# covered there yet: swiping back to edit or add a set, the menu opening a done set, a first swipe without exercise pages.
+# covered there yet: the menu opening a done set, a first swipe without exercise pages. Swiping back to edit or add a set
+# is in freya_log_page_test.dart.
 # The menu is Freya's too, one list without ListTiles: freya_workout_menu_test.dart has the jump that starts no rest.
 test/features/routines/screens/gym_mode_test.dart::Test the widgets on the gym mode screen::expect=Found 0 widgets with text "Your workout today"
 test/features/routines/screens/gym_mode_test.dart::Gym mode directional navigation the menu can open a completed slot ahead::expect=Found 0 widgets with icon "IconData(U+0E3DC)"

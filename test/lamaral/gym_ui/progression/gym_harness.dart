@@ -148,6 +148,11 @@ class GymHarness {
       logs.add(log.copyWith());
       _changed.add(null);
     });
+    when(logRepo.updateLocalDrift(any)).thenAnswer((inv) async {
+      final log = inv.positionalArguments.first as Log;
+      logs[logs.indexWhere((l) => l.id == log.id)] = log.copyWith();
+      _changed.add(null);
+    });
     when(logRepo.getLogsByIds(any)).thenAnswer(
       (inv) async => [
         for (final l in logs)

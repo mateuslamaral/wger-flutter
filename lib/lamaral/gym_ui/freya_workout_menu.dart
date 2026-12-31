@@ -66,6 +66,20 @@ class _FreyaWorkoutMenuState extends ConsumerState<FreyaWorkoutMenu> {
     Navigator.of(context).pop();
   }
 
+  /// A new exercise is in, [before] are the ones there were. Added from the end page, it took that page's place: it is
+  /// opened, or its page would keep the form of the last set and save over it. On the way there it only waits its turn.
+  void _added(List<PageEntry> before) {
+    setState(() => _adding = false);
+    final keys = {for (final p in before) p.key};
+    final gym = ref.read(gymStateProvider);
+    final page = gym.pages.firstWhereOrNull(
+      (p) => p.type == PageType.set && !keys.contains(p.key),
+    );
+    if (page != null && page.pageIndex <= gym.currentPage) {
+      _go(page.pageIndex);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = FreyaColors.of(context);
@@ -147,7 +161,7 @@ class _FreyaWorkoutMenuState extends ConsumerState<FreyaWorkoutMenu> {
                         ExerciseAddWidget(
                           last.key,
                           key: _opened,
-                          onDone: () => setState(() => _adding = false),
+                          onDone: () => _added(pages),
                         ),
                     ],
                     if (below) ...buttons,
