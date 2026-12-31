@@ -38,7 +38,6 @@ import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 import 'package:wger/lamaral/gym_ui/toast.dart';
-import 'package:wger/lamaral/watch/gym_link.dart';
 
 import '../../helpers/fake_connectivity.dart';
 import '../../helpers/pump_app.dart';
@@ -47,6 +46,23 @@ import 'progression/harness.dart';
 
 /// Under the clock, the menu and the close button.
 const _headerBottom = 119.0;
+
+/// A message with a button, as gym mode can show one (the watch link's former "Encerrar aqui também?" was the case
+/// these checks were written for): test-only, so the layout and contrast checks keep a toast with its own action.
+void showToastWithButton(
+  ScaffoldMessengerState messenger, {
+  required bool pt,
+  required VoidCallback onEnd,
+}) {
+  messenger.showSnackBar(
+    SnackBar(
+      content: Text(pt ? 'Mensagem de teste com um botão.' : 'A test message with a button.'),
+      duration: const Duration(minutes: 1),
+      persist: false,
+      action: SnackBarAction(label: pt ? 'Encerrar' : 'End', onPressed: onEnd),
+    ),
+  );
+}
 
 void main() {
   installFakeConnectivity();
@@ -96,7 +112,7 @@ void main() {
     expect(box.top, greaterThanOrEqualTo(_headerBottom), reason: where);
   }
 
-  /// Shows the app's own messages for no connection and an ended session, then the watch's question with its button,
+  /// Shows the app's own messages for no connection and an ended session, then a message with its own button,
   /// on the page that is open.
   Future<void> check(GymHarness g, String where) async {
     final messenger = ScaffoldMessenger.of(page(g.t));
@@ -105,7 +121,7 @@ void main() {
       (() => handleError(http.ClientException('offline'), null), [Icons.warning_rounded]),
       (showSessionExpiredSnackbar, [Icons.warning_rounded]),
       (
-        () => freyaAskEndHere(messenger, pt: l.localeName.startsWith('pt'), onEnd: () {}),
+        () => showToastWithButton(messenger, pt: l.localeName.startsWith('pt'), onEnd: () {}),
         <IconData>[],
       ),
     ]) {
@@ -169,7 +185,7 @@ void main() {
   testGym("The page's button and the toast's own button both take a tap", (t) async {
     final g = await GymHarness.open(t, straight());
     var ended = 0;
-    freyaAskEndHere(ScaffoldMessenger.of(page(t)), pt: true, onEnd: () => ended++);
+    showToastWithButton(ScaffoldMessenger.of(page(t)), pt: true, onEnd: () => ended++);
     await g.settle();
     await t.tap(find.byTooltip('Próximo'));
     await g.settle();
@@ -259,7 +275,7 @@ void main() {
     await g.settle();
     await t.ensureVisible(find.byType(FreyaPrimaryButton));
     await g.settle();
-    freyaAskEndHere(ScaffoldMessenger.of(page(t)), pt: true, onEnd: () {});
+    showToastWithButton(ScaffoldMessenger.of(page(t)), pt: true, onEnd: () {});
     await g.settle();
     expect(toast(t).top, greaterThanOrEqualTo(_headerBottom));
     expect(toast(t).bottom, lessThanOrEqualTo(667 - 360));
@@ -312,7 +328,7 @@ void main() {
         await t.pumpAndSettle();
       }
 
-      freyaAskEndHere(messenger, pt: true, onEnd: () {});
+      showToastWithButton(messenger, pt: true, onEnd: () {});
       await t.pumpAndSettle();
       expect(contrast(ink(find.text('Encerrar')), ground()), greaterThan(4.5));
       expect(toastIcons(t), isEmpty);
@@ -345,7 +361,7 @@ void main() {
   testGym('For VoiceOver a toast ends above the buttons too', (t) async {
     final semantics = t.ensureSemantics();
     final g = await GymHarness.open(t, straight());
-    freyaAskEndHere(ScaffoldMessenger.of(page(t)), pt: true, onEnd: () {});
+    showToastWithButton(ScaffoldMessenger.of(page(t)), pt: true, onEnd: () {});
     await g.settle();
     Rect? spokenToast;
     void walk(SemanticsNode node, Matrix4 parent) {
