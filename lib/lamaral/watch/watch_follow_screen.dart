@@ -24,9 +24,9 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:wger/core/formatting/formatting.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/lamaral/gym_ui/strings.dart';
@@ -255,10 +255,14 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
             child: Semantics(
               label: t.restLeft(_clock(restLeft)),
               excludeSemantics: true,
-              child: Text(
-                _clock(restLeft),
-                textAlign: TextAlign.center,
-                style: freyaNumberStyle(72, color: c.label),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  _clock(restLeft),
+                  maxLines: 1,
+                  softWrap: false,
+                  style: freyaNumberStyle(72, color: c.label),
+                ),
               ),
             ),
           ),
@@ -299,23 +303,29 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
         ...banners,
         _Hint('${watchLeadsHint(pt)} ${watchLeadsSetsDone(pt, live.done.length)}'),
         if (setKey != null) ...[
-          _Stepper(
-            label: FreyaTexts.repsShort,
-            value: _values.reps == null ? '–' : number.format(_values.reps),
-            enabled: f.canAct,
-            onMinus: () => _edit(_with(reps: math.max(0, (_values.reps ?? 0) - 1))),
-            onPlus: () => _edit(_with(reps: (_values.reps ?? 0) + 1)),
+          _pair(
+            _Stepper(
+              label: FreyaTexts.repsShort,
+              short: FreyaTexts.repsShort,
+              value: _values.reps == null ? '–' : number.format(_values.reps),
+              enabled: f.canAct,
+              onMinus: () => _edit(_with(reps: math.max(0, (_values.reps ?? 0) - 1))),
+              onPlus: () => _edit(_with(reps: (_values.reps ?? 0) + 1)),
+            ),
+            _Stepper(
+              label: '${t.weight} (${lb ? FreyaTexts.lb : FreyaTexts.kg})',
+              short: lb ? FreyaTexts.lb : FreyaTexts.kg,
+              value: _values.weight == null ? '–' : number.format(_values.weight),
+              enabled: f.canAct,
+              onMinus: () =>
+                  _edit(_with(weight: math.max(0, (_values.weight ?? 0) - (lb ? 5 : 2.5)))),
+              onPlus: () => _edit(_with(weight: (_values.weight ?? 0) + (lb ? 5 : 2.5))),
+            ),
           ),
-          _Stepper(
-            label: '${t.weight} (${lb ? FreyaTexts.lb : FreyaTexts.kg})',
-            value: _values.weight == null ? '–' : number.format(_values.weight),
-            enabled: f.canAct,
-            onMinus: () =>
-                _edit(_with(weight: math.max(0, (_values.weight ?? 0) - (lb ? 5 : 2.5)))),
-            onPlus: () => _edit(_with(weight: (_values.weight ?? 0) + (lb ? 5 : 2.5))),
-          ),
+          const SizedBox(height: 12),
           _Stepper(
             label: FreyaTexts.rir,
+            short: FreyaTexts.rir,
             value: _values.rir == null ? '–' : number.format(_values.rir),
             enabled: f.canAct,
             onMinus: () => _edit(_with(rir: math.max(0, (_values.rir ?? 0) - 1))),
@@ -331,6 +341,18 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
       ),
     );
   }
+
+  /// Side by side as on the log page; one above the other with large text.
+  Widget _pair(Widget a, Widget b) => MediaQuery.textScalerOf(context).scale(17) > 17 * 1.35
+      ? Column(children: [a, const SizedBox(height: 12), b])
+      : Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: a),
+            const SizedBox(width: 12),
+            Expanded(child: b),
+          ],
+        );
 
   WatchLinkValues _with({num? reps, num? weight, num? rir}) => WatchLinkValues(
     reps: reps ?? _values.reps,
@@ -370,7 +392,12 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
                       padding: const EdgeInsets.only(top: 12, bottom: 8),
                       child: Semantics(
                         header: true,
-                        child: Text(title, style: Theme.of(context).textTheme.headlineSmall),
+                        child: Text(
+                          title,
+                          style: Theme.of(
+                            context,
+                          ).textTheme.headlineMedium!.copyWith(fontWeight: FontWeight.w800),
+                        ),
                       ),
                     ),
                     ...children,
@@ -456,17 +483,21 @@ class _Banner extends StatelessWidget {
   }
 }
 
-/// One number with − and + (44 pt each): the phone types nothing, so no keyboard and no locale parsing.
+/// One number in a card, as on gym mode's log page, with − and + (44 pt each): the phone types nothing, so no keyboard
+/// and no locale parsing.
 class _Stepper extends StatelessWidget {
   const _Stepper({
     required this.label,
+    required this.short,
     required this.value,
     required this.enabled,
     required this.onMinus,
     required this.onPlus,
   });
 
+  /// Read by VoiceOver and in the buttons' names ("Peso (kg)"); [short] is shown ("KG").
   final String label;
+  final String short;
   final String value;
   final bool enabled;
   final VoidCallback onMinus;
@@ -475,35 +506,54 @@ class _Stepper extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = FreyaColors.of(context);
+    final text = Theme.of(context).textTheme;
     final pt = FreyaTexts.of(context).pt;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
+    return FreyaChamferCard(
+      padding: const EdgeInsets.fromLTRB(12, 14, 12, 14),
+      child: Column(
         children: [
-          Expanded(
-            child: Semantics(
-              label: label,
-              value: value,
-              excludeSemantics: true,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(label, style: TextStyle(color: c.secondaryLabel, fontSize: 15)),
-                  Text(value, style: freyaNumberStyle(34, color: c.label)),
-                ],
-              ),
+          Semantics(
+            label: label,
+            value: value,
+            excludeSemantics: true,
+            child: Column(
+              children: [
+                Text(
+                  short.toUpperCase(),
+                  style: text.bodySmall!.copyWith(
+                    color: c.secondaryLabel,
+                    letterSpacing: 0.6,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                SizedBox(
+                  width: double.infinity,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(value, style: freyaNumberStyle(60, color: c.label)),
+                  ),
+                ),
+              ],
             ),
           ),
-          FreyaSquareButton(
-            icon: Icons.remove_rounded,
-            tooltip: watchLeadsMinus(pt, label),
-            onPressed: enabled ? onMinus : null,
-          ),
-          const SizedBox(width: 8),
-          FreyaSquareButton(
-            icon: Icons.add_rounded,
-            tooltip: watchLeadsPlus(pt, label),
-            onPressed: enabled ? onPlus : null,
+          const SizedBox(height: 6),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 12,
+            runSpacing: 8,
+            children: [
+              FreyaSquareButton(
+                icon: Icons.remove_rounded,
+                tooltip: watchLeadsMinus(pt, label),
+                onPressed: enabled ? onMinus : null,
+              ),
+              FreyaSquareButton(
+                icon: Icons.add_rounded,
+                tooltip: watchLeadsPlus(pt, label),
+                onPressed: enabled ? onPlus : null,
+              ),
+            ],
           ),
         ],
       ),
