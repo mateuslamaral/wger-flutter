@@ -176,11 +176,17 @@ void main() {
       });
     }
 
-    for (final overview in [false, true]) {
-      testGym('an exercise added on the end page gets its own form (overview pages: $overview)', (
-        t,
-      ) async {
-        final g = await GymHarness.open(t, two(), restPages: false);
+    for (final (name, overview, emptySlot) in [
+      ('sets only', false, false),
+      ('overview pages', true, false),
+      ('a day with an empty slot', false, true),
+    ]) {
+      testGym('an exercise added on the end page gets its own form: $name', (t) async {
+        final g = await GymHarness.open(t, two()..emptySlot = emptySlot, restPages: false);
+        expect(
+          g.state.pages.where((p) => p.type == PageType.set && p.exercises.isEmpty),
+          hasLength(emptySlot ? 1 : 0),
+        );
         g.h.container.read(gymStateProvider.notifier).setShowExercisePages(overview);
         await g.settle();
         final sets = [

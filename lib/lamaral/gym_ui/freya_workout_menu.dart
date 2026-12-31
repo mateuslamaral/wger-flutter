@@ -66,7 +66,7 @@ class _FreyaWorkoutMenuState extends ConsumerState<FreyaWorkoutMenu> {
     Navigator.of(context).pop();
   }
 
-  /// A new exercise is in, [before] are the ones there were. Added from the end page, it took that page's place: it is
+  /// A new exercise is in, [before] are all the pages there were, empty slots too. Added from the end page, it took that page's place: it is
   /// opened, or its page would keep the form of the last set and save over it. On the way there it only waits its turn.
   void _added(List<PageEntry> before) {
     setState(() => _adding = false);
@@ -161,7 +161,7 @@ class _FreyaWorkoutMenuState extends ConsumerState<FreyaWorkoutMenu> {
                         ExerciseAddWidget(
                           last.key,
                           key: _opened,
-                          onDone: () => _added(pages),
+                          onDone: () => _added(gym.pages),
                         ),
                     ],
                     if (below) ...buttons,

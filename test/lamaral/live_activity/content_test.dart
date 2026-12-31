@@ -20,6 +20,7 @@
 
 import 'dart:convert';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wger/core/consts.dart';
@@ -65,7 +66,11 @@ void main() {
     for (final (locale, form) in [(ptBR, '987,5'), (en, '987.5')]) {
       test(locale.languageCode, () {
         f.dispose();
-        f = LaFixture(routine: laRoutine(weightA: 987.5, reprA: '10 × $form kg'));
+        // The workout starts at t0: the real clock's seconds can have the 987 looked for below
+        f = withClock(
+          Clock.fixed(t0),
+          () => LaFixture(routine: laRoutine(weightA: 987.5, reprA: '10 × $form kg')),
+        );
         final nowRest = t0.add(const Duration(seconds: 10));
         final cases = <String, FreyaActivityContent>{};
         f.onPage(f.logs[1]);
@@ -74,7 +79,10 @@ void main() {
         cases['resting'] = build(now: nowRest, locale: locale)!;
         cases['restOver'] = build(now: t0.add(const Duration(minutes: 5)), locale: locale)!;
         f.dispose();
-        f = LaFixture(routine: laRoutine(weightA: 987.5, reprA: '10 × $form kg', restA: null));
+        f = withClock(
+          Clock.fixed(t0),
+          () => LaFixture(routine: laRoutine(weightA: 987.5, reprA: '10 × $form kg', restA: null)),
+        );
         f.onPage(f.timers[0], restStartedAt: t0);
         cases['countUp'] = build(now: nowRest, locale: locale)!;
         // review fix 9: also the exercise-overview page, the general phase and the finished end map

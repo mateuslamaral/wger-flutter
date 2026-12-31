@@ -113,6 +113,9 @@ class FakeWger {
   bool singleSets = false;
   Set<int> supersets = const {};
 
+  /// The day begins with a slot without exercises.
+  bool emptySlot = false;
+
   /// The load of a second iteration (week); null: the plan has only one.
   num? secondWeek;
 
@@ -273,6 +276,7 @@ class FakeWger {
     'label': null,
     'day': _day,
     'slots': [
+      if (emptySlot) {'comment': '', 'is_superset': false, 'exercises': <int>[], 'sets': <Json>[]},
       for (final s in {for (final e in entries) e['slot'] as int})
         {
           'comment': '',
