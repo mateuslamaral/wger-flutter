@@ -65,6 +65,7 @@ import 'package:wger/lamaral/watch/link.dart';
 import 'package:wger/lamaral/watch/paths.dart';
 import 'package:wger/lamaral/watch/protocol.dart' show watchOwnerTag;
 import 'package:wger/lamaral/watch/stored_rest.dart';
+import 'package:wger/lamaral/watch/watch_follow.dart';
 
 import '../../../test_data/exercises.dart';
 import '../../../test_data/routines.dart';
@@ -121,6 +122,9 @@ void main() {
   /// The watch app's `freya_follow` answer (`watchFollows`): false for an older watch app.
   late bool follows;
 
+  /// The watch app's `freya_led` answer (`watchLed`, step 5): false for one that doesn't apply the phone's commands.
+  late bool led;
+
   /// The account WatchSync reports; tests change it and announce it with a new WatchStatus.
   late FreyaLinkAccount account;
 
@@ -147,6 +151,7 @@ void main() {
     ensured = [];
     startReply = 'started';
     follows = true;
+    led = true;
     watchReply = (live) => live;
     account = (owner: _owner, optedIn: true, signedOut: false);
     backendGate = null;
@@ -158,6 +163,7 @@ void main() {
       return switch (call.method) {
         'startWatchApp' => startReply,
         'watchFollows' => follows,
+        'watchLed' => led,
         'sendLink' when !watchReachable => throw MissingPluginException(),
         'sendLink' => watchReply(args! as String),
         _ => null,
@@ -289,7 +295,12 @@ void main() {
         addTearDown(c.dispose);
         startGym(c);
         await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.following);
-        expect(methods().take(1), ['startWatchApp']);
+        expect(methods().take(2), ['sendLink', 'startWatchApp']);
+        expect(
+          jsonDecode(sent.firstWhere((s) => s.$1 == 'sendLink').$2! as String),
+          {'v': 2, 'kind': 'status'},
+          reason: "step 5: the watch's own workout is asked about before the phone starts one",
+        );
         final live = lastLive();
         expect((live.owner, live.routineId, live.dayId, live.iteration), (_owner, 1, 1, 1));
         expect(live.setKey, '1:1');
@@ -312,7 +323,12 @@ void main() {
         await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.alone);
         await idle();
         expect(sent.map((s) => s.$1), contains('watchFollows'), reason: 'asked before the start');
-        expect(methods(), ['updateLinkContext'], reason: 'no startWatchApp, no message');
+        expect(
+          methods(),
+          ['sendLink', 'updateLinkContext'],
+          reason: 'no startWatchApp, no live: only the status ask (step 5)',
+        );
+        expect(sentLinks().whereType<WatchLinkLive>(), isEmpty);
       },
     );
 
@@ -325,7 +341,7 @@ void main() {
         startGym(c);
         await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.alone);
         await idle();
-        expect(methods(), ['startWatchApp', 'updateLinkContext']);
+        expect(methods(), ['sendLink', 'startWatchApp', 'updateLinkContext']);
         WatchLinkLive contextLive() =>
             parseWatchLink(
                   (sent.lastWhere((s) => s.$1 == 'updateLinkContext').$2! as Map)['live']!
@@ -336,7 +352,11 @@ void main() {
         // A change: the context follows (Acompanhar needs it), never a message.
         c.read(gymStateProvider.notifier).setCurrentPage(3);
         await until(() => contextLive().setKey == '1:2');
-        expect(methods(), isNot(contains('sendLink')));
+        expect(
+          methods().where((m) => m == 'sendLink'),
+          hasLength(1),
+          reason: 'only the status ask before the start, never a live',
+        );
         expect(c.read(freyaLinkStateProvider), FreyaLinkState.alone);
         // The watch's status is still answered with this session's live.
         final status = await fromNative('linkMessage', '{"v":2,"kind":"status"}');
@@ -1681,6 +1701,205 @@ void main() {
         expect(ui, isEmpty);
       });
     });
+  });
+
+  group('step 5: the phone follows a workout started on the watch', () {
+    const ownSid = '0193f1a2-7b00-7c3d-8e4f-00000000beef';
+
+    /// The watch's own workout, as its answer to `status`, `live` and `cmd` (§2.7).
+    String ownLive({String owner = _owner, String sid = ownSid}) => encodeWatchLink(
+      WatchLinkLive(
+        owner: owner,
+        sessionId: sid,
+        routineId: 1,
+        dayId: 1,
+        iteration: 1,
+        setKey: '1:1',
+        draft: null,
+        canLog: true,
+        rest: null,
+        paused: false,
+        phase: WatchLinkPhase.active,
+        done: const [],
+        lastSeq: 2,
+        unsent: 0,
+        workoutStart: workoutStart.millisecondsSinceEpoch,
+        sentAt: workoutStart.millisecondsSinceEpoch + 60000,
+        exercise: 'Supino reto',
+      ),
+    );
+
+    /// Answers `status` with the watch's own workout, anything else as before (an echo).
+    void watchRuns(String live) =>
+        watchReply = (m) => (jsonDecode(m) as Map)['kind'] == 'status' ? live : m;
+
+    test(
+      'status first: a workout of its own on the watch is followed; the phone starts nothing and writes nothing',
+      () async {
+        watchRuns(ownLive());
+        final c = containerWith();
+        addTearDown(c.dispose);
+        startGym(c);
+        await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.watchLeads);
+        await idle();
+        final f = c.read(watchFollowProvider)!;
+        expect((f.live.sessionId, f.live.lastSeq, f.led), (ownSid, 2, true));
+        expect(methods(), [
+          'sendLink',
+          'watchLed',
+        ], reason: 'no startWatchApp, no live, no context');
+        expect(sentLinks().whereType<WatchLinkLive>(), isEmpty);
+        expect(
+          await PreferenceHelper.asyncPref.getString(freyaLinkSessionKey),
+          isNull,
+          reason: 'no id of its own published (switch review, step 5 point 3)',
+        );
+        expect(ensured, isEmpty);
+        // gym mode moving on starts nothing either
+        c.read(gymStateProvider.notifier).setCurrentPage(2);
+        await idle();
+        expect(methods(), ['sendLink', 'watchLed']);
+      },
+    );
+
+    test('an older watch app without freya_led is followed read-only', () async {
+      watchRuns(ownLive());
+      led = false;
+      final c = containerWith();
+      addTearDown(c.dispose);
+      startGym(c);
+      await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.watchLeads);
+      expect(c.read(watchFollowProvider)!.led, isFalse);
+      expect(c.read(watchFollowProvider)!.canAct, isFalse);
+    });
+
+    test("another account's workout on the watch: the phone leads its own as before", () async {
+      watchRuns(ownLive(owner: '8@3f2a9c1e'));
+      final c = containerWith();
+      addTearDown(c.dispose);
+      startGym(c);
+      await until(() => c.read(freyaLinkStateProvider) != FreyaLinkState.off);
+      await until(() => methods().contains('startWatchApp'));
+      expect(c.read(watchFollowProvider), isNull);
+    });
+
+    test("the watch following this phone's own session is not mistaken for its own workout", () async {
+      // A first open: the phone's session, which the watch follows (its status answer is that session's live).
+      final c = containerWith();
+      addTearDown(c.dispose);
+      startGym(c);
+      await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.following);
+      final phoneSid = lastLive().sessionId;
+      c.dispose();
+      // The app comes back to the same workout: the watch's status answer is the phone's own session.
+      sent.clear();
+      watchRuns(ownLive(sid: phoneSid));
+      final again = containerWith();
+      addTearDown(again.dispose);
+      startGym(again);
+      await until(() => again.read(freyaLinkStateProvider) == FreyaLinkState.following);
+      expect(again.read(watchFollowProvider), isNull);
+      expect(lastLive().sessionId, phoneSid);
+    });
+
+    for (final (what, mark) in <(String, Future<void> Function())>[
+      ('took a command', () => ledger.setLinkSeq(ownSid, 3, workoutStart)),
+      ('decided in Revisar', () => ledger.markLinkDone(ownSid, [1], _owner, workoutStart)),
+    ]) {
+      test(
+        "a session this phone led ($what, no longer the saved one) is never followed as the watch's own",
+        () async {
+          await mark();
+          watchRuns(ownLive());
+          final c = containerWith();
+          addTearDown(c.dispose);
+          startGym(c);
+          await until(() => methods().contains('startWatchApp'));
+          expect(c.read(watchFollowProvider), isNull);
+        },
+      );
+    }
+
+    test('a set already done on the phone: never asked, the phone leads it', () async {
+      watchRuns(ownLive());
+      final c = containerWith();
+      addTearDown(c.dispose);
+      final n = c.read(gymStateProvider.notifier);
+      startGym(c);
+      n.state = n.state.copyWith(progress: {'log:1:1': const PageProgress(done: true)});
+      await until(() => c.read(freyaLinkStateProvider) != FreyaLinkState.off);
+      await idle();
+      expect(c.read(watchFollowProvider), isNull);
+      expect(sentLinks().whereType<WatchLinkStatus>(), isEmpty);
+    });
+
+    test('closing a followed workout that ended: gym mode leaves, holding nothing', () async {
+      watchRuns(ownLive());
+      final c = containerWith();
+      addTearDown(c.dispose);
+      startGym(c);
+      await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.watchLeads);
+      c.read(freyaGymLinkProvider).closeWatchFollow();
+      expect(c.read(watchFollowProvider), isNull);
+      expect(c.read(freyaLinkStateProvider), FreyaLinkState.off);
+      expect(c.read(gymStateProvider).isInitialized, isFalse);
+      expect(ui, ['leave']);
+    });
+
+    test(
+      'busy with its own workout (an older phone flow): asked again until it ends, then alone',
+      () async {
+        var busy = true;
+        watchReply = (m) {
+          if ((jsonDecode(m) as Map)['kind'] == 'status') {
+            return m; // not answered with a workout: the phone leads
+          }
+          return busy ? ownLive() : '{"v":2,"kind":"idle","unsent":0}';
+        };
+        final c = ProviderContainer.test(
+          overrides: [
+            freyaTogetherProvider.overrideWithValue(true),
+            driftPowerSyncDatabase.overrideWithValue(db),
+            freyaLinkAccountProvider.overrideWithValue(() => account),
+            freyaLinkUiProvider.overrideWithValue((leaveGymMode: () => ui.add('leave'))),
+            freyaGymLinkProvider.overrideWith((ref) {
+              final l = FreyaGymLink(
+                ref,
+                resendEvery: const Duration(milliseconds: 20),
+                resendTries: 2,
+              );
+              ref.onDispose(l.dispose);
+              l.start();
+              return l;
+            }),
+            freyaLinkBackendProvider.overrideWithValue(
+              () async => FreyaLinkBackend(
+                owner: _owner,
+                ledger: ledger,
+                paths: paths,
+                repo: WorkoutLogRepository(db),
+                ensureSession: (s) async => ensured.add(s),
+                openSession: (routineId, at) =>
+                    freyaOpenWorkoutSession(db, routineId: routineId, at: at),
+              ),
+            ),
+          ],
+        );
+        addTearDown(c.dispose);
+        c.read(freyaGymLinkProvider);
+        startGym(c);
+        await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.watchBusy);
+        final lives = sentLinks().whereType<WatchLinkLive>().length;
+        await until(() => sentLinks().whereType<WatchLinkLive>().length >= lives + 3);
+        expect(
+          c.read(freyaLinkStateProvider),
+          FreyaLinkState.watchBusy,
+          reason: 'more than resendTries: a busy watch is asked for as long as it is busy',
+        );
+        busy = false;
+        await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.alone);
+      },
+    );
   });
 
   group('part 2: same set, same values', () {

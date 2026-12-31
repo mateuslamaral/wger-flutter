@@ -38,6 +38,9 @@ enum FreyaLinkState {
 
   /// The watch didn't start or doesn't answer: Phone alone. The phone's own rest alerts work as always.
   alone,
+
+  /// Step 5: the phone follows the watch's own workout (Watch-led); it holds no workout of its own meanwhile.
+  watchLeads,
 }
 
 class FreyaLinkStateNotifier extends Notifier<FreyaLinkState> {
