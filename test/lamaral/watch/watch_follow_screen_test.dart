@@ -4,10 +4,10 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 import 'package:wger/lamaral/watch/channel.dart';
 import 'package:wger/lamaral/watch/link.dart';
@@ -313,6 +313,14 @@ void main() {
             textScale: 3,
           );
           expect(tester.takeException(), isNull);
+          final countdown = find.descendant(
+            of: find.byType(Scrollable),
+            matching: find.textContaining(RegExp(r'^\d+:\d\d$')),
+          );
+          if (name == 'rest') {
+            final box = tester.getSize(countdown);
+            expect(box.width, greaterThan(box.height), reason: 'the countdown stays on one line');
+          }
           expect(
             find.descendant(of: find.byType(Scrollable), matching: find.byType(FreyaPrimaryButton)),
             findsOneWidget,
