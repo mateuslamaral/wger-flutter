@@ -1152,17 +1152,6 @@
         }
       }
     },
-    "Salvar no Saúde": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Save to Health"
-          }
-        }
-      }
-    },
     "Segunda": {
       "extractionState": "manual",
       "localizations": {

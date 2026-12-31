@@ -75,7 +75,7 @@ struct RootView: View {
       Group {
         if m.followHealthDenied {
           HealthDeniedView()
-        } else if m.followHealthFailed {
+        } else if m.followHealthFailed || m.ownHealthFailed {
           HealthFailedView()
         } else if m.followWaitScreen != nil {
           FollowWaitView()

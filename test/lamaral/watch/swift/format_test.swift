@@ -218,7 +218,7 @@ struct FormatTests {
                    "Pular exercício", "+30 s", "Anterior", "Próximo", "Até a falha", "Máx. repetições", "Tempo",
                    "peso corporal", "Carga extra", "Anilhas", "Distância", "Velocidade", "RIR %@", "Aquecimento",
                    "Superset · %lld de %lld", "Encerrar", "Pausar", "Retomar", "Bloquear", "Encerrar treino",
-                   "Encerrar agora?", "Voltar ao treino", "Salvar no Saúde", "Não salvar",
+                   "Encerrar agora?", "Voltar ao treino", "Não salvar",
                    "As séries registradas são mantidas.", "%lld de %lld séries", "Em andamento", "Treino retomado",
                    "%lld séries ainda não sincronizadas", "%lld séries para revisar no iPhone", "Sincronizado %@",
                    "rotina de %@", "Abra a Freya no iPhone para começar", "Entre na Freya no iPhone",

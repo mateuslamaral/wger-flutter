@@ -213,10 +213,11 @@ struct ProtocolTests {
       check((try? JSONDecoder().decode(WatchEvent.self, from: Data(try up.json().utf8))) == up, "own output parses")
     }
 
-    run("the watch's whole context: its queue report and freya_follow (an older app has none, the phone leads none)") {
+    run("the watch's whole context: its queue report, freya_follow and freya_led (an older app lacks them)") {
       let c = try WatchContextReport.context(count: 3)
-      check(Set(c.keys) == ["freya_queue", "freya_follow"], "both keys, nothing else")
-      check(c["freya_follow"] as? String == "1", "the value the phone checks")
+      check(Set(c.keys) == ["freya_queue", "freya_follow", "freya_led"], "the three keys, nothing else")
+      check(c["freya_follow"] as? String == "1", "the value the phone checks, never changed (step 5 plan)")
+      check(c["freya_led"] as? String == "1", "step 5: this watch applies the phone's commands to its own workout")
       let q = try JSONDecoder().decode(QueueReport.self, from: Data((c["freya_queue"] as! String).utf8))
       check(q == QueueReport(count: 3), "the queue report as before")
     }

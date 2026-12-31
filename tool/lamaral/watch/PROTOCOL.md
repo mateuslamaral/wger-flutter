@@ -103,7 +103,9 @@ Log: `{ "id", "sessionId", "pageKey": "123:2", "slotEntryId": int, "exerciseId":
   (n 0–100000: events waiting for the server's confirmation, including those not yet delivered), updated when the
   count changes and after activation. WatchConnectivity keeps the latest across launches; an older phone ignores it.
   Since the switch PR the same context also holds `freya_follow` = `"1"` (both keys sent together, the context is
-  replaced whole): this watch app follows a workout the phone leads (§8). An older app has none.
+  replaced whole): this watch app follows a workout the phone leads (§8). An older app has none. Step 5 adds
+  `freya_led` = `"1"`: this watch applies the phone's commands to its own workout (Watch-led, §8). A key's value
+  never changes; a new ability gets a new key.
   The phone's `Desligar relógio` counts the larger of its own unconfirmed items and `count`, so it waits for sets
   still on the watch. The logout warning (W-D11) adds a line with `count` (which can include the phone's own items:
   they are not added up), or says the count is unknown when the report can't be read. Only what the phone itself
@@ -234,8 +236,8 @@ Values { "reps": num | null, "weight": num | null, "rir": num | null,     // eac
 - **Each `cmd` op carries exactly its fields, the others `null`:** `log` → `setKey` + `values` + `at` (when the set was logged on the sending device, whole ms, same range as rest
   ends; the phone dates the row by it, live and when kept from Revisar); `skipRest`/`addRest` →
   `rest` (the `endsAt` of the rest the sender saw); `select` → `setKey`; `pause` → `paused` (the target state);
-  `end` → `saveToHealth` (Watch-led, phone → watch) or `at` (Together, watch → phone: Encerrar's tap; Health stays
-  the watch's own).
+  `end` → `at`, the tap's time: Together (watch → phone, Encerrar's tap; Health stays the watch's own) and Watch-led
+  (phone → watch, step 5). The `saveToHealth` form parses but no watch applies it: Encerrar always saves.
 - **Rest ends** travel as whole milliseconds since 1970 on the sender's clock (2020-09-13 … 2100-01-01). The watch
   turns its `Date` into them with one function, `RestClock.millis` (rounded to the nearest), both when it builds `live`
   and when it checks a command's `rest` (`RestClock.matches`), so a `skipRest` applies only to the rest it names.
@@ -425,5 +427,20 @@ reason, is `tool/lamaral/watch/FOLLOW-PLAN.md` (revision 3).
   workout and deletes the waiting commands; any other (an expired login)
   stops following, keeps them and saves the workout if a set was logged in it. A `Desligar relógio` wipe whose count
   is below the events plus waiting commands keeps them all.
-- **The watch's own workout** answers the phone's `live` and `status` with its own `live`, so the phone shows
-  "Treino em andamento no relógio" and stops.
+- **The watch's own workout** answers the phone's `live`, `status` and `cmd` with its own `live` (Core
+  `LedCommands.live`): the shown set with its `draft` and `exercise`, `canLog` (the set is shown, not logged, no
+  hold running, not `Encerrar agora?`), `lastSeq` = the last phone command applied (`phoneSeq`, kept in
+  `session.json`), and `doneValues` of the latest 100 done sets. An older phone shows "Treino em andamento no
+  relógio" and stops; step 5's phone follows it.
+- **Watch-led commands (step 5, `LedCommands.apply`, host-tested in `led_test.swift`):** applied only to the watch's
+  own workout of the command's `owner` and `sessionId`, and only for a seq above `phoneSeq` (a lower or equal one is
+  answered and changes nothing; a refused one leaves `phoneSeq` below it, so the reply says "not applied"). `log`:
+  only the shown set, not logged, no hold, not `Encerrar agora?`, in the page's weight unit (or none); dated when the
+  watch applies it, then its rest and taps as the watch's own Registrar. `skipRest` / `addRest`: only the rest the
+  phone saw (`rest` = its `endsAt`). `pause`: the target state (already there: applied, no change). `end` (with
+  `at`): the watch's own end at the phone's tap, clamped between the last logged set (or the start) and the watch's
+  clock, saved to Health at once; at `ended` it is answered only.
+- **Encerrar ends the watch's own workout and saves it to Health at once** (Mateus, Dec 31), on either device: no
+  Salvar no Saúde / Não salvar; the summary shows "Salvando no Saúde…" until saved. A failed save keeps the workout
+  and asks ("O Saúde não salvou o treino", Tentar de novo / Não salvar); without Health permission it is discarded
+  and said once. A workout found ended at launch (the app stopped mid-save) is saved then, after recovery.

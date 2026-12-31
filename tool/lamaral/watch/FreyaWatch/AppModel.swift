@@ -37,6 +37,8 @@ final class AppModel: ObservableObject {
   private var recovering = false
   /// One follow save or discard at a time (with `FollowPhase.ending`: never a second save).
   private var followSaving = false
+  /// The watch's own workout is being saved to Health (one save at a time).
+  private var ownSaving = false
   private var followTimer: Task<Void, Never>?
 
   /// DEBUG fixture mode (`-FreyaFixture`): no HealthKit, no WatchConnectivity, no notifications, nothing persisted.
@@ -106,6 +108,9 @@ final class AppModel: ObservableObject {
       await recoverFollow(system: system)
       return
     }
+    // An own workout found ended (the app stopped before its save finished) is saved now, or asks: never a summary
+    // waiting for an answer it no longer offers.
+    defer { saveOwn() }
     if workout.hasSession { if system { apply(Recovery.decide(freya: session, hkRecovered: true, system: true, afterGrace: false)) }; return }
     var action = Recovery.decide(freya: session, hkRecovered: await workout.recover(), system: system, afterGrace: false)
     if action == .waitGrace {
@@ -294,6 +299,13 @@ final class AppModel: ObservableObject {
     if isFollowShown { return followEncerrar() }
     guard var s = session, s.phase != .ended else { return }
     let e = SessionEngine.end(&s, now: now)
+    endOwn(e, s)
+  }
+
+  /// The watch's own workout ended (its Encerrar, or the phone's in step 5): recorded, then saved to Health at once,
+  /// ending at the tap (Mateus, Dec 31: Encerrar ends the workout, no question after it). The summary shows "Salvando
+  /// no Saúde…" until it is saved.
+  private func endOwn(_ e: WatchEvent, _ s: SessionState) {
     record(e, s)
     cancelRest()
     if !demo {
@@ -302,17 +314,56 @@ final class AppModel: ObservableObject {
     }
     writeSnapshot()
     reloadComplications()
+    saveOwn()
   }
 
-  /// Summary: `Salvar no Saúde` / `Não salvar` (sets are kept either way, W-D12).
-  func finish(saveToHealth: Bool) async {
-    // A followed workout never asks: Encerrar saves at once, the phone's end saves as it chose (or with a set).
+  /// Saves the ended own workout once. A failed save keeps it and asks ("O Saúde não salvou o treino"); without
+  /// Health permission it is discarded and said once ("Sem permissão do Saúde"). Sets are kept either way (W-D12).
+  private func saveOwn() {
+    // Never while recovery still waits for HealthKit's session: a save without it would fail and ask.
+    guard !demo, !ownSaving, !recovering, let s = session, s.phase == .ended, s.healthSaveFailed != true else {
+      return
+    }
+    ownSaving = true
+    Task {
+      data.meta.hrMissing = !workout.sawHeartRate
+      let ok = await workout.finishReporting(save: true, end: s.session.end ?? now)
+      ownSaving = false
+      if ok { return closeOwn() }
+      if workout.sharingDenied {
+        workout.endDiscarding()
+        follow.healthDeniedNotice = true
+        persistFollow()
+        return closeOwn()
+      }
+      mutate { $0.healthSaveFailed = true }
+      tapIfHealthQuestion()
+    }
+  }
+
+  /// "O Saúde não salvou o treino" of the watch's own workout: Tentar de novo saves again, Não salvar discards.
+  private func answerOwnHealthFailed(retry: Bool) {
+    guard !ownSaving, session?.healthSaveFailed == true else { return }
+    if retry {
+      mutate { $0.healthSaveFailed = nil }
+      return saveOwn()
+    }
+    Task { await finish(saveToHealth: false) }
+  }
+
+  /// Ends the own workout's Health session ([saveToHealth] false: discarded) and closes it (sets kept, W-D12).
+  private func finish(saveToHealth: Bool) async {
     if isFollowShown { return }
     guard session?.phase == .ended else { return }
     if !demo {
       data.meta.hrMissing = !workout.sawHeartRate
       await workout.finish(save: saveToHealth, end: session?.session.end ?? now)
     }
+    closeOwn()
+  }
+
+  /// The ended own workout leaves: Hoje again.
+  private func closeOwn() {
     session = nil
     if !demo { files?.delete(File.session) }
     if data.applyPendingCopy() { persistCopy() }
@@ -337,7 +388,7 @@ final class AppModel: ObservableObject {
 
   /// "O Saúde não salvou o treino" just appeared: a tap on the wrist, so it isn't missed.
   private func tapIfHealthQuestion() {
-    guard !demo, followHealthFailed else { return }
+    guard !demo, followHealthFailed || ownHealthFailed else { return }
     WKInterfaceDevice.current().play(.failure)
   }
 
@@ -467,8 +518,6 @@ final class AppModel: ObservableObject {
     return v
   }
 
-  /// The summary's Salvar no Saúde / Não salvar show: only for the watch's own workout (Watch alone).
-  var summaryAsks: Bool { session != nil }
 
   /// Registrar shows: always for the watch's own workout; in follow mode only while the phone shows a set.
   var canLog: Bool { session != nil || follow.canLog }
@@ -580,8 +629,41 @@ final class AppModel: ObservableObject {
     case .status:
       if let own = session { return ownLive(own) }
       return followReply()
-    case .cmd, .idle:
+    case .cmd(let c):
+      // Step 5: the phone follows the watch's own workout. Without one, nothing to apply: the usual answer.
+      guard let own = session else { return followReply() }
+      applyLed(c, own)
+      return session.flatMap(ownLive)
+    case .idle:
       return nil
+    }
+  }
+
+  /// A phone command on the watch's own workout (Core `LedCommands`, host-tested), then what the watch's own button
+  /// does after it: the event recorded, the rest alert, HealthKit's pause, the save at once.
+  private func applyLed(_ c: LinkCommand, _ own: SessionState) {
+    var s = own
+    switch LedCommands.apply(c, to: &s, now: now, ids: ids.next) {
+    case .logged(let e):
+      record(e, s)
+      scheduleRest()
+      play(RestAlertPlan.afterLog(s))
+    case .rest:
+      commit(s)
+      if s.rest == nil { cancelRest() } else { scheduleRest() }
+    case .paused(let p):
+      commit(s)
+      if p {
+        workout.pause()
+        cancelRest()
+      } else {
+        workout.resume()
+        rescheduleRestIfRunning()
+      }
+    case .ended(let e):
+      endOwn(e, s)
+    case .answered:
+      if s != own { commit(s) }  // the seq of a command that changed nothing (already paused, already ended)
     }
   }
 
@@ -642,17 +724,9 @@ final class AppModel: ObservableObject {
     return try? LinkMessage.live(l).json()
   }
 
-  /// The watch's own workout as a `live`, so the phone stops sending its own.
+  /// The watch's own workout as a `live`: an older phone stops sending its own, step 5's follows it.
   private func ownLive(_ s: SessionState) -> String? {
-    let rest = s.rest.map { LinkRest(endsAt: RestClock.millis($0.endsAt), total: min(3600, max(0, $0.total))) }
-    let phase: LinkPhase = s.phase == .ended ? .ended : (s.phase == .endPrompt ? .endPrompt : .active)
-    let l = LinkLive(owner: s.owner, sessionId: s.session.id, routineId: s.session.routineId, dayId: s.session.dayId,
-                     iteration: s.session.iteration, setKey: s.phase == .active ? s.page.key : nil, draft: nil,
-                     canLog: true, rest: rest, paused: s.isPaused, phase: phase,
-                     done: Array(s.logs.keys.sorted().prefix(500)), lastSeq: 0,
-                     unsent: min(100_000, queue.entries.count + follow.unsentCount),
-                     workoutStart: RestClock.millis(s.session.start), sentAt: RestClock.millis(now), exercise: nil)
-    return try? LinkMessage.live(l).json()
+    try? LinkMessage.live(LedCommands.live(s, unsent: queue.entries.count + follow.unsentCount, now: now)).json()
   }
 
   /// This session's seqs WatchConnectivity still holds (a seq in flight is never used again).
@@ -795,10 +869,13 @@ final class AppModel: ObservableObject {
 
   /// "O Saúde não salvou o treino": the end's question, or a switch's old part.
   var followHealthFailed: Bool { session == nil && (follow.heldPart != nil || follow.current?.saveFailed == true) }
+  /// The same question for the watch's own workout.
+  var ownHealthFailed: Bool { session?.healthSaveFailed == true }
   var followHealthDenied: Bool { session == nil && follow.healthDeniedNotice }
 
   /// Tentar de novo (`retry`) or Não salvar on "O Saúde não salvou o treino".
   func answerHealthFailed(retry: Bool) {
+    if ownHealthFailed { return answerOwnHealthFailed(retry: retry) }
     guard !followSaving else { return }
     if follow.heldPart != nil {
       guard let e = follow.answerPart(retry: retry) else { return }

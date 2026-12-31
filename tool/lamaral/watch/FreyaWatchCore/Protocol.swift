@@ -394,12 +394,16 @@ public struct WipeCommand: Codable, Equatable {
 /// The watch's application context (PROTOCOL §2, §8), sent whole (WatchConnectivity replaces it): the queue report
 /// and `freya_follow`, which says this watch app follows a workout the phone leads. An older app has no
 /// `freya_follow` and starts a workout of its own when the phone opens it, so the phone never leads one (review M1).
+/// `freya_led` (step 5): this watch applies the phone's commands to its own workout; without it the phone shows the
+/// watch's workout read-only. A new ability gets a new key; a key's value never changes.
 public enum WatchContextReport {
   public static let followKey = "freya_follow"
   public static let follows = "1"
+  public static let ledKey = "freya_led"
+  public static let led = "1"
   public static func context(count: Int) throws -> [String: Any] {
     let data = try JSONEncoder().encode(QueueReport(count: count))
-    return [QueueReport.key: String(decoding: data, as: UTF8.self), followKey: follows]
+    return [QueueReport.key: String(decoding: data, as: UTF8.self), followKey: follows, ledKey: led]
   }
 }
 

@@ -42,6 +42,12 @@ public struct SessionState: Codable, Equatable {
   /// Follow mode (part 2): sets whose numbers came from the phone. Their draft is the page's (the phone's numbers),
   /// never the watch's own last set. Nil outside follow mode (and in a session saved before part 2).
   public var phoneNumbers: Set<String>?
+  /// Watch-led (step 5): the last phone command applied to this, the watch's own workout (`live.lastSeq`). Nil before
+  /// the first (and in a session saved before step 5).
+  public var phoneSeq: Int?
+  /// The watch's own workout, ended: its Health save failed ("O Saúde não salvou o treino", Tentar de novo / Não
+  /// salvar). Nil while it saves (Encerrar saves at once, step 5 plan).
+  public var healthSaveFailed: Bool?
 
   public var page: Page { pages[index] }
   public var isPaused: Bool { pausedAt != nil }
