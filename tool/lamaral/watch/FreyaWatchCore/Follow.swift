@@ -52,6 +52,19 @@ public struct FollowEdit: Codable, Equatable {
   public var before: LinkValues?
 }
 
+/// The phone's version of a set: its link's epoch and the set's rev (`live.draftEpoch`, `live.draftRev`).
+public struct FollowVersion: Codable, Equatable {
+  public var epoch: String
+  public var rev: Int
+}
+
+/// What a waiting edit was made on: the phone's version of its set as the watch last saw it (nil: never seen with
+/// an epoch), and the numbers the set showed before the edit.
+public struct FollowWaitBase: Codable, Equatable {
+  public var version: FollowVersion?
+  public var before: LinkValues
+}
+
 /// The phone's version of the shown set and the watch's edits (part 2, `FollowState.draft`).
 public struct FollowDraft: Codable, Equatable {
   /// From the newest `live`: its epoch and rev, the set they name, and the watch edit it included.
@@ -71,7 +84,17 @@ public struct FollowDraft: Codable, Equatable {
   public var waiting: [String: LinkValues]?
   /// The phone's numbers of the newest `live`'s set when an edit of it waits: the `before` of that edit once sent.
   public var waitingBefore: LinkValues?
+  /// Per waiting edit, what it was made on: a `live` with another version of the set (the phone changed it since, or
+  /// restarted) drops it, as it drops a sent edit.
+  public var waitingBase: [String: FollowWaitBase]?
+  /// The phone's version of each set as the newest `live` naming it had it.
+  public var seen: [String: FollowVersion]?
   public init() {}
+
+  mutating func dropWaiting(_ key: String) {
+    waiting?[key] = nil
+    waitingBase?[key] = nil
+  }
 }
 
 /// One followed session as the watch knows it.
@@ -106,8 +129,6 @@ public struct FollowState: Codable, Equatable {
   public var anySet = false
   /// The 20 min check asked the phone (`status`) and is waiting for its answer.
   public var statusAskedAt: Date?
-  /// "Treino no iPhone terminou?" is showing.
-  public var prompt = false
   /// The Health save of `ending` was started (`finishWorkout` called). A relaunch that finds no HealthKit session
   /// then knows it finished: it never saves a second workout.
   public var saveStarted = false
@@ -227,10 +248,9 @@ public enum FollowPartEffect: Equatable {
 
 public enum FollowTimeout: Equatable {
   case none
-  /// 20 min with no contact and no use: ask the phone (it is reachable).
+  /// 20 min with no contact and no use: ask the phone (it is reachable). No answer asks nothing on the watch: it
+  /// keeps going until the phone's `end` comes or the 60 min save.
   case askStatus
-  /// The `status` got no answer, or the phone isn't reachable: "Treino no iPhone terminou?".
-  case prompt
   /// 60 min: save, ending at the later of the last contact and the last use.
   case autoSave(endedAt: Date)
 }
@@ -366,7 +386,6 @@ public struct FollowData: Codable, Equatable {
         guard l.sentAt > s.lastSentAt else { return .stale }
         // A fresh answer: the phone is there, so no 20 min question is open.
         s.statusAskedAt = nil
-        s.prompt = false
         guard l.lastSeq >= s.highestSent else {
           return .behind(resend: outbox.filter { $0.sessionId == s.sessionId && $0.seq > l.lastSeq })
         }
@@ -434,10 +453,9 @@ public struct FollowData: Codable, Equatable {
       // The watch ended it (Encerrar): its summary decides Health, the phone's echo saves nothing.
       return .ignored
     case .following, .dropped:
-      // Ended on the phone: no question here. "Treino no iPhone terminou?", if it showed (out of reach or asleep
-      // when the phone ended it), goes; the phone's choice saves or discards.
+      // Ended on the phone: no question here, also when the watch was out of reach or asleep meanwhile; the
+      // phone's choice saves or discards.
       s.phase = .ending(save: e.save, endedAt: e.endedAt)
-      s.prompt = false
       if e.save { book.savedUntil[s.sessionId] = e.endedAt }
       current = s
       return .finish(save: e.save, endedAt: e.endedAt)
@@ -555,32 +573,23 @@ public struct FollowData: Codable, Equatable {
     guard let s = current, s.isActive else { return .none }
     let quiet = now.timeIntervalSince(s.endTime)
     if quiet >= FollowData.saveAfter { return .autoSave(endedAt: s.endTime) }
-    guard quiet >= FollowData.statusAfter else { return .none }
-    if s.prompt { return .prompt }
-    if reachable && s.statusAskedAt == nil { return .askStatus }
-    return reachable ? .none : .prompt
+    guard quiet >= FollowData.statusAfter, reachable, s.statusAskedAt == nil else { return .none }
+    return .askStatus
   }
 
   public mutating func askedStatus(now: Date) { current?.statusAskedAt = now }
 
-  /// The `status` got no `live` or `end` of this session back: show the prompt (review point 7).
-  public mutating func statusUnanswered() { current?.prompt = true }
-
-  /// The prompt's Continuar, or any tap on a follow screen.
+  /// Any tap on a follow screen.
   public mutating func use(now: Date) {
     guard current != nil else { return }
     current?.lastUse = now
-    current?.prompt = false
     current?.statusAskedAt = nil
   }
 
-  /// The prompt's Salvar / Descartar, or the 60 min save.
+  /// The 60 min save.
   public mutating func endHere(save: Bool, endedAt: Date) -> FollowEndEffect {
-    guard var s = current else { return .ignored }
-    if case .stopped = s.phase { return endStopped(save: save) }
-    guard s.isActive else { return .ignored }
+    guard var s = current, s.isActive else { return .ignored }
     s.phase = .ending(save: save, endedAt: endedAt)
-    s.prompt = false
     if save { book.savedUntil[s.sessionId] = endedAt }
     current = s
     return .finish(save: save, endedAt: endedAt)
@@ -626,6 +635,13 @@ public struct FollowData: Codable, Equatable {
 
   /// The summary's choice after Encerrar. "Não salvar" also replaces a save that is failing (never in flight:
   /// AppModel runs one save at a time).
+  /// The summary's Health choice (Salvar no Saúde / Não salvar) shows: only for a workout ended on the watch itself
+  /// (Encerrar) and not yet answered. One the phone ended, or the 60 min save, decides by itself and asks nothing.
+  public var asksHealth: Bool {
+    if case .stopped? = current?.phase { return true }
+    return false
+  }
+
   public mutating func endStopped(save: Bool) -> FollowEndEffect {
     guard var s = current else { return .ignored }
     if case .ending(true, let at) = s.phase, !save {
@@ -684,10 +700,9 @@ public struct FollowData: Codable, Equatable {
     book.noteSeq(s.sessionId, seq, at: now)
     s.anySet = true
     s.lastUse = now
-    s.prompt = false
     current = s
     s.draft?.pending[key] = nil
-    s.draft?.waiting?[key] = nil  // the log carries its values
+    s.draft?.dropWaiting(key)  // the log carries its values
     current = s
     outbox.append(FollowPending(owner: s.owner, sessionId: s.sessionId, seq: seq, json: json, queuedAt: now))
     return (json, s.view.rest != nil ? .restStart : .logged)
@@ -772,6 +787,13 @@ public struct FollowData: Codable, Equatable {
     let v = LinkValues(reps: values.reps, weight: values.weight, rir: values.rir, weightUnit: p.weightUnitId)
     var d = s.draft ?? FollowDraft()
     guard d.key == key, d.open, let epoch = d.epoch else {
+      if d.waitingBase?[key] == nil {
+        // A version seen before the phone's link restarted (another epoch) says nothing now: rev 0 of the current one.
+        let known = d.seen?[key].flatMap { $0.epoch == d.epoch ? $0 : nil }
+        let base = FollowWaitBase(version: known ?? d.epoch.map { FollowVersion(epoch: $0, rev: 0) },
+                                  before: LinkValues(reps: p.reps, weight: p.weight, rir: p.rir, weightUnit: p.weightUnitId))
+        d.waitingBase = (d.waitingBase ?? [:]).merging([key: base]) { $1 }
+      }
       d.waiting = (d.waiting ?? [:]).merging([key: v]) { $1 }
       s.draft = d
       FollowView.show(v, key: key, in: &s.view)
@@ -785,7 +807,7 @@ public struct FollowData: Codable, Equatable {
     e.before = d.pending[key]?.before ?? d.waitingBefore
       ?? LinkValues(reps: p.reps, weight: p.weight, rir: p.rir, weightUnit: p.weightUnitId)
     d.pending[key] = e
-    d.waiting?[key] = nil
+    d.dropWaiting(key)
     d.waitingBefore = nil
     s.draft = d
     FollowView.show(v, key: key, in: &s.view)
@@ -837,6 +859,16 @@ public struct FollowData: Codable, Equatable {
     d.watchEdit = l.watchEdit
     d.open = l.setKey != nil && l.draft != nil
     if let key = l.setKey { d.counters[key] = max(d.counters[key] ?? 0, l.watchEdit) }
+    if let key = l.setKey, let ep = l.draftEpoch {
+      let version = FollowVersion(epoch: ep, rev: l.draftRev)
+      // A waiting edit made on an older version of the set (the phone changed it since, or restarted): the phone's
+      // numbers win, as over a sent edit; without a draft, those it showed before the edit.
+      if let b = d.waitingBase?[key], b.version != version {
+        if l.draft == nil, s.view.logs[key] == nil { FollowView.show(b.before, key: key, in: &s.view) }
+        d.dropWaiting(key)
+      }
+      d.seen = (d.seen ?? [:]).merging([key: version]) { $1 }
+    }
     // No draft for the set: the phone doesn't take an edit of it now (an overview, a rest), so one it hasn't taken
     // in is dropped and the set shows what it did before, never a value the phone doesn't have.
     if !d.open, let key = l.setKey, let e = d.pending[key], e.edit > l.watchEdit, s.view.logs[key] == nil,
@@ -849,7 +881,7 @@ public struct FollowData: Codable, Equatable {
     if let key = l.setKey, let e = d.pending[key], s.view.logs[key] == nil { FollowView.show(e.values, key: key, in: &s.view) }
     // Waiting edits: a logged set's goes (on either device); the rest keep showing over the phone's numbers. The
     // phone's numbers of the set it now takes an edit of are what that edit replaces (`sendWaiting`).
-    d.waiting = d.waiting?.filter { k, _ in s.view.logs[k] == nil }
+    for key in (d.waiting ?? [:]).keys where s.view.logs[key] != nil { d.dropWaiting(key) }
     d.waitingBefore = nil
     for (key, v) in d.waiting ?? [:] {
       if d.open, key == l.setKey, let i = s.view.pages.firstIndex(where: { $0.key == key }) {

@@ -305,8 +305,8 @@ final class AppModel: ObservableObject {
   /// Summary: `Salvar no Saúde` / `Não salvar` (sets are kept either way, W-D12).
   func finish(saveToHealth: Bool) async {
     if isFollowShown {
-      // "Não salvar" also replaces a save that keeps failing, but never one in flight.
-      guard !followSaving else { return }
+      // Only the watch's own Encerrar asks: never a workout the phone ended, which saves as the phone chose.
+      guard !followSaving, follow.asksHealth else { return }
       runFollowEnd(follow.endStopped(save: saveToHealth))
       persistFollow()
       return
@@ -470,11 +470,13 @@ final class AppModel: ObservableObject {
     return v
   }
 
+  /// The summary's Salvar no Saúde / Não salvar show: the watch's own workout, or one ended here by Encerrar.
+  var summaryAsks: Bool { session != nil || follow.asksHealth }
+
   /// Registrar shows: always for the watch's own workout; in follow mode only while the phone shows a set.
   var canLog: Bool { session != nil || follow.canLog }
 
   var followWaitScreen: FollowWaitScreen? { session == nil ? follow.waitScreen(now: now) : nil }
-  var followPrompt: Bool { session == nil && follow.current?.prompt == true }
 
   /// Hoje's "Treino no iPhone · Acompanhar".
   var acompanharOffer: Bool {
@@ -854,17 +856,6 @@ final class AppModel: ObservableObject {
     }
   }
 
-  /// The prompt "Treino no iPhone terminou?": Salvar, Descartar, or Continuar (nil).
-  func answerPrompt(save: Bool?) {
-    guard let s = follow.current else { return }
-    if let save {
-      runFollowEnd(follow.endHere(save: save, endedAt: s.endTime))
-    } else {
-      follow.use(now: now)
-    }
-    persistFollow()
-  }
-
   private func runFollowEnd(_ e: FollowEndEffect) {
     switch e {
     case .finish(let save, let at):
@@ -992,16 +983,7 @@ final class AppModel: ObservableObject {
           default: break
           }
         }
-        // No answer that counts: the prompt (review point 7).
-        self.follow.statusUnanswered()
-        self.persistFollow()
-        self.play(.restEnd)
-      }
-    case .prompt:
-      if follow.current?.prompt == false {
-        follow.statusUnanswered()
-        persistFollow()
-        play(.restEnd)
+        // No answer: nothing is asked here. The phone's queued `end` ends it when it arrives, else the 60 min save.
       }
     case .autoSave(let at):
       runFollowEnd(follow.endHere(save: true, endedAt: at))

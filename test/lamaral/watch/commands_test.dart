@@ -123,18 +123,15 @@ class _Gym implements WatchLinkGym {
     loggedRows.add(row);
   }
 
-  /// The instant after which the phone logged a set (none when null).
+  /// The date of the latest set gym mode shows as logged (none when null).
   DateTime? phoneSetAt;
 
   @override
-  bool phoneLoggedAfter(DateTime at) => phoneSetAt?.isAfter(at) ?? false;
+  DateTime? lastLoggedAt() => phoneSetAt;
 
   @override
   Future<void> endWorkout(String sessionId, DateTime at) async =>
       calls.add('end $sessionId ${at.toUtc().millisecondsSinceEpoch}');
-
-  @override
-  void askToEnd(String sessionId) => calls.add('ask $sessionId');
 }
 
 void main() {
@@ -495,48 +492,56 @@ void main() {
         expect(gym.calls, ['logged 102:1', 'logged 102:2', 'end $_sid $_endAt']);
       });
 
-      test('a set logged on the phone after it: the phone asks, the workout goes on', () async {
-        gym.phoneSetAt = DateTime.fromMillisecondsSinceEpoch(_endAt + 1000, isUtc: true);
-        final h = await open();
-        expect(await h.handle(_end(1)), [(1, WatchCommandOutcome.applied)]);
-        expect(gym.calls, ['ask $_sid']);
-      });
+      test(
+        'a set logged on the phone after it: the workout ends too, without a question, at that set',
+        () async {
+          gym.phoneSetAt = DateTime.fromMillisecondsSinceEpoch(_endAt + 1000, isUtc: true);
+          final h = await open();
+          expect(await h.handle(_end(1)), [(1, WatchCommandOutcome.applied)]);
+          expect(gym.calls, ['end $_sid ${_endAt + 1000}']);
+        },
+      );
 
-      test('a set logged on the phone before it does not stop it', () async {
+      test('a set logged on the phone before it: the workout ends at the tap', () async {
         gym.phoneSetAt = DateTime.fromMillisecondsSinceEpoch(_endAt - 1000, isUtc: true);
         final h = await open();
         await h.handle(_end(1));
         expect(gym.calls, ['end $_sid $_endAt']);
       });
 
-      test('a set saved on the phone after it asks, though its form opened before it', () async {
-        final endAt = DateTime.fromMillisecondsSinceEpoch(_endAt, isUtc: true);
-        var at = endAt.add(const Duration(minutes: 1));
-        final h = await WatchCommandHandler.open(
-          session: const WatchLinkSession(sessionId: _sid, owner: _owner, sets: _plan),
-          gym: gym,
-          repo: WorkoutLogRepository(db),
-          ledger: ledger,
-          paths: paths,
-          now: () => at,
-        );
-        // The form opened before the watch's tap; the set was saved after it.
-        final log = _plan['102:1']!.toLog(
-          sessionId: null,
-          values: const WatchLinkValues(reps: 8, weight: 60, rir: 2),
-          date: endAt.subtract(const Duration(minutes: 1)),
-        );
-        await h.phoneWrite(
-          '102:1',
-          log,
-          extra: false,
-          add: () => WorkoutLogRepository(db).addLocalDrift(log),
-          update: () => WorkoutLogRepository(db).updateLocalDrift(log),
-        );
-        at = endAt.add(const Duration(minutes: 2));
-        expect(await h.handle(_end(1)), [(1, WatchCommandOutcome.applied)]);
-        expect(gym.calls, ['ask $_sid']);
-      });
+      test(
+        'a set saved on the phone after it, its form opened before it: ended at that save',
+        () async {
+          final endAt = DateTime.fromMillisecondsSinceEpoch(_endAt, isUtc: true);
+          var at = endAt.add(const Duration(minutes: 1));
+          final h = await WatchCommandHandler.open(
+            session: const WatchLinkSession(sessionId: _sid, owner: _owner, sets: _plan),
+            gym: gym,
+            repo: WorkoutLogRepository(db),
+            ledger: ledger,
+            paths: paths,
+            now: () => at,
+          );
+          // The form opened before the watch's tap; the set was saved after it.
+          final log = _plan['102:1']!.toLog(
+            sessionId: null,
+            values: const WatchLinkValues(reps: 8, weight: 60, rir: 2),
+            date: endAt.subtract(const Duration(minutes: 1)),
+          );
+          await h.phoneWrite(
+            '102:1',
+            log,
+            extra: false,
+            add: () => WorkoutLogRepository(db).addLocalDrift(log),
+            update: () => WorkoutLogRepository(db).updateLocalDrift(log),
+          );
+          at = endAt.add(const Duration(minutes: 2));
+          expect(await h.handle(_end(1)), [(1, WatchCommandOutcome.applied)]);
+          expect(gym.calls, [
+            'end $_sid ${_endAt + 60000}',
+          ], reason: 'saved a minute after the tap');
+        },
+      );
 
       test("the watch's own sets, applied after its tap, never count as the phone's", () async {
         final endAt = DateTime.fromMillisecondsSinceEpoch(_endAt, isUtc: true);

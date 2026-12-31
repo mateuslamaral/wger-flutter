@@ -44,14 +44,17 @@ struct SummaryView: View {
             .font(.footnote)
             .foregroundStyle(Theme.secondary)
             .fixedSize(horizontal: false, vertical: true)
-          VStack(spacing: Theme.stackSpacing) {
-            Button { finish(true) } label: { Text(m.L.t("Salvar no Saúde")) }
-              .freyaButton()
-            Button { confirm = true } label: { Text(m.L.t("Não salvar")) }
-              .freyaButton(.destructive)
+          // Ended on the phone (or saving): nothing to answer here.
+          if m.summaryAsks {
+            VStack(spacing: Theme.stackSpacing) {
+              Button { finish(true) } label: { Text(m.L.t("Salvar no Saúde")) }
+                .freyaButton()
+              Button { confirm = true } label: { Text(m.L.t("Não salvar")) }
+                .freyaButton(.destructive)
+            }
+            .padding(.top, 6)
+            .disabled(busy)
           }
-          .padding(.top, 6)
-          .disabled(busy)
         }
       }
       .navigationTitle(m.L.t("Resumo"))
