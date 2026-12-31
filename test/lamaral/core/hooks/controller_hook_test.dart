@@ -64,10 +64,12 @@ class _FakeService implements WorkoutNotificationService {
   Future<void> requestExactAlarms() async {}
 
   @override
-  Future<void> scheduleRestAlarm(RestAlarm alarm, WorkoutNotificationLabels labels) async {}
+  Future<void> scheduleRestAlarm(RestAlarm alarm, WorkoutNotificationLabels labels) async =>
+      log.add('scheduleRestAlarm');
 
   @override
-  Future<void> showControls(WorkoutControls controls, WorkoutNotificationLabels labels) async {}
+  Future<void> showControls(WorkoutControls controls, WorkoutNotificationLabels labels) async =>
+      log.add('showControls');
 
   @override
   Future<void> showNotLogged(WorkoutNotificationLabels labels) async => log.add('showNotLogged');
@@ -240,4 +242,35 @@ void main() {
     expect(built!.length, 0);
     expect(log, contains('rest:sync'));
   });
+
+  test(
+    "step 5 (watch patch): while the phone follows the watch's workout, its own gym state shows nowhere",
+    () async {
+      final surface = RecordingSurface();
+      debugFreyaModules = [RecordingModule('la', surface: surface)];
+      start();
+      await startRestInBackground();
+      expect(service.log, containsAll(['scheduleRestAlarm', 'showControls']), reason: 'as before');
+      expect(log, contains('rest:sync'));
+      service.log.clear();
+      log.clear();
+      container.read(freyaGymQuietProvider.notifier).set(true);
+      await pumpEventQueue();
+      expect(
+        surface.snapshots.last.visible,
+        isFalse,
+        reason: 'the switch alone updates the controller',
+      );
+      expect(
+        service.log,
+        isEmpty,
+        reason: 'no notification: its log action would write a phone set',
+      );
+      expect(log, ['rest:end'], reason: 'the rest Live Activity ends');
+      container.read(freyaGymQuietProvider.notifier).set(false);
+      await pumpEventQueue();
+      expect(surface.snapshots.last.visible, isTrue);
+      expect(service.log, contains('showControls'));
+    },
+  );
 }

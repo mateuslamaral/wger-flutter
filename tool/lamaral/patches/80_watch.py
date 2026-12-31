@@ -278,6 +278,16 @@ replace(NOTIF,
         'lamaral:watch:notif-timer')
 insert_after(NOTIF_CTRL, "import 'package:wger/lamaral/surfaces.dart'; // lamaral:hooks:h2-import\n",
              REST_IMPORT.format('ctrl'), 'lamaral:watch:rest-import-ctrl')
+# Step 5: while the phone follows a workout started on the watch, no workout notification of the phone's own gym
+# state (it isn't the workout; its log action would write a phone set). The H2 fan-out quiets the other surfaces.
+replace(NOTIF_CTRL,
+        "    final target = inForeground || !_ref.read(gymModeVisibleProvider)\n",
+        "    // lamaral:watch:follow-quiet none while gym mode shows the watch's own workout (step 5)\n"
+        "    final target = inForeground || !_ref.read(gymModeVisibleProvider) || _freya.quiet\n",
+        'lamaral:watch:follow-quiet')
+insert_after(NOTIF_CTRL, "  ref.listen(gymModeVisibleProvider, (_, _) => controller.update());\n",
+             "  ref.listen(freyaGymQuietProvider, (_, _) => controller.update()); // lamaral:watch:follow-quiet-listen\n",
+             'lamaral:watch:follow-quiet-listen')
 replace(NOTIF_CTRL,
         "          case WORKOUT_NOTIFICATION_ACTION_SKIP_REST:\n"
         "            if (state.getSlotEntryPageByIndex()?.key == payload.restSlotKey) {\n",

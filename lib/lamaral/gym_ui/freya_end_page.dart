@@ -155,15 +155,21 @@ class FreyaEndEdits {
     return this;
   }
 
-  /// [session] with the edits; without an end time of its own or a picked one it ends at [now].
-  WorkoutSession applyTo(WorkoutSession session, DateTime now) {
+  /// [session] with the edits; without an end time of its own or a picked one it ends at [now]. [lastSet]: the latest
+  /// of this workout's sets logged in [session] ([freyaLastSetIn]); after its stored end (the watch's, imported
+  /// first: step 5 §2.4, both devices joined one session out of reach) the workout went on here, so it ends at [now].
+  WorkoutSession applyTo(WorkoutSession session, DateTime now, {DateTime? lastSet}) {
     // In the device zone the pickers show (as SessionForm).
     final day = session.datetimeStart.toLocal();
     DateTime at(TimeOfDay t, {int plus = 0}) =>
         DateTime(day.year, day.month, day.day + plus, t.hour, t.minute);
 
     final begin = start == null ? session.datetimeStart : at(start!);
-    var finish = session.datetimeEnd ?? now;
+    final stored = session.datetimeEnd;
+    var finish = stored ?? now;
+    if (stored != null && lastSet != null && lastSet.isAfter(stored)) {
+      finish = now.isAfter(lastSet) ? now : lastSet;
+    }
     if (end != null) {
       finish = at(end!);
       if (finish.isBefore(begin)) {
@@ -179,6 +185,14 @@ class FreyaEndEdits {
     );
   }
 }
+
+/// The latest of [gym]'s sets logged in [sessionId], or null.
+DateTime? freyaLastSetIn(GymModeState gym, String? sessionId) => sessionId == null
+    ? null
+    : gym.progress.values
+          .where((p) => p.done && p.loggedEntry?.sessionId == sessionId)
+          .map((p) => p.loggedEntry!.date)
+          .maxOrNull;
 
 /// The edits of the running workout. They outlive the page, so going back to the sets or closing gym mode loses
 /// nothing; they belong to one workout (by its start) and go when it ends.
@@ -307,7 +321,7 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
     }
     _workout = gym.workoutStart;
     _session = next;
-    _draft = edits.applyTo(next, _arrived);
+    _draft = edits.applyTo(next, _arrived, lastSet: freyaLastSetIn(gym, next.id));
   }
 
   void _readSets(GymModeState gym) {
@@ -329,7 +343,9 @@ class _FreyaEndPageState extends ConsumerState<FreyaEndPage> {
       return;
     }
     // Not the last build's copy: an edit can be newer.
-    final draft = _editsFor(session).applyTo(session, _arrived);
+    final draft = _editsFor(
+      session,
+    ).applyTo(session, _arrived, lastSet: freyaLastSetIn(ref.read(gymStateProvider), session.id));
     final error = validateWorkoutSessionTimes(
       datetimeStart: draft.datetimeStart,
       datetimeEnd: draft.datetimeEnd,

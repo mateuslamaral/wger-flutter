@@ -99,6 +99,24 @@ void main() {
     expect(s.restVisible(false), isFalse);
   });
 
+  test(
+    "quiet (gym mode shows the watch's own workout): surfaces see it hidden, no rest activity",
+    () {
+      final a = RecordingSurface();
+      final s = FreyaWorkoutSurfaces(ref, surfaces: [a]);
+      container.read(freyaGymQuietProvider.notifier).set(true);
+      s.onState(snapshot());
+      expect(a.snapshots.single.visible, isFalse);
+      expect(a.snapshots.single.inForeground, isTrue, reason: 'the rest as it was');
+      expect(s.restVisible(true), isFalse);
+      container.read(freyaGymQuietProvider.notifier).set(false);
+      final snap = snapshot();
+      s.onState(snap);
+      expect(identical(a.snapshots.last, snap), isTrue);
+      expect(s.restVisible(true), isTrue);
+    },
+  );
+
   test('restVisible follows the running modules', () {
     debugFreyaModules = [
       RecordingModule('la', surface: RecordingSurface(owns: true)),

@@ -98,6 +98,7 @@ void main() {
     Routine? routine,
     int done = 0,
     String? loggedIn,
+    DateTime? loggedAt,
     bool online = true,
     double textScale = 1,
     Size size = const Size(390, 844),
@@ -208,7 +209,9 @@ void main() {
       gym().markSlotPageAsDone(
         s.key,
         isDone: true,
-        log: loggedIn == null ? null : makeLog(id: 'log-${s.key}', sessionId: loggedIn),
+        log: loggedIn == null
+            ? null
+            : makeLog(id: 'log-${s.key}', sessionId: loggedIn, date: loggedAt ?? clock.now()),
       );
     }
     await tester.pumpAndSettle();
@@ -430,6 +433,57 @@ void main() {
         expect(spoken('Terminar sem salvar'), findsNothing);
         await save(tester);
         expect(edited().id, 'evening');
+      });
+
+      at(
+        "step 5 §2.4: the watch's earlier end, then sets here in the same session: it ends at this page",
+        (tester) async {
+          final evening = session(
+            'evening',
+            DateTime(2021, 5, 4, 18, 2),
+            end: DateTime(2021, 5, 4, 18, 50),
+          );
+          now = DateTime(2021, 5, 4, 19, 12);
+          await openGym(
+            tester,
+            routine: routineWith().copyWith(sessions: [morning, evening]),
+            done: 1,
+            loggedIn: 'evening',
+            loggedAt: DateTime(2021, 5, 4, 19, 5),
+          );
+          await goToEnd(tester);
+          await tapVisible(tester, spoken(RegExp('^Horário e comentário')));
+          expect(
+            tester.widget<TimeInputWidget>(find.byKey(const ValueKey('time-end'))).value,
+            const TimeOfDay(hour: 19, minute: 12),
+            reason: 'shown before it is saved',
+          );
+          await save(tester);
+          final saved = edited();
+          expect(saved.id, 'evening');
+          expect(saved.datetimeEnd!.isAtSameMomentAs(DateTime(2021, 5, 4, 19, 12)), isTrue);
+        },
+      );
+
+      at('sets here before its stored end: that end stays (a finished workout looked at again)', (
+        tester,
+      ) async {
+        final evening = session(
+          'evening',
+          DateTime(2021, 5, 4, 18, 2),
+          end: DateTime(2021, 5, 4, 18, 50),
+        );
+        now = DateTime(2021, 5, 4, 21);
+        await openGym(
+          tester,
+          routine: routineWith().copyWith(sessions: [morning, evening]),
+          done: 1,
+          loggedIn: 'evening',
+          loggedAt: DateTime(2021, 5, 4, 18, 40),
+        );
+        await goToEnd(tester);
+        await save(tester);
+        expect(edited().datetimeEnd!.isAtSameMomentAs(DateTime(2021, 5, 4, 18, 50)), isTrue);
       });
 
       at('ended here, the Dashboard knows, also after a restart', (tester) async {

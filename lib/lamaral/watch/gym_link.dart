@@ -59,6 +59,7 @@ import 'package:wger/features/routines/providers/workout_session_repository.dart
 import 'package:wger/features/routines/screens/gym_mode.dart';
 import 'package:wger/lamaral/gym_ui/dashboard/freya_stored_workout.dart';
 import 'package:wger/lamaral/gym_ui/freya_end_page.dart';
+import 'package:wger/lamaral/surfaces.dart' show freyaGymQuietProvider;
 import 'package:wger/lamaral/watch/added_exercises.dart' show freyaAddedExercisesKey;
 import 'package:wger/lamaral/watch/channel.dart';
 import 'package:wger/lamaral/watch/commands.dart';
@@ -681,6 +682,11 @@ class FreyaGymLink implements WatchLinkGym {
     _account = _currentAccount();
     _ref.read(freyaLinkWipeHookProvider)(closeForWipe);
     _ref.listen(gymStateProvider, (_, s) => _onGym(s), fireImmediately: true);
+    // Step 5: while the phone follows the watch's own workout, the phone's gym state shows nowhere else.
+    _ref.listen(
+      watchFollowProvider,
+      (_, f) => _ref.read(freyaGymQuietProvider.notifier).set(f != null),
+    );
     _ref.listen(gymModeVisibleProvider, (_, _) => _onGym(_state));
     _ref.listen(freyaWatchStatusProvider, (_, _) => _onAccount());
     // Part 2: the form's values travel as the shown set's draft; the phone's own changes raise its draftRev.
