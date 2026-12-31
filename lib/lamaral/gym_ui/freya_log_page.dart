@@ -379,8 +379,9 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
     final rir = log.rir;
     final whole = rir == null ? null : math.min(4, rir.floor());
     final half = rir != null && rir != rir.floor();
-    // As upstream's RiR slider: the draft's rir is set directly (no notifier setter exists).
-    void set(num? v) => setState(() => log.rir = v);
+    // Through gym mode's form state, as reps and weight are (the watch link listens to it); a copy, so the cleared
+    // value (null) is kept, which `copyWith(rir: null)` would drop.
+    void set(num? v) => ref.read(gymLogProvider.notifier).editLog(log.copyWith()..rir = v);
     // "4" (not upstream's "4+" = 4.5): this chip saves 4; 4.5 is the +½ toggle.
     String chipText(int v) => '$v';
     return FreyaChamferCard(

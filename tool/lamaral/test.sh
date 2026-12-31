@@ -19,16 +19,18 @@ DART=${DART:-$(dirname "$FLUTTER")/dart}
 # swapped exercise kept on reopening (H13): + 5, + 2 gym_ui tests = 3268;
 # Watch link step 2 (#11): + 102 = 3370;
 # less text, icons, both languages (gym_ui): 3762 before it, + 41 tests, - 1 upstream menu test now a known failure = 3802;
-# Watch link step 4 (#28): + 39 = 3841; exercise added on the end page, swiping back: + 6 = 3847),
+# Watch link step 4 (#28): + 39 = 3841; exercise added on the end page, swiping back: + 6 = 3847;
+# Watch link part 2 (#32): + 50 = 3897; review fixes: + 7 = 3904; second review: + 2 = 3906),
 # and a skip
-# ceiling (upstream's 7 skipped tests). A run below the floor or above the ceiling fails even when the failing set
+# ceiling (0: the suite runs with TZ=Europe/Berlin as CI does, where upstream's 7 daylight-saving tests run instead of
+# skipping, so the count is the same on any Mac). A run below the floor or above the ceiling fails even when the failing set
 # equals known_failures.txt (a test file that silently stops loading, or new skips, would otherwise pass).
 # How to bump: after a rebase or after adding/removing tests, run `tool/lamaral/test.sh suite`, read the
 # "passed N  failed F  skipped S" line, check that every difference is explained (tests added/removed upstream or
 # by us; never a file that stopped loading), then set MIN_PASSED=N / MAX_SKIPPED=S here in the same commit as the
 # test change, with the reason in the commit message (rebase runbook §6.1).
-MIN_PASSED=3847
-MAX_SKIPPED=7
+MIN_PASSED=3906
+MAX_SKIPPED=0
 FEATURES=(reminders live_activity widget passkeys app_lock watch gym_ui)
 
 die() { echo "FAILED: $*" >&2; exit 1; }
@@ -152,11 +154,16 @@ mode_suite() {
   need_flutter
   mkdir -p build/lamaral
   rm -f build/lamaral/test-results.json
-  "$FLUTTER" test --exclude-tags golden --reporter compact \
+  # Berlin as CI pins it: upstream's daylight-saving tests skip in a zone without DST, which would move the count.
+  TZ=Europe/Berlin "$FLUTTER" test --exclude-tags golden --reporter compact \
     --file-reporter json:build/lamaral/test-results.json >build/lamaral/test-suite.log 2>&1 || true
   tail -1 build/lamaral/test-suite.log
   python3 tool/lamaral/check_results.py build/lamaral/test-results.json tool/lamaral/known_failures.txt \
     --root . --min-passed "$MIN_PASSED" --max-skipped "$MAX_SKIPPED" || die "suite results differ from known_failures.txt (log: build/lamaral/test-suite.log)"
+  # our own tests once more in a zone without DST and behind UTC, where a local-time assumption would show
+  TZ=America/Sao_Paulo "$FLUTTER" test --reporter compact test/lamaral >build/lamaral/test-suite-sao-paulo.log 2>&1 ||
+    die "flutter test test/lamaral with TZ=America/Sao_Paulo (log: build/lamaral/test-suite-sao-paulo.log)"
+  tr '\r' '\n' <build/lamaral/test-suite-sao-paulo.log | tail -1
   echo "== suite OK"
 }
 

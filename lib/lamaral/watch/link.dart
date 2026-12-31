@@ -34,27 +34,65 @@ const int watchLinkMaxBytes = 16 * 1024;
 
 enum WatchLinkPhase { active, endPrompt, ended }
 
-/// Together: `log`, `skipRest`, `addRest`, `select`, `pause`, `end` (watch → phone; its `end` carries `at`).
+/// Together: `log`, `skipRest`, `addRest`, `select`, `draft`, `pause`, `end` (watch → phone; its `end` carries `at`).
 /// Watch-led: `log`, `skipRest`, `addRest`, `pause`, `end` (phone → watch; its `end` carries `saveToHealth`).
-enum WatchLinkOp { log, skipRest, addRest, select, pause, end }
+enum WatchLinkOp { log, skipRest, addRest, select, draft, pause, end }
 
-/// A set's values: the draft in `live`, the logged values in a `log` command.
+/// A set's values: the draft in `live`, the logged values in a `log` command and in `doneValues`, a watch edit in a
+/// `draft` command.
 @immutable
 class WatchLinkValues {
-  const WatchLinkValues({required this.reps, required this.weight, required this.rir});
+  const WatchLinkValues({
+    required this.reps,
+    required this.weight,
+    required this.rir,
+    this.weightUnit,
+  });
 
   final num? reps;
   final num? weight;
   final num? rir;
 
-  Map<String, Object?> toJson() => {'reps': reps, 'weight': weight, 'rir': rir};
+  /// The weight's unit (the copy's `weightUnitId`); null when unknown. A set is saved in it, never converted.
+  final int? weightUnit;
+
+  Map<String, Object?> toJson() => {
+    'reps': reps,
+    'weight': weight,
+    'rir': rir,
+    'weightUnit': weightUnit,
+  };
 
   @override
   bool operator ==(Object other) =>
-      other is WatchLinkValues && other.reps == reps && other.weight == weight && other.rir == rir;
+      other is WatchLinkValues &&
+      other.reps == reps &&
+      other.weight == weight &&
+      other.rir == rir &&
+      other.weightUnit == weightUnit;
 
   @override
-  int get hashCode => Object.hash(reps, weight, rir);
+  int get hashCode => Object.hash(reps, weight, rir, weightUnit);
+}
+
+/// What a watch edit (`cmd draft`) was based on: the phone's [epoch] and [rev] for the set, and the watch's own
+/// counter [edit] for it.
+@immutable
+class WatchLinkDraftBase {
+  const WatchLinkDraftBase({required this.epoch, required this.rev, required this.edit});
+
+  final String epoch;
+  final int rev;
+  final int edit;
+
+  Map<String, Object?> toJson() => {'epoch': epoch, 'rev': rev, 'edit': edit};
+
+  @override
+  bool operator ==(Object other) =>
+      other is WatchLinkDraftBase && other.epoch == epoch && other.rev == rev && other.edit == edit;
+
+  @override
+  int get hashCode => Object.hash(epoch, rev, edit);
 }
 
 /// A rest, named by its end in whole milliseconds on the sender's clock.
@@ -101,6 +139,10 @@ final class WatchLinkLive extends WatchLinkMessage {
     required this.workoutStart,
     required this.sentAt,
     required this.exercise,
+    this.draftEpoch,
+    this.draftRev = 0,
+    this.watchEdit = 0,
+    this.doneValues = const {},
   });
 
   final String owner;
@@ -136,6 +178,17 @@ final class WatchLinkLive extends WatchLinkMessage {
   /// The current set's exercise as the sender shows it (1–120 characters, no control characters); null when none.
   final String? exercise;
 
+  /// Part 2: names the phone's version of [setKey]'s values. [draftEpoch] (8–32 lowercase hex) is made when the
+  /// phone's link opens (null in the watch's own `live`s); [draftRev] is raised only by the phone's own changes to
+  /// that set; [watchEdit] is the last watch edit (`cmd draft`) the phone applied to it.
+  final String? draftEpoch;
+  final int draftRev;
+  final int watchEdit;
+
+  /// The logged values of at most 100 done sets, oldest first; every key is in [done]. The encoder drops the oldest
+  /// when the whole `live` would pass [watchLinkMaxBytes].
+  final Map<String, WatchLinkValues> doneValues;
+
   @override
   Map<String, Object?> toJson() => {
     'v': watchLinkVersion,
@@ -157,6 +210,10 @@ final class WatchLinkLive extends WatchLinkMessage {
     'workoutStart': workoutStart,
     'sentAt': sentAt,
     'exercise': exercise,
+    'draftEpoch': draftEpoch,
+    'draftRev': draftRev,
+    'watchEdit': watchEdit,
+    'doneValues': {for (final e in doneValues.entries) e.key: e.value.toJson()},
   };
 }
 
@@ -173,6 +230,7 @@ final class WatchLinkCommand extends WatchLinkMessage {
     this.paused,
     this.saveToHealth,
     this.at,
+    this.base,
   });
 
   /// [at]: when the set was logged on the sending device, in whole ms.
@@ -221,6 +279,23 @@ final class WatchLinkCommand extends WatchLinkMessage {
          setKey: setKey,
        );
 
+  /// A watch edit of the set on screen (Together): never sequenced, sent by message only.
+  const WatchLinkCommand.draft({
+    required String owner,
+    required String sessionId,
+    required String setKey,
+    required WatchLinkValues values,
+    required WatchLinkDraftBase base,
+  }) : this._(
+         op: WatchLinkOp.draft,
+         owner: owner,
+         sessionId: sessionId,
+         seq: null,
+         setKey: setKey,
+         values: values,
+         base: base,
+       );
+
   /// [paused]: the target state (the watch's pause is a toggle).
   const WatchLinkCommand.pause({
     required String owner,
@@ -258,7 +333,7 @@ final class WatchLinkCommand extends WatchLinkMessage {
   final String owner;
   final String sessionId;
 
-  /// 1…1000000; null only for [WatchLinkOp.select], which is never sequenced.
+  /// 1…1000000; null only for [WatchLinkOp.select] and [WatchLinkOp.draft], which are never sequenced.
   final int? seq;
   final String? setKey;
   final WatchLinkValues? values;
@@ -269,6 +344,9 @@ final class WatchLinkCommand extends WatchLinkMessage {
   /// `log`: when the set was logged, in whole ms (the row's date, not when the phone applied it). Together `end`:
   /// when the watch's end was tapped.
   final int? at;
+
+  /// `draft` only: what the watch's edit was based on.
+  final WatchLinkDraftBase? base;
 
   /// [at] as a UTC instant.
   DateTime? get loggedAt =>
@@ -288,6 +366,7 @@ final class WatchLinkCommand extends WatchLinkMessage {
     'paused': paused,
     'saveToHealth': saveToHealth,
     'at': at,
+    'base': base?.toJson(),
   };
 }
 
@@ -329,8 +408,21 @@ final class WatchLinkIdle extends WatchLinkMessage {
   Map<String, Object?> toJson() => {'v': watchLinkVersion, 'kind': 'idle', 'unsent': unsent};
 }
 
-/// The JSON string the plugin sends under the `freya` key.
-String encodeWatchLink(WatchLinkMessage m) => jsonEncode(m.toJson());
+/// The JSON string the plugin sends under the `freya` key. A `live` that would pass [watchLinkMaxBytes] drops its
+/// oldest `doneValues` first (never a `done` key).
+String encodeWatchLink(WatchLinkMessage m) {
+  final json = m.toJson();
+  var text = jsonEncode(json);
+  if (m is! WatchLinkLive || utf8.encode(text).length <= watchLinkMaxBytes) {
+    return text;
+  }
+  final values = {...(json['doneValues']! as Map<String, Object?>)};
+  while (values.isNotEmpty && utf8.encode(text).length > watchLinkMaxBytes) {
+    values.remove(values.keys.first);
+    text = jsonEncode({...json, 'doneValues': values});
+  }
+  return text;
+}
 
 /// The result of [parseWatchLink]: exactly one of [message] / [error] is set.
 @immutable
@@ -376,11 +468,32 @@ WatchLinkParseResult parseWatchLink(String text) {
   }
 }
 
-/// The phone's gym-mode page key (`log:<slotEntryId>:<n>`) as the watch's set key (`<slotEntryId>:<n>`); null for
-/// any other page. Both count `n` over the day.
-String? watchLinkSetKey(String phonePageKey) {
+/// The phone's gym-mode page key (`log:<slotEntryId>:<n>`) as the watch's set key (`<slotEntryId>:<n>`); an
+/// exercise added during the workout (`added:<i>:log:<n>`, its i-th) as `x<i + addedBase>:<n>`; null for any other
+/// page. Both count `n` over the day (an added exercise over its own sets). [addedBase]: the added exercises an
+/// earlier workout of the same link session already named, so an id is never used twice in a session.
+String? watchLinkSetKey(String phonePageKey, {int addedBase = 0}) {
   final m = RegExp(r'^log:(\d{1,10}:\d{1,4})$').firstMatch(phonePageKey);
-  return m?.group(1);
+  if (m != null) {
+    return m.group(1);
+  }
+  final a = RegExp(r'^added:(\d{1,9}):log:(\d{1,4})$').firstMatch(phonePageKey);
+  if (a == null) {
+    return null;
+  }
+  final id = int.parse(a.group(1)!) + addedBase;
+  return id >= 1 && id <= 9999999999 ? 'x$id:${a.group(2)}' : null;
+}
+
+/// The phone's gym-mode page key of the watch's set key [setKey] ([watchLinkSetKey] backwards); null when it names
+/// none (an added exercise of an earlier workout of the session).
+String? watchLinkPageKey(String setKey, {int addedBase = 0}) {
+  final a = RegExp(r'^x(\d{1,10}):(\d{1,4})$').firstMatch(setKey);
+  if (a == null) {
+    return _setKey.hasMatch(setKey) ? 'log:$setKey' : null;
+  }
+  final i = int.parse(a.group(1)!) - addedBase;
+  return i >= 1 ? 'added:$i:log:${a.group(2)}' : null;
 }
 
 /// One rest rule for both apps and every mode (health review §4.2); the watch's copy is `RestRule` in
@@ -414,7 +527,8 @@ class _Fail implements Exception {
 }
 
 final RegExp _anyUuid = RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$');
-final RegExp _setKey = RegExp(r'^\d{1,10}:\d{1,4}$');
+final RegExp _setKey = RegExp(r'^x?\d{1,10}:\d{1,4}$');
+final RegExp _epoch = RegExp(r'^[0-9a-f]{8,32}$');
 final RegExp _owner = RegExp(r'^\d{1,12}@[0-9a-f]{8}$');
 
 /// 2020-09-13 … 2100-01-01 in ms.
@@ -441,6 +555,10 @@ const _liveKeys = {
   'workoutStart',
   'sentAt',
   'exercise',
+  'draftEpoch',
+  'draftRev',
+  'watchEdit',
+  'doneValues',
 };
 const _cmdKeys = {
   'v',
@@ -455,6 +573,7 @@ const _cmdKeys = {
   'paused',
   'saveToHealth',
   'at',
+  'base',
 };
 
 Map<String, Object?> _object(Object? o, Set<String> keys) {
@@ -518,12 +637,38 @@ WatchLinkValues? _values(Object? o) {
   if (o == null) {
     return null;
   }
-  final m = _object(o, const {'reps', 'weight', 'rir'});
+  final m = _object(o, const {'reps', 'weight', 'rir', 'weightUnit'});
   return WatchLinkValues(
     reps: _value(m['reps']),
     weight: _value(m['weight']),
     rir: _value(m['rir']),
+    weightUnit: m['weightUnit'] == null ? null : _int(m['weightUnit'], 1, 0x7fffffff),
   );
+}
+
+WatchLinkDraftBase? _base(Object? o) {
+  if (o == null) {
+    return null;
+  }
+  final m = _object(o, const {'epoch', 'rev', 'edit'});
+  return WatchLinkDraftBase(
+    epoch: _match(m['epoch'], _epoch),
+    rev: _int(m['rev'], 0, 1000000),
+    edit: _int(m['edit'], 1, 1000000),
+  );
+}
+
+/// At most 100 sets, each one in [done], in the order sent (oldest first).
+Map<String, WatchLinkValues> _doneValues(Object? o, List<String> done) {
+  if (o is! Map<String, Object?>) {
+    throw const _Fail(WatchParseError.type);
+  }
+  if (o.length > 100 || !o.keys.every(done.contains)) {
+    throw const _Fail(WatchParseError.value);
+  }
+  return Map.unmodifiable({
+    for (final e in o.entries) e.key: _values(e.value) ?? (throw const _Fail(WatchParseError.type)),
+  });
 }
 
 WatchLinkRest? _rest(Object? o) {
@@ -570,6 +715,10 @@ WatchLinkLive _live(Map<String, Object?> raw) {
     workoutStart: _int(m['workoutStart'], _endsAtMin, _endsAtMax),
     sentAt: _int(m['sentAt'], _endsAtMin, _endsAtMax),
     exercise: _exercise(m['exercise']),
+    draftEpoch: _matchOrNull(m['draftEpoch'], _epoch),
+    draftRev: _int(m['draftRev'], 0, 1000000),
+    watchEdit: _int(m['watchEdit'], 0, 1000000),
+    doneValues: _doneValues(m['doneValues'], keys),
   );
 }
 
@@ -607,9 +756,10 @@ WatchLinkCommand _command(Map<String, Object?> raw) {
     paused: _boolOrNull(m['paused']),
     saveToHealth: _boolOrNull(m['saveToHealth']),
     at: m['at'] == null ? null : _int(m['at'], _endsAtMin, _endsAtMax),
+    base: _base(m['base']),
   );
-  // Each op carries exactly its own fields; the others are null. Only `select` has no seq.
-  if ((c.seq == null) != (op == WatchLinkOp.select)) {
+  // Each op carries exactly its own fields; the others are null. Only `select` and `draft` have no seq.
+  if ((c.seq == null) != (op == WatchLinkOp.select || op == WatchLinkOp.draft)) {
     throw const _Fail(WatchParseError.value);
   }
   final has = (
@@ -619,14 +769,17 @@ WatchLinkCommand _command(Map<String, Object?> raw) {
     c.paused != null,
     c.saveToHealth != null,
     c.at != null,
+    c.base != null,
   );
   final ok = switch (op) {
-    WatchLinkOp.log => has == (true, true, false, false, false, true),
-    WatchLinkOp.skipRest || WatchLinkOp.addRest => has == (false, false, true, false, false, false),
-    WatchLinkOp.select => has == (true, false, false, false, false, false),
-    WatchLinkOp.pause => has == (false, false, false, true, false, false),
+    WatchLinkOp.log => has == (true, true, false, false, false, true, false),
+    WatchLinkOp.skipRest ||
+    WatchLinkOp.addRest => has == (false, false, true, false, false, false, false),
+    WatchLinkOp.select => has == (true, false, false, false, false, false, false),
+    WatchLinkOp.draft => has == (true, true, false, false, false, false, true),
+    WatchLinkOp.pause => has == (false, false, false, true, false, false, false),
     // Together's end carries the tap's time; the Watch-led one (`saveToHealth`) only the watch receives.
-    WatchLinkOp.end => has == (false, false, false, false, false, true),
+    WatchLinkOp.end => has == (false, false, false, false, false, true, false),
   };
   if (!ok) {
     throw const _Fail(WatchParseError.value);

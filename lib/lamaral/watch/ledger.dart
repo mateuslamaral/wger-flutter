@@ -162,12 +162,12 @@ class _LedgerDb extends GeneratedDatabase {
   Iterable<DatabaseSchemaEntity> get allSchemaEntities => const [];
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (m) async {
-      for (final s in [..._schema, ..._linkSchema, ..._phoneSavedSchema]) {
+      for (final s in [..._schema, ..._linkSchema, ..._phoneSavedSchema, ..._setSavedSchema]) {
         await customStatement(s);
       }
     },
@@ -181,6 +181,12 @@ class _LedgerDb extends GeneratedDatabase {
       // v3 (the watch's end): when the phone last saved a set of a link session.
       if (from < 3) {
         for (final s in _phoneSavedSchema) {
+          await customStatement(s);
+        }
+      }
+      // v4 (part 2): when the phone last saved each set of a link session.
+      if (from < 4) {
+        for (final s in _setSavedSchema) {
           await customStatement(s);
         }
       }
@@ -272,6 +278,15 @@ const _phoneSavedSchema = [
   CREATE TABLE IF NOT EXISTS link_phone_saved (
     session_id TEXT NOT NULL PRIMARY KEY,
     saved_at INTEGER NOT NULL)''',
+];
+
+const _setSavedSchema = [
+  '''
+  CREATE TABLE IF NOT EXISTS link_set_saved (
+    session_id TEXT NOT NULL,
+    set_key TEXT NOT NULL,
+    saved_at INTEGER NOT NULL,
+    PRIMARY KEY (session_id, set_key))''',
 ];
 
 /// A late Together command held for Revisar (health review §4.2, "Needs").
@@ -547,6 +562,29 @@ class WatchLedger {
     return ms == null ? null : _at(ms);
   }
 
+  /// Gym mode saved the set [setKey] of [sessionId] at [at] (the latest one is kept).
+  Future<void> notePhoneSetSaved(
+    String sessionId,
+    String setKey,
+    DateTime at,
+  ) => _db.customStatement(
+    'INSERT INTO link_set_saved (session_id, set_key, saved_at) VALUES (?, ?, ?) '
+    'ON CONFLICT(session_id, set_key) DO UPDATE SET saved_at = MAX(saved_at, excluded.saved_at)',
+    [sessionId, setKey, _ms(at)],
+  );
+
+  /// When gym mode last saved the set [setKey] of [sessionId]; null when it never did.
+  Future<DateTime?> phoneSetSavedAt(String sessionId, String setKey) async {
+    final r = await _db
+        .customSelect(
+          'SELECT saved_at FROM link_set_saved WHERE session_id = ? AND set_key = ?',
+          variables: [Variable(sessionId), Variable(setKey)],
+        )
+        .getSingleOrNull();
+    final ms = r?.read<int>('saved_at');
+    return ms == null ? null : _at(ms);
+  }
+
   /// Whether it was new (a second copy of a held command is not held twice).
   Future<bool> holdCommand(WatchHeldCommand c) async {
     final known = await _db
@@ -649,6 +687,7 @@ class WatchLedger {
     await _db.customStatement('DELETE FROM link_seq WHERE updated_at < ?', [cut]);
     await _db.customStatement('DELETE FROM link_rows WHERE updated_at < ?', [cut]);
     await _db.customStatement('DELETE FROM link_phone_saved WHERE saved_at < ?', [cut]);
+    await _db.customStatement('DELETE FROM link_set_saved WHERE saved_at < ?', [cut]);
     await _db.customStatement('DELETE FROM owners WHERE updated_at < ?', [cut]);
     return gone.length;
   }
