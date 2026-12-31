@@ -22,7 +22,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show Variable;
+import 'package:drift/drift.dart' show Value, Variable;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wger/database/powersync/database.dart';
 import 'package:wger/features/routines/models/session.dart';
@@ -221,6 +221,49 @@ void main() {
       expect((await env.ledger.get(fixtureSessionId))!.rev, 2);
     },
   );
+
+  group('step 5 §2.4: a session both devices ended keeps the later end', () {
+    // Two out-of-reach workouts of one routine: the phone's sets joined the watch's session (its session_open was
+    // imported first), so the phone's end page and the watch's session_close both end it.
+    Future<void> phoneEnds(DateTime end) =>
+        (env.db.update(
+          env.db.workoutSessionTable,
+        )..where((t) => t.id.equals(fixtureSessionId))).write(
+          WorkoutSessionTableCompanion(datetimeEnd: Value(end)),
+        );
+
+    test(
+      "the phone ended later: the watch close imported after it keeps the phone's end",
+      () async {
+        env.drop(sessionEvent('session_open'));
+        await env.scan();
+        await phoneEnds(DateTime.utc(2026, 12, 17, 13, 10));
+        env.drop(sessionEvent('session_close')); // ends 12:48
+        await env.scan();
+        expect(
+          (await sessionRow(env.db, fixtureSessionId))!.datetimeEnd!.toUtc(),
+          DateTime.utc(2026, 12, 17, 13, 10),
+        );
+        expect(
+          (await env.ledger.get(fixtureSessionId))!.rev,
+          2,
+          reason: 'the close is still imported',
+        );
+      },
+    );
+
+    test('the phone ended earlier: the watch close moves the end later', () async {
+      env.drop(sessionEvent('session_open'));
+      await env.scan();
+      await phoneEnds(DateTime.utc(2026, 12, 17, 12, 30));
+      env.drop(sessionEvent('session_close'));
+      await env.scan();
+      expect(
+        (await sessionRow(env.db, fixtureSessionId))!.datetimeEnd!.toUtc(),
+        DateTime.utc(2026, 12, 17, 12, 48),
+      );
+    });
+  });
 
   test('4 a lower rev after a higher one is skipped', () async {
     env.drop(logEvent(rev: 2, log: {'repetitions': 12}));

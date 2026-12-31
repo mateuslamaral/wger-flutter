@@ -82,6 +82,31 @@ void main() {
     },
   );
 
+  test(
+    "watchLed (step 5): only a watch app that said it applies the phone's commands; anything else read-only",
+    () async {
+      final c = FreyaWatchChannel();
+      Object? answer = true;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'watchLed');
+        final a = answer;
+        if (a is Exception) {
+          throw a;
+        }
+        return a;
+      });
+      expect(await c.watchLed(), isTrue);
+      answer = false;
+      expect(await c.watchLed(), isFalse);
+      answer = null;
+      expect(await c.watchLed(), isFalse, reason: 'no freya_led: a watch app before step 5');
+      answer = PlatformException(code: 'WC_ERROR');
+      expect(await c.watchLed(), isFalse);
+      messenger.setMockMethodCallHandler(channel, null);
+      expect(await c.watchLed(), isFalse, reason: 'no native side');
+    },
+  );
+
   group('sendLink', () {
     test("returns the watch's reply string", () async {
       final sent = <Object?>[];

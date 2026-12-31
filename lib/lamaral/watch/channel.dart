@@ -179,6 +179,18 @@ class FreyaWatchChannel {
     }
   }
 
+  /// Whether the watch app applies the phone's commands to a workout it leads (step 5, `freya_led`). False on any
+  /// failure: the phone then shows the watch's workout read-only, never with buttons the watch would ignore.
+  Future<bool> watchLed() async {
+    try {
+      return await _channel.invokeMethod<bool>('watchLed') ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   /// A copy or a wipe (PROTOCOL §1–§2). False on any failure (logged by the caller, never the JSON).
   Future<bool> updateContext(String json) async {
     try {
