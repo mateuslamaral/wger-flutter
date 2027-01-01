@@ -152,7 +152,7 @@ public enum Home {
 
   /// Today by the local date in the copy's zone (Hoje, the Action button, `handle(_:)`): `copy.today` only when
   /// days7 starts today; a later day of days7 by its name when exactly one training day has it; else no training
-  /// (rest day, or a copy too old to know: nothing starts, Hoje shows `Dia de descanso` + `Outro treino`).
+  /// (rest day, or a copy too old to know: nothing starts, Hoje shows `Descanso` + `Outro treino`).
   public static func today(_ c: WatchCopy, now: Date) -> HomeState {
     let cal = calendar(TimeZone(identifier: c.zone) ?? .current)
     let todayStr = ComplicationTimeline.dayString(now, cal)

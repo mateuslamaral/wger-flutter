@@ -1,6 +1,6 @@
 // Ajustar (W-D13, board 3): its own pushed screen outside the paged TabView. Tap a field to focus it; the Digital
 // Crown edits the focused field in detents with haptics (bounds/steps from FreyaWatchCore.Crown); each field has
-// an accessibilityAdjustableAction. `Previsto: …` underneath; Registrar logs and returns.
+// an accessibilityAdjustableAction. `Meta …` underneath; Registrar logs and returns.
 import SwiftUI
 
 struct AdjustView: View {
@@ -11,7 +11,8 @@ struct AdjustView: View {
   @State private var loaded = false
   @FocusState private var focus: FieldKind?
   @Environment(\.isLuminanceReduced) private var systemDim
-  /// Always-On (§7.2): no exercise name, no weights wrist-down: only timer, `Série n de N` and HR.
+  /// Always-On (§7.2): no exercise name, no weights wrist-down: only timer, the set count `n/N` (read aloud as
+  /// `Série n de N`) and HR.
   private var dim: Bool { systemDim || m.debugDim }
 
   var body: some View {
@@ -42,6 +43,9 @@ struct AdjustView: View {
             .foregroundStyle(Theme.secondary)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
+            // Shown as "name · 3/4"; read aloud with the words, as everywhere else ("Série 3 de 4" / "Set 3 of 4").
+            .accessibilityLabel([p.exerciseName, pos.map { m.L.t("Série %lld de %lld", $0.n, $0.of) }]
+              .compactMap { $0 }.joined(separator: ", "))
           ForEach(fields, id: \.kind) { f in
             FieldRow(spec: f, value: binding(f.kind), unit: unitSymbol(f, p, s), focused: focus == f.kind, L: m.L)
               .focusable(true)
