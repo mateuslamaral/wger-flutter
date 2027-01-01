@@ -33,6 +33,7 @@ import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/lamaral/gym_ui/freya_gym.dart';
 import 'package:wger/lamaral/gym_ui/freya_log_page.dart';
 import 'package:wger/lamaral/gym_ui/freya_rest_page.dart';
+import 'package:wger/lamaral/gym_ui/freya_rir_picker.dart';
 import 'package:wger/lamaral/gym_ui/strings.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
@@ -70,7 +71,13 @@ class WatchFollowScreen extends ConsumerStatefulWidget {
 
 /// What the phone's own plan knows about the watch's set (same routine and day): its exercise, the set's keys of
 /// the same slot entry (the diamonds, in order), its planned numbers and its repetition unit (a timed set).
-typedef _PlanSet = ({String? name, List<String> keys, String? target, String? repUnit});
+typedef _PlanSet = ({
+  String? name,
+  List<String> keys,
+  String? target,
+  String? repUnit,
+  bool usesRir,
+});
 
 class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with WidgetsBindingObserver {
   Timer? _ask;
@@ -274,6 +281,7 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
                 ) ??
                 data.textRepr,
       repUnit: data == null ? null : freyaRepUnit(data.repetitionsUnit),
+      usesRir: data?.rir != null,
     );
   }
 
@@ -491,13 +499,12 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
           ),
         ),
         const SizedBox(height: 12),
-        _Stepper(
-          label: FreyaTexts.rir,
-          short: FreyaTexts.rir,
-          value: _values.rir == null ? '–' : number.format(_values.rir),
+        // Gym mode's RiR control (one tap sets, a second clears, +½).
+        FreyaRirPicker(
+          value: _values.rir,
+          planned: plan?.usesRir ?? false,
           enabled: f.canAct,
-          onMinus: () => _edit(_with(rir: math.max(0, (_values.rir ?? 0) - 1))),
-          onPlus: () => _edit(_with(rir: (_values.rir ?? -1) + 1)),
+          onChanged: (v) => _edit(_with(rir: () => v)),
         ),
       ],
       // Gym mode's check button; VoiceOver reads "Registrar série".
@@ -523,10 +530,11 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
           ],
         );
 
-  WatchLinkValues _with({num? reps, num? weight, num? rir}) => WatchLinkValues(
+  /// [rir] as a getter, so it can be cleared (null): RiR is optional, reps and weight only step.
+  WatchLinkValues _with({num? reps, num? weight, num? Function()? rir}) => WatchLinkValues(
     reps: reps ?? _values.reps,
     weight: weight ?? _values.weight,
-    rir: rir ?? _values.rir,
+    rir: rir == null ? _values.rir : rir(),
     weightUnit: _values.weightUnit,
   );
 

@@ -20,6 +20,7 @@ import 'package:wger/features/routines/providers/gym_state.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/lamaral/gym_ui/freya_log_page.dart';
 import 'package:wger/lamaral/gym_ui/freya_rest_page.dart';
+import 'package:wger/lamaral/gym_ui/freya_rir_picker.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 import 'package:wger/lamaral/watch/channel.dart';
 import 'package:wger/lamaral/watch/gym_link.dart';
@@ -72,6 +73,7 @@ void _phonePlan(
   ProviderContainer c, {
   int sets = 4,
   RepetitionUnit unit = testRepetitionUnit1,
+  num? rir,
 }) {
   final exercise = getTestExercises().first;
   final routine = getTestRoutine()
@@ -91,6 +93,7 @@ void _phonePlan(
                   repetitions: 8,
                   weight: 60,
                   repetitionsUnit: unit,
+                  rir: rir,
                   textRepr: '8x60kg',
                 ),
             ],
@@ -237,6 +240,117 @@ void main() {
     expect((log['op'], log['seq'], log['setKey']), ('log', 4, '1:3'));
     expect(log['values'], {'reps': 9, 'weight': 62.5, 'rir': 2, 'weightUnit': 1});
     expect(c.read(watchFollowProvider)!.live.lastSeq, 4);
+  });
+
+  group("RiR: gym mode's chips (FreyaRirPicker), what the watch gets", () {
+    Finder rirChip(String n) => find.descendant(
+      of: find.byType(FreyaRirPicker),
+      matching: find.descendant(of: find.byType(InkWell), matching: find.text(n)),
+    );
+    Future<void> tapShown(WidgetTester tester, Finder f) async {
+      await tester.ensureVisible(f);
+      await tester.pump();
+      await tester.tap(f);
+      await tester.pump();
+    }
+
+    Future<Object?> loggedRir(WidgetTester tester) async {
+      await tapShown(tester, logButton());
+      return (commands().single['values']! as Map)['rir'];
+    }
+
+    for (final (locale, size, scale) in [
+      (_pt, const Size(390, 844), 1.0),
+      (_en, const Size(390, 844), 1.0),
+      (_pt, const Size(320, 568), 2.0),
+      (_en, const Size(320, 568), 2.0),
+    ]) {
+      final what = '${locale.languageCode}${scale == 1 ? '' : ', small iPhone at 200%'}';
+
+      testWidgets('$what: the chosen number tapped again clears it; the watch gets rir null', (
+        tester,
+      ) async {
+        reply = (m) => encodeWatchLink(_live(lastSeq: m['kind'] == 'cmd' ? m['seq']! as int : 3));
+        await pump(
+          tester,
+          locale: locale,
+          size: size,
+          textScale: scale,
+          before: (c) => _phonePlan(c, rir: 2),
+        );
+        expect(tester.takeException(), isNull);
+        expect(
+          find.byTooltip(locale == _pt ? 'Mais RiR' : 'More RiR'),
+          findsNothing,
+          reason: 'no stepper',
+        );
+        await tapShown(tester, rirChip('2'));
+        expect(rirChip('2'), findsOneWidget, reason: 'planned: the chips stay when cleared');
+        expect(await loggedRir(tester), isNull);
+      });
+
+      testWidgets('$what: +½ sends the half value', (tester) async {
+        reply = (m) => encodeWatchLink(_live(lastSeq: m['kind'] == 'cmd' ? m['seq']! as int : 3));
+        await pump(tester, locale: locale, size: size, textScale: scale);
+        await tapShown(tester, find.text('+½'));
+        expect(rirChip('2½'), findsOneWidget);
+        expect(await loggedRir(tester), 2.5);
+      });
+    }
+
+    testWidgets(
+      'not planned and cleared: "+ RiR" opens the chips again, and a number set there is sent',
+      (
+        tester,
+      ) async {
+        reply = (m) => encodeWatchLink(_live(lastSeq: m['kind'] == 'cmd' ? m['seq']! as int : 3));
+        await pump(tester);
+        await tapShown(tester, rirChip('2'));
+        expect(
+          rirChip('3'),
+          findsNothing,
+          reason: 'the plan asks for none: collapsed, as in gym mode',
+        );
+        await tapShown(
+          tester,
+          find.descendant(of: find.byType(FreyaRirPicker), matching: find.text('RiR')),
+        );
+        await tapShown(tester, rirChip('3'));
+        expect(await loggedRir(tester), 3);
+      },
+    );
+
+    testWidgets('a new set starts from its own draft, the chips closed again', (tester) async {
+      reply = (m) => encodeWatchLink(_live(lastSeq: m['kind'] == 'cmd' ? m['seq']! as int : 3));
+      await pump(
+        tester,
+        live: _live(draft: const WatchLinkValues(reps: 8, weight: 60, rir: null, weightUnit: 1)),
+      );
+      await tapShown(
+        tester,
+        find.descendant(of: find.byType(FreyaRirPicker), matching: find.text('RiR')),
+      );
+      expect(rirChip('3'), findsOneWidget);
+      // The watch moves on to the next set (its next status answer).
+      reply = (_) => encodeWatchLink(
+        _live(
+          setKey: '1:4',
+          draft: const WatchLinkValues(reps: 8, weight: 60, rir: null, weightUnit: 1),
+        ),
+      );
+      await tester.pump(watchFollowAskEvery);
+      await tester.pump();
+      expect(find.textContaining('4/4'), findsOneWidget);
+      expect(rirChip('3'), findsNothing);
+    });
+
+    testWidgets('disabled while the follower cannot act (an older watch app)', (tester) async {
+      await pump(tester, led: false);
+      expect(tester.widget<FreyaRirPicker>(find.byType(FreyaRirPicker)).enabled, isFalse);
+      await tapShown(tester, rirChip('3'));
+      expect(rirChip('2'), findsOneWidget, reason: 'still 2');
+      expect(find.text('+½'), findsOneWidget);
+    });
   });
 
   testWidgets('asked at once, not only after the first 3 s', (tester) async {

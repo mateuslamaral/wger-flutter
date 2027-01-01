@@ -41,6 +41,23 @@ struct LedTests {
       check(s == before && s.phoneSeq == nil, "unchanged, no seq taken")
     }
 
+    run("log: the phone's RiR as sent, half or cleared (gym mode's chips on the phone), never the watch's own") {
+      for (sent, name) in [(Double?.some(2.5), "half"), (nil, "cleared")] {
+        var s = started()
+        let key = s.page.key
+        let c = cmd(.log, s, seq: 1, setKey: key,
+                    values: LinkValues(reps: 9, weight: 62.5, rir: sent, weightUnit: s.page.weightUnitId), at: at(30))
+        guard let parsed = try? LinkMessage.parse(try LinkMessage.cmd(c).json()), case .cmd(let back) = parsed else {
+          return check(false, "\(name): round trip")
+        }
+        guard case .logged(let e) = LedCommands.apply(back, to: &s, now: at(31), ids: ids.next) else {
+          return check(false, "\(name): logged")
+        }
+        check(e.log?.rir == sent && s.logs[key]?.rir == sent, "\(name): \(String(describing: sent))",
+              "\(String(describing: e.log?.rir))")
+      }
+    }
+
     run("log: the current set, not logged, active, no hold; the phone's numbers, the watch's time; once per seq") {
       var s = started()
       let key = s.page.key

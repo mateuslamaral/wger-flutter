@@ -38,6 +38,7 @@ import 'package:wger/features/routines/validators.dart';
 import 'package:wger/features/routines/widgets/gym_mode/log_page.dart' show LogsPlatesWidget;
 import 'package:wger/features/routines/widgets/gym_mode/navigation.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
+import 'package:wger/lamaral/gym_ui/freya_rir_picker.dart';
 import 'package:wger/lamaral/gym_ui/progression/target_card.dart';
 import 'package:wger/lamaral/gym_ui/progression/target_rows.dart';
 import 'package:wger/lamaral/gym_ui/strings.dart';
@@ -61,7 +62,6 @@ class FreyaLogPage extends ConsumerStatefulWidget {
 
 class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
   bool _historyOpen = false;
-  bool _rirOpen = false;
 
   /// A save is in flight: the button is off, so a double tap with gym hands cannot save the same set twice.
   bool _saving = false;
@@ -364,108 +364,13 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
     );
   }
 
-  Widget _rir(BuildContext context, Log log, bool routineUsesRir) {
-    final c = FreyaColors.of(context);
-    final text = Theme.of(context).textTheme;
-    if (!routineUsesRir && log.rir == null && !_rirOpen) {
-      return Align(
-        alignment: Alignment.centerLeft,
-        child: TextButton.icon(
-          onPressed: () => setState(() => _rirOpen = true),
-          icon: const FreyaIcon(Icons.add_rounded),
-          label: Text(FreyaTexts.rir, semanticsLabel: FreyaTexts.of(context).rirSpoken),
-        ),
-      );
-    }
-    // Whole chips 0 1 2 3 4+ plus a "+½" toggle: upstream's half steps (0.5 … 4.5) stay reachable in two taps.
-    final rir = log.rir;
-    final whole = rir == null ? null : math.min(4, rir.floor());
-    final half = rir != null && rir != rir.floor();
+  Widget _rir(BuildContext context, Log log, bool routineUsesRir) => FreyaRirPicker(
+    value: log.rir,
+    planned: routineUsesRir,
     // Through gym mode's form state, as reps and weight are (the watch link listens to it); a copy, so the cleared
     // value (null) is kept, which `copyWith(rir: null)` would drop.
-    void set(num? v) => ref.read(gymLogProvider.notifier).editLog(log.copyWith()..rir = v);
-    // "4" (not upstream's "4+" = 4.5): this chip saves 4; 4.5 is the +½ toggle.
-    String chipText(int v) => '$v';
-    return FreyaChamferCard(
-      padding: const EdgeInsets.fromLTRB(16, 8, 8, 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  FreyaTexts.rir,
-                  semanticsLabel: FreyaTexts.of(context).rirSpoken,
-                  style: text.titleSmall,
-                ),
-              ),
-              Semantics(
-                toggled: half,
-                label: FreyaTexts.of(context).halfMoreSpoken,
-                excludeSemantics: true,
-                child: TextButton(
-                  style: TextButton.styleFrom(
-                    // On: an outlined toggle (the chip below already carries the filled crimson).
-                    foregroundColor: c.progress,
-                    backgroundColor: half ? c.fill : null,
-                    side: half ? BorderSide(color: c.progress, width: 1.5) : null,
-                    minimumSize: const Size(56, 44),
-                  ),
-                  onPressed: whole == null ? null : () => set(half ? whole : whole + 0.5),
-                  // 19 pt bold: large text, so crimson on the fill (4.7-4.9:1) meets 4.5:1 (audit A-009).
-                  child: Text(FreyaTexts.halfMore, style: freyaNumberStyle(freyaButtonTextSize)),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: Row(
-              children: [
-                for (var v = 0; v <= 4; v++) ...[
-                  if (v > 0) const SizedBox(width: 8),
-                  Expanded(
-                    child: Semantics(
-                      selected: whole == v,
-                      button: true,
-                      label: FreyaTexts.of(context).rirOf(v),
-                      excludeSemantics: true,
-                      child: Material(
-                        color: whole == v ? c.progress : c.fill,
-                        shape: freyaChamfer(
-                          c,
-                          cut: freyaCutSmall,
-                          edge: whole == v ? Colors.transparent : c.label.withValues(alpha: 0.06),
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: () => set(whole == v ? null : (half ? v + 0.5 : v)),
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(minHeight: 48),
-                            child: Center(
-                              child: Text(
-                                whole == v && half ? '$v½' : chipText(v),
-                                style: freyaNumberStyle(
-                                  20,
-                                  color: whole == v ? c.onProgress : c.label,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+    onChanged: (v) => ref.read(gymLogProvider.notifier).editLog(log.copyWith()..rir = v),
+  );
 
   /// Whether this exercise's plan was changed in this workout: its sign stays beside the plan.
   bool _changed(GymModeState gym, SetConfigData data) => gym.pages
