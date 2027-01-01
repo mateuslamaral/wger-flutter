@@ -486,6 +486,8 @@ class FreyaTexts {
   // --- settings, photos and trophies -------------------------------------------------------------------------------
 
   String get privacyAndData => _t('Privacidade e dados', 'Privacy and data');
+  String get showPassword => _t('Mostrar senha', 'Show password');
+  String get hidePassword => _t('Ocultar senha', 'Hide password');
   String get clearImages => _t('Limpar imagens', 'Clear images');
   String get appearance => _t('Aparência', 'Appearance');
   String get photos => _t('Fotos', 'Photos');

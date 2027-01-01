@@ -60,8 +60,7 @@ class _FreyaTrophiesPageState extends ConsumerState<FreyaTrophiesPage> {
   }
 
   Future<void> _load() async {
-    if (!ref.read(networkStatusProvider) ||
-        ref.read(trophyStateProvider).trophyProgression.isNotEmpty) {
+    if (!ref.read(networkStatusProvider)) {
       return;
     }
     try {
@@ -97,7 +96,7 @@ class _FreyaTrophiesPageState extends ConsumerState<FreyaTrophiesPage> {
     return FreyaPage(
       title: t.trophies,
       children: [
-        // They come from the server each time and are not kept
+        // They come from the server each time; until then those of before stay
         if (all.isEmpty)
           if (!online)
             FreyaNoteCard(sign: Icons.cloud_off_rounded, title: t.offline)

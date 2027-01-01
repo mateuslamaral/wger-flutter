@@ -23,6 +23,7 @@ import 'package:wger/features/exercises/screens/exercise_screen.dart';
 import 'package:wger/features/exercises/widgets/exercises.dart';
 import 'package:wger/features/exercises/widgets/images.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_facts.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 
 import '../../reminders/helpers.dart' show freshPrefs, initTz;
 import '../finders.dart';
@@ -100,9 +101,17 @@ void main() {
     );
     expect(paper(), findsOneWidget);
     expect(spoken('Crucifixo, imagem 1 de 2'), findsOneWidget);
+    // The lit dot is the one of the picture shown
+    List<bool> dots() => [
+      for (final dot in t.widgetList<Container>(find.byType(Container)))
+        if (dot.decoration case BoxDecoration(shape: BoxShape.circle, :final color))
+          color == freyaColors(Brightness.dark).accentBright,
+    ];
+    expect(dots(), [true, false]);
     await t.fling(find.byType(PageView), const Offset(-300, 0), 1000);
     await t.pumpAndSettle();
     expect(spoken('Crucifixo, imagem 2 de 2'), findsOneWidget);
+    expect(dots(), [false, true]);
     expect(paper(), findsOneWidget);
   });
 

@@ -66,6 +66,7 @@ const _notShown = {
   'module.dart': {'gym_ui'},
   'nutrition/freya_log_meal_page.dart': {'FreyaLogMealPage', 'Could not log the meal'},
   // A month's short date without its "de", and a picture
+  'routines/freya_routines_page.dart': {'FreyaRoutinesPage', 'routine  did not load'},
   'more/freya_trophies_page.dart': {'FreyaTrophiesPage', 'the trophies did not load'},
   'more/freya_more.dart': {' de ', 'assets/images/freya-icon.png'},
 };

@@ -24,6 +24,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:wger/core/form_screen.dart';
 import 'package:wger/core/language.dart';
+import 'package:wger/core/network/network_provider.dart';
 import 'package:wger/features/exercises/models/alias.dart';
 import 'package:wger/features/exercises/models/category.dart';
 import 'package:wger/features/exercises/models/comment.dart';
@@ -308,6 +309,17 @@ class SampleRoutines extends StubRoutines {
   }
 }
 
+/// Fails to load until [failing] is taken away and it is asked again.
+class FailingRoutines extends SampleRoutines {
+  FailingRoutines(super._routines);
+
+  bool failing = true;
+
+  @override
+  Stream<RoutinesState> build() =>
+      failing ? Stream.error(StateError('routines failed')) : super.build();
+}
+
 class StubExercises extends Exercises {
   @override
   Stream<ExerciseState> build() => Stream.value(ExerciseState([incline, bench, fly, pushdown]));
@@ -334,6 +346,7 @@ Future<Pages> pumpPage(
   RoutinesRiverpod Function()? notifier,
   Stream<List<WorkoutSession>>? sessions,
   bool online = true,
+  NetworkStatus? network,
   bool synced = true,
   double textScale = 1,
   bool dark = true,
@@ -350,6 +363,7 @@ Future<Pages> pumpPage(
         routines: notifier ?? () => p.routines,
         sessions: sessions,
         online: online,
+        network: network,
         synced: synced,
       ),
       exercisesProvider.overrideWith(StubExercises.new),

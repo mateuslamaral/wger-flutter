@@ -23,6 +23,7 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:logging/logging.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:wger/core/formatting/formatting.dart';
 import 'package:wger/core/network/network_provider.dart';
@@ -42,6 +43,8 @@ import 'package:wger/lamaral/gym_ui/theme/freya_page.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/reminders/calendar.dart';
 import 'package:wger/lamaral/reminders/providers.dart';
+
+final _logger = Logger('FreyaRoutinesPage');
 
 enum _ListAction { exercises, contribute }
 
@@ -65,6 +68,9 @@ class _FreyaRoutinesPageState extends ConsumerState<FreyaRoutinesPage> {
       setState(() => _loading = id);
       try {
         await ref.read(routinesRiverpodProvider.notifier).fetchAndSetRoutineFull(id);
+      } catch (e, s) {
+        // Its page says so, tries again, and can still delete it
+        _logger.warning('routine $id did not load', e, s);
       } finally {
         if (mounted) {
           setState(() => _loading = null);
@@ -136,10 +142,9 @@ class _FreyaRoutinesPageState extends ConsumerState<FreyaRoutinesPage> {
               today: today,
               isNow: routine.id == now?.id,
               loading: _loading == routine.id,
-              // Its days come from the server; offline only one loaded before can open
-              onTap: online || routine.isHydrated
-                  ? () => unawaited(_open(routine, online: online))
-                  : null,
+              // Its days come from the server: offline its page says they are not here
+              missing: !online && !routine.isHydrated,
+              onTap: () => unawaited(_open(routine, online: online)),
             ),
       ],
     );
@@ -173,6 +178,7 @@ class _RoutineCard extends StatelessWidget {
     required this.today,
     required this.isNow,
     required this.loading,
+    required this.missing,
     required this.onTap,
   });
 
@@ -181,8 +187,9 @@ class _RoutineCard extends StatelessWidget {
   final bool isNow;
   final bool loading;
 
-  /// Null: it can't open offline.
-  final VoidCallback? onTap;
+  /// Offline, and its days were never loaded.
+  final bool missing;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -196,7 +203,6 @@ class _RoutineCard extends StatelessWidget {
         Semantics(
           container: true,
           button: true,
-          enabled: onTap != null,
           child: InkWell(
             onTap: onTap,
             child: Padding(
@@ -223,7 +229,7 @@ class _RoutineCard extends StatelessWidget {
                                 t.weekOf(week, weeks),
                                 style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
                               ),
-                            if (onTap == null) FreyaFact(t.offline, icon: Icons.cloud_off_rounded),
+                            if (missing) FreyaFact(t.offline, icon: Icons.cloud_off_rounded),
                           ],
                         ),
                         if (isNow) ...[
@@ -241,8 +247,6 @@ class _RoutineCard extends StatelessWidget {
                             strokeWidth: 2.5,
                             semanticsLabel: t.loading(routine.name),
                           )
-                        : onTap == null
-                        ? null
                         : FreyaIcon(
                             Icons.chevron_right_rounded,
                             color: c.secondaryLabel,

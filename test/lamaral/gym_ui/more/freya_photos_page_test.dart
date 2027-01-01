@@ -219,7 +219,9 @@ void main() {
     expect(find.text('8 nov 2026'), findsOneWidget);
   });
 
-  testMore('another picture shows at once, before the next sync', (tester) async {
+  testMore('another picture with its note and day shows at once, before the next sync', (
+    tester,
+  ) async {
     final picker = ImagePickerPlatform.instance;
     ImagePickerPlatform.instance = _Picker();
     addTearDown(() => ImagePickerPlatform.instance = picker);
@@ -235,6 +237,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Escolher na galeria'));
     await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Começo da hipertrofia'),
+      'Nota nova',
+    );
+    tester.widget<DateInputWidget>(find.byType(DateInputWidget)).onChanged(DateTime(2026, 11, 9));
+    await tester.pump();
     await tester.tap(find.byKey(const Key(SUBMIT_BUTTON_KEY_NAME)));
     // The new picture never arrives here, and its wheel never stops
     for (var i = 0; i < 6; i++) {
@@ -242,6 +250,8 @@ void main() {
     }
     expect(find.byType(FreyaPhotoPage), findsOneWidget);
     expect(tester.widget<WgerImage>(find.byType(WgerImage)).mediaPath, 'gallery/new.png');
+    expect(find.text('Nota nova'), findsOneWidget);
+    expect(find.text('9 nov 2026'), findsOneWidget);
   });
 
   testMore('the plus opens the form of a new one', (tester) async {

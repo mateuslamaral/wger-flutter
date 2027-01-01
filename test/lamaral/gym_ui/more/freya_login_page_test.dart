@@ -48,6 +48,13 @@ void main() {
     expect(find.byKey(const Key('inputPassword')), findsOneWidget);
   });
 
+  testMore('the eye of the password says what it does', (tester) async {
+    await pumpMore(tester, AuthScreen.routeName, loggedIn: false);
+    await tester.tap(find.byTooltip('Mostrar senha'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Ocultar senha'), findsOneWidget);
+  });
+
   testMore('the button shows its whole text at 200 %, on the crimson white can be read on', (
     tester,
   ) async {

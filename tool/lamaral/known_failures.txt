@@ -169,7 +169,7 @@ test/screenshots/screenshots_04_measurements_test.dart::the store scene fills th
 # 90_gym_ui routines (U13): Freya's pages replace upstream's list of routines, routine and exercise, so upstream's tiles,
 # floating button and title bar are gone. The same cases are covered by test/lamaral/gym_ui/routines: the list with its
 # dates in Portuguese and English, a new routine and that it needs the internet (freya_routines_page_test); deleting asks
-# first and works offline, editing needs the internet (freya_routine_page_test; from the routine's menu, which offline
+# first and works offline, also for a routine not loaded, editing needs the internet (freya_routine_page_test; from the routine's menu, which offline
 # leaves "edit" out in place of greying it); the exercise's name as the page's title (freya_exercise_page_test).
 test/features/exercises/screens/exercise_screen_test.dart::shows the exercise it was opened with::expect=Found 0 widgets with type "AppBar" that are ancestors of
 test/features/routines/screens/routine_screen_test.dart::App bar menu: delete works offline, edit needs online::expect=Expected: an object with length of <3>

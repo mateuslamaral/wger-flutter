@@ -23,7 +23,7 @@ import 'package:wger/lamaral/gym_ui/dashboard/freya_today_card.dart';
 import 'package:wger/lamaral/gym_ui/routines/freya_week_page.dart';
 import 'package:wger/lamaral/reminders/reminders.dart';
 
-import '../../reminders/helpers.dart' show ErrorRoutines, LoadingRoutines, freshPrefs, initTz;
+import '../../reminders/helpers.dart' show LoadingRoutines, freshPrefs, initTz;
 import '../dashboard/dash_fixture.dart' show dashSession, seedTrainingDays;
 import '../finders.dart';
 import '../freya_a11y.dart';
@@ -115,6 +115,7 @@ void main() {
     expect(find.text('Perdido'), findsNothing);
     expect(_marks(t).first, DayStatus.none);
     expect(find.text('Aguardando sincronização…'), findsOneWidget);
+    expect(spoken('segunda-feira, 28 de dezembro, aguardando sincronização'), findsOneWidget);
   });
 
   testPage('without training days it counts, and offers to set them', (t) async {
@@ -148,13 +149,18 @@ void main() {
     );
     expect(spoken('Semana, carregando'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
+    final routines = FailingRoutines(sampleRoutines());
     await pumpPage(
       t,
       weekRoute,
-      notifier: ErrorRoutines.new,
+      height: 1200,
+      notifier: () => routines,
     );
     expect(spoken('Semana, não carregou'), findsOneWidget);
-    expect(spoken('Tentar de novo'), findsOneWidget);
+    routines.failing = false;
+    await t.tap(spoken('Tentar de novo'));
+    await t.pumpAndSettle();
+    expect(find.text('Força 3x por semana'), findsOneWidget);
   });
 
   testPage('without a routine that week nothing was expected: it counts', (t) async {

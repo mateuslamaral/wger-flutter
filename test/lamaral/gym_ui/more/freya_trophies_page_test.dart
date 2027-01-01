@@ -116,6 +116,18 @@ void main() {
     });
   }
 
+  testMore('opened again it asks again: a workout may have won one', (tester) async {
+    var answer = sampleTrophies.sublist(1);
+    final m = await pumpMore(tester, TrophyScreen.routeName, trophies: () async => answer);
+    expect(find.text('Ganhos · 2'), findsOneWidget);
+    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+    await tester.pumpAndSettle();
+    answer = sampleTrophies;
+    unawaited(m.navigator.currentState!.pushNamed(TrophyScreen.routeName));
+    await tester.pumpAndSettle();
+    expect(find.text('Ganhos · 3'), findsOneWidget);
+  });
+
   testMore('without internet it does not say there are none', (tester) async {
     await pumpMore(tester, TrophyScreen.routeName, trophies: () async => [], online: false);
     expect(find.byType(FreyaLoadingCard), findsNothing);

@@ -33,8 +33,8 @@ import 'package:wger/lamaral/gym_ui/freya_begin.dart';
 import 'package:wger/lamaral/gym_ui/routines/freya_routine_page.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 
-import '../../reminders/helpers.dart' show ErrorRoutines, LoadingRoutines, freshPrefs, initTz;
-import '../dashboard/dash_fixture.dart' show dashSession;
+import '../../reminders/helpers.dart' show LoadingRoutines, freshPrefs, initTz;
+import '../dashboard/dash_fixture.dart' show CountingNetwork, dashSession;
 import '../finders.dart';
 import '../freya_a11y.dart';
 import 'routines_fixture.dart';
@@ -313,15 +313,27 @@ void main() {
   });
 
   testPage('offline a routine not loaded says so, and asks the server nothing', (t) async {
+    final network = CountingNetwork();
     final p = await pumpPage(
       t,
       _route,
       arguments: 1,
-      online: false,
+      network: network,
       routines: [sampleRoutine(hydrated: false)],
     );
     expect(find.text('Rotina não baixada'), findsOneWidget);
+    await t.tap(spoken('Tentar de novo'));
+    await t.pumpAndSettle();
+    expect(network.checks, 1);
     expect(p.routines.calls, isEmpty);
+    // It can still be deleted
+    await t.tap(find.byTooltip('Mais'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Excluir rotina'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Excluir'));
+    await t.pumpAndSettle();
+    expect(p.routines.calls, ['delete 1']);
   });
 
   testPage('a routine without days leads to its edit page', (t) async {
@@ -368,14 +380,18 @@ void main() {
       notifier: LoadingRoutines.new,
     );
     expect(spoken('Rotina, carregando'), findsOneWidget);
+    final routines = FailingRoutines([sampleRoutine()]);
     await t.pumpWidget(const SizedBox());
     await pumpPage(
       t,
       _route,
       arguments: 1,
-      notifier: ErrorRoutines.new,
+      notifier: () => routines,
     );
-    expect(spoken('Tentar de novo'), findsOneWidget);
+    routines.failing = false;
+    await t.tap(spoken('Tentar de novo'));
+    await t.pumpAndSettle();
+    expect(_big(t), 'Começar Peito e tríceps');
   });
 
   testPage('a routine that is gone closes the page', (t) async {

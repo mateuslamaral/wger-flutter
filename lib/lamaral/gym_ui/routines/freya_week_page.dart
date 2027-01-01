@@ -181,6 +181,7 @@ class FreyaWeekPage extends ConsumerWidget {
               d.day,
               freyaDayStatus(report, d, synced: synced),
               isToday: d.day == today,
+              waiting: !synced && d.status == DayStatus.missed,
             ),
           ],
         ],
@@ -212,11 +213,14 @@ class FreyaWeekPage extends ConsumerWidget {
 }
 
 class _DayRow extends StatelessWidget {
-  const _DayRow(this.day, this.status, {required this.isToday});
+  const _DayRow(this.day, this.status, {required this.isToday, required this.waiting});
 
   final DateTime day;
   final DayStatus status;
   final bool isToday;
+
+  /// Planned and not seen here: its workout may still be on its way.
+  final bool waiting;
 
   @override
   Widget build(BuildContext context) {
@@ -238,6 +242,8 @@ class _DayRow extends StatelessWidget {
         if (isToday && status != DayStatus.today) t.today,
         if (status == DayStatus.extra)
           t.extraWorkout
+        else if (waiting)
+          weekWaitingSyncShort(t.reminders)
         else
           weekStatusSemantics(t.reminders, status).toLowerCase(),
       ].join(', '),

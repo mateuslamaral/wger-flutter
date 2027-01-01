@@ -26,9 +26,10 @@ import 'package:wger/features/exercises/screens/exercises_screen.dart';
 import 'package:wger/features/routines/models/routine.dart';
 import 'package:wger/features/routines/screens/routine_list_screen.dart';
 import 'package:wger/features/routines/screens/routine_screen.dart';
+import 'package:wger/lamaral/gym_ui/dashboard/freya_today_card.dart';
 import 'package:wger/lamaral/gym_ui/routines/freya_routines_page.dart';
 
-import '../../reminders/helpers.dart' show ErrorRoutines, LoadingRoutines, freshPrefs, initTz;
+import '../../reminders/helpers.dart' show LoadingRoutines, freshPrefs, initTz;
 import '../finders.dart';
 import '../freya_a11y.dart';
 import 'routines_fixture.dart';
@@ -103,6 +104,11 @@ void main() {
     }
   });
 
+  testPage("the bar of today's routine shows how much of it is over", (t) async {
+    await pumpPage(t, _route, routines: [sampleRoutine(from: -10, to: 9)]);
+    expect(t.widget<FreyaBar>(find.byType(FreyaBar)).value, 0.5);
+  });
+
   testPage('a tap loads the routine in full, then opens it', (t) async {
     final p = await pumpPage(t, _route);
     await t.tap(find.text('Adaptação'));
@@ -130,22 +136,22 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsNothing);
   });
 
-  testPage('a routine that fails to load stays closed and can be tapped again', (t) async {
-    final p = await pumpPage(t, _route);
-    p.routines.failure = Exception('no');
-    await runZonedGuarded(() async {
-      await t.tap(find.text('Adaptação'));
-      await t.pumpAndSettle();
-    }, (_, _) {});
-    t.takeException();
-    expect(p.pushed.length, 1);
-    p.routines.failure = null;
+  testPage('a routine that fails to load opens too, and says so', (t) async {
+    final p = await pumpPage(
+      t,
+      _route,
+      routines: [sampleRoutine(id: 2, name: 'Adaptação', hydrated: false)],
+    );
+    p.routines.failure = StateError('no');
     await t.tap(find.text('Adaptação'));
     await t.pumpAndSettle();
     expect(p.pushed.last.arguments, 2);
+    expect(spoken('Rotina, não carregou'), findsOneWidget);
   });
 
-  testPage('offline only a routine loaded before opens, without asking the server', (t) async {
+  testPage('offline a routine opens without asking the server, and a missing one is marked', (
+    t,
+  ) async {
     final p = await pumpPage(
       t,
       _route,
@@ -158,7 +164,10 @@ void main() {
     expect(find.text('Sem internet'), findsOneWidget);
     await t.tap(find.text('Adaptação'));
     await t.pumpAndSettle();
-    expect(p.pushed.length, 1);
+    expect(p.pushed.last.arguments, 2);
+    expect(find.text('Rotina não baixada'), findsOneWidget);
+    p.navigator.currentState!.pop();
+    await t.pumpAndSettle();
     await t.tap(find.text('Força 3x por semana'));
     await t.pumpAndSettle();
     expect(p.pushed.last.arguments, 1);
@@ -213,13 +222,17 @@ void main() {
     expect(spoken('Rotinas, carregando'), findsOneWidget);
     expect(find.text('Sem rotina'), findsNothing);
     await t.pumpWidget(const SizedBox());
+    final routines = FailingRoutines(sampleRoutines());
     await pumpPage(
       t,
       _route,
-      notifier: ErrorRoutines.new,
+      notifier: () => routines,
     );
     expect(spoken('Rotinas, não carregou'), findsOneWidget);
-    expect(spoken('Tentar de novo'), findsOneWidget);
+    routines.failing = false;
+    await t.tap(spoken('Tentar de novo'));
+    await t.pumpAndSettle();
+    expect(find.text('Adaptação'), findsOneWidget);
   });
 
   for (final scale in [1.0, 2.0]) {

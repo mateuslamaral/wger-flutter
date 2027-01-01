@@ -717,6 +717,17 @@ for pad, name in [('            ', 'install'), ('          ', 'on')]:
             "ListTile(\n" + pad + f"title: Semantics( // lamaral:gym_ui:more-health-{name}\n" + pad + "  header: true,\n"
             + pad + "  child: Text(i18n.health, style: Theme.of(context).textTheme.headlineSmall),\n" + pad + "),\n",
             f'lamaral:gym_ui:more-health-{name}')
+# The eye of a password says what it does
+for file, name in [('password_field', 'eye'), ('confirm_password_field', 'eye-again')]:
+    file = f'lib/features/auth/widgets/{file}.dart'
+    insert_after(file, "        suffixIcon: IconButton(\n",
+                 f"          // lamaral:gym_ui:more-{name}\n"
+                 "          tooltip: isObscure\n"
+                 "              ? FreyaTexts.of(context).showPassword\n"
+                 "              : FreyaTexts.of(context).hidePassword,\n",
+                 f'lamaral:gym_ui:more-{name}')
+    insert_after(file, L10N, f"import 'package:wger/lamaral/gym_ui/strings.dart'; // lamaral:gym_ui:more-import-{name}\n",
+                 f'lamaral:gym_ui:more-import-{name}')
 # One name for the photos, also in the tab bar
 TABS = 'lib/core/home_tabs_screen.dart'
 replace(TABS, "        label: AppLocalizations.of(context).gallery,\n",

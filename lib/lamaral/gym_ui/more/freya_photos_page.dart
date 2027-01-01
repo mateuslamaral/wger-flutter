@@ -274,9 +274,14 @@ class _FreyaPhotoPageState extends ConsumerState<FreyaPhotoPage> {
         ImageForm(copy),
       ),
     );
-    // Another picture is saved on the server; its path comes with the next sync only
+    // With another picture all of it is saved on the server, and comes back with the next sync only
     if (mounted && copy.imagePath != photo.imagePath) {
-      setState(() => photo.imagePath = copy.imagePath);
+      setState(
+        () => photo
+          ..imagePath = copy.imagePath
+          ..date = copy.date
+          ..description = copy.description,
+      );
     }
   }
 
