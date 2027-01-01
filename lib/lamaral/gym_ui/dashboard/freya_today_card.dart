@@ -475,7 +475,6 @@ class FreyaBar extends StatelessWidget {
   }
 }
 
-/// This week, a mark per day. The training days come from the reminders' settings; without them it only counts.
 /// The reminders' week counts every session. One still open isn't a day trained yet: for the card and the summary
 /// behind it.
 WeekReport freyaWeekNow(WidgetRef ref, WeekReport report, [DateTime? at]) {
@@ -510,6 +509,16 @@ WeekReport freyaWeekNow(WidgetRef ref, WeekReport report, [DateTime? at]) {
   );
 }
 
+/// What the week shows for [d].
+DayStatus freyaDayStatus(WeekReport report, DayReport d, {required bool synced}) =>
+    switch (d.status) {
+      // Before this open's first sync a workout may only be missing here.
+      DayStatus.missed when !synced => DayStatus.none,
+      DayStatus.extra when !report.missedLogicOn => DayStatus.trained,
+      final s => s,
+    };
+
+/// This week, a mark per day. The training days come from the reminders' settings; without them it only counts.
 class FreyaWeekCard extends ConsumerWidget {
   const FreyaWeekCard({super.key, this.at});
 
@@ -543,6 +552,8 @@ class FreyaWeekCard extends ConsumerWidget {
     final synced = ref.watch(freyaFirstSyncProvider);
     final c = FreyaColors.of(context);
     final setDays = reminders && !report.trainingDaysSet;
+    // No routine this week: nothing was expected
+    final planned = report.missedLogicOn && report.expected > 0;
 
     return FreyaDashCard(
       padding: EdgeInsets.fromLTRB(16, 6, 16, setDays ? 6 : 16),
@@ -551,10 +562,8 @@ class FreyaWeekCard extends ConsumerWidget {
           key: const ValueKey('freya-week-open'),
           header: true,
           icon: Icons.fitness_center_rounded,
-          title: report.missedLogicOn
-              ? '${report.trained}/${report.expected}'
-              : '${report.sessions}',
-          titleLabel: report.missedLogicOn
+          title: planned ? '${report.trained}/${report.expected}' : '${report.sessions}',
+          titleLabel: planned
               ? FreyaTexts.of(context).ofThisWeek(report.trained, report.expected)
               : FreyaTexts.of(context).thisWeek(report.sessions),
           onTap: () => unawaited(
@@ -572,12 +581,7 @@ class FreyaWeekCard extends ConsumerWidget {
                 child: _WeekDay(
                   day: d,
                   isToday: d.day == today,
-                  // Before this open's first sync a workout may only be missing here.
-                  status: switch (d.status) {
-                    DayStatus.missed when !synced => DayStatus.none,
-                    DayStatus.extra when !report.missedLogicOn => DayStatus.trained,
-                    final s => s,
-                  },
+                  status: freyaDayStatus(report, d, synced: synced),
                 ),
               ),
           ],
@@ -598,18 +602,15 @@ class FreyaWeekCard extends ConsumerWidget {
   }
 }
 
-class _WeekDay extends StatelessWidget {
-  const _WeekDay({required this.day, required this.isToday, required this.status});
+/// A day of the week's sign: done, extra, missed, today (still to do), planned, nothing.
+class FreyaDayMark extends StatelessWidget {
+  const FreyaDayMark(this.status, {super.key});
 
-  final DayReport day;
-  final bool isToday;
   final DayStatus status;
 
   @override
   Widget build(BuildContext context) {
-    final t = FreyaTexts.of(context);
     final c = FreyaColors.of(context);
-    final long = weekdayLong(t.reminders, day.day.weekday);
     final side = freyaIconSize(context, 13, max: 1.5);
     Widget diamond({required bool filled}) => Transform.rotate(
       angle: 0.7854,
@@ -622,6 +623,48 @@ class _WeekDay extends StatelessWidget {
         ),
       ),
     );
+    return switch (status) {
+      DayStatus.trained => FreyaIcon(
+        max: 1.3,
+        Icons.check_rounded,
+        color: c.success,
+        size: 24,
+      ),
+      DayStatus.extra => FreyaIcon(
+        max: 1.3,
+        Icons.add_rounded,
+        color: c.success,
+        size: 24,
+      ),
+      DayStatus.missed => FreyaIcon(
+        max: 1.3,
+        Icons.close_rounded,
+        color: c.secondaryLabel,
+        size: 20,
+      ),
+      DayStatus.today => diamond(filled: true),
+      DayStatus.planned => diamond(filled: false),
+      DayStatus.none => Container(
+        width: 5,
+        height: 5,
+        decoration: BoxDecoration(color: c.secondaryLabel, shape: BoxShape.circle),
+      ),
+    };
+  }
+}
+
+class _WeekDay extends StatelessWidget {
+  const _WeekDay({required this.day, required this.isToday, required this.status});
+
+  final DayReport day;
+  final bool isToday;
+  final DayStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = FreyaTexts.of(context);
+    final c = FreyaColors.of(context);
+    final long = weekdayLong(t.reminders, day.day.weekday);
     return Semantics(
       container: true,
       label: [
@@ -638,33 +681,7 @@ class _WeekDay extends StatelessWidget {
           SizedBox(
             height: 28,
             child: Center(
-              child: switch (status) {
-                DayStatus.trained => FreyaIcon(
-                  max: 1.3,
-                  Icons.check_rounded,
-                  color: c.success,
-                  size: 24,
-                ),
-                DayStatus.extra => FreyaIcon(
-                  max: 1.3,
-                  Icons.add_rounded,
-                  color: c.success,
-                  size: 24,
-                ),
-                DayStatus.missed => FreyaIcon(
-                  max: 1.3,
-                  Icons.close_rounded,
-                  color: c.secondaryLabel,
-                  size: 20,
-                ),
-                DayStatus.today => diamond(filled: true),
-                DayStatus.planned => diamond(filled: false),
-                DayStatus.none => Container(
-                  width: 5,
-                  height: 5,
-                  decoration: BoxDecoration(color: c.secondaryLabel, shape: BoxShape.circle),
-                ),
-              },
+              child: FreyaDayMark(status),
             ),
           ),
           Container(

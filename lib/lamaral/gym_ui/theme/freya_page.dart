@@ -25,6 +25,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:wger/core/form_screen.dart';
 import 'package:wger/core/material.dart';
 import 'package:wger/core/wide_screen_wrapper.dart';
+import 'package:wger/lamaral/gym_ui/dashboard/freya_dash_parts.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';
 
 /// A title, its buttons and cards below each other; [bottom] stays in reach of the thumb.
@@ -35,9 +36,13 @@ class FreyaPage extends StatelessWidget {
     required this.children,
     this.actions = const [],
     this.bottom,
+    this.longTitle = false,
   });
 
   final String title;
+
+  /// The title stands large above the cards, on as many lines as it needs: a name someone gave, not a page's.
+  final bool longTitle;
   final List<Widget> children;
   final List<Widget> actions;
   final Widget? bottom;
@@ -46,7 +51,10 @@ class FreyaPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final bottom = this.bottom;
     return Scaffold(
-      appBar: AppBar(title: Text(title), actions: [...actions, const SizedBox(width: 4)]),
+      appBar: AppBar(
+        title: longTitle ? null : Text(title),
+        actions: [...actions, const SizedBox(width: 4)],
+      ),
       body: SafeArea(
         top: false,
         bottom: false,
@@ -58,7 +66,21 @@ class FreyaPage extends StatelessWidget {
               16,
               bottom == null ? 24 + MediaQuery.paddingOf(context).bottom : 8,
             ),
-            children: children,
+            children: [
+              if (longTitle)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      title,
+                      style: freyaHeroStyle(context),
+                      textScaler: freyaTitleScaler(context),
+                    ),
+                  ),
+                ),
+              ...children,
+            ],
           ),
         ),
       ),
@@ -96,7 +118,7 @@ class FreyaBarButton extends StatelessWidget {
 
   final IconData icon;
   final String label;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) => IconButton(
@@ -114,3 +136,32 @@ void freyaOpenForm(BuildContext context, String title, Widget form, {bool list =
         arguments: FormScreenArguments(title, hasListView: list, form),
       ),
     );
+
+/// A "…" with an icon before each of its choices.
+Widget freyaMenu<T>({
+  required String label,
+  required List<(T, IconData, String)> items,
+  required void Function(T) onSelected,
+}) => PopupMenuButton<T>(
+  tooltip: label,
+  icon: const FreyaIcon(Icons.more_horiz_rounded, size: 24, max: 1.3),
+  onSelected: onSelected,
+  itemBuilder: (_) => [
+    for (final (value, icon, text) in items)
+      PopupMenuItem(
+        value: value,
+        child: Row(
+          children: [
+            FreyaIcon(icon, size: 22),
+            const SizedBox(width: 12),
+            Expanded(child: Text(text)),
+          ],
+        ),
+      ),
+  ],
+);
+
+/// The fields of one of upstream's forms, with room between them.
+List<Widget> freyaFormGaps(List<Widget> fields) => [
+  for (final field in fields) Padding(padding: const EdgeInsets.only(bottom: 12), child: field),
+];

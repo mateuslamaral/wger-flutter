@@ -165,30 +165,6 @@ class FreyaEntriesPage extends ConsumerWidget {
   }
 }
 
-/// A "…" with an icon before each of its choices.
-Widget freyaMenu<T>({
-  required String label,
-  required List<(T, IconData, String)> items,
-  required void Function(T) onSelected,
-}) => PopupMenuButton<T>(
-  tooltip: label,
-  icon: const FreyaIcon(Icons.more_horiz_rounded, size: 24, max: 1.3),
-  onSelected: onSelected,
-  itemBuilder: (_) => [
-    for (final (value, icon, text) in items)
-      PopupMenuItem(
-        value: value,
-        child: Row(
-          children: [
-            FreyaIcon(icon, size: 22),
-            const SizedBox(width: 12),
-            Expanded(child: Text(text)),
-          ],
-        ),
-      ),
-  ],
-);
-
 class _Entries extends ConsumerStatefulWidget {
   const _Entries(
     this.category, {

@@ -550,3 +550,40 @@ replace(COLORS, '  return [scheme.primary, scheme.tertiary, scheme.secondary, sc
 insert_after(COLORS, "import 'package:wger/features/measurements/charts/series.dart';\n",
              "import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart'; // lamaral:gym_ui:body-import-colors\n",
              'lamaral:gym_ui:body-import-colors')
+
+# U13 — the routines, a routine and an exercise are Freya's pages (lib/lamaral/gym_ui/routines); upstream's forms, the
+# edit page, the logs and the exercise list stay. The weekly summary is the reminders' own file, without a patch.
+for screen, page, last_import, before in [
+    ('routines/screens/routine_list', 'freyaRoutinesPage()', L10N,
+     "    final isOnline = ref.watch(networkStatusProvider);\n"),
+    ('routines/screens/routine', 'freyaRoutinePage(ModalRoute.of(context)?.settings.arguments)',
+     "import 'package:wger/features/routines/widgets/routine_detail.dart';\n",
+     "    final routineId = ModalRoute.of(context)!.settings.arguments as int;\n"),
+    ('exercises/screens/exercise', 'freyaExercisePage(ModalRoute.of(context)?.settings.arguments)',
+     "import 'package:wger/features/exercises/widgets/exercises.dart';\n",
+     "    final exercise = ModalRoute.of(context)!.settings.arguments as Exercise;\n"),
+]:
+    name = screen.split('/')[-1].replace('_', '-')
+    path = f'lib/features/{screen}_screen.dart'
+    insert_before(path, before,
+                  f"    // lamaral:gym_ui:routines-{name}\n"
+                  f"    final freya = {page};\n"
+                  "    if (freya != null) {\n"
+                  "      return freya;\n"
+                  "    }\n\n",
+                  f'lamaral:gym_ui:routines-{name}')
+    insert_after(path, last_import,
+                 "import 'package:wger/lamaral/gym_ui/routines/freya_routines.dart'; "
+                 f"// lamaral:gym_ui:routines-import-{name}\n",
+                 f'lamaral:gym_ui:routines-import-{name}')
+# The edit page's fields stood on top of each other
+replace('lib/features/routines/widgets/forms/routine.dart',
+        "      child: widget.useListView ? ListView(children: children) : Column(children: children),\n",
+        "      // lamaral:gym_ui:routines-form-gaps\n"
+        "      child: widget.useListView\n"
+        "          ? ListView(children: freyaFormGaps(children))\n"
+        "          : Column(children: freyaFormGaps(children)),\n",
+        'lamaral:gym_ui:routines-form-gaps')
+insert_after('lib/features/routines/widgets/forms/routine.dart', L10N,
+             "import 'package:wger/lamaral/gym_ui/theme/freya_page.dart'; // lamaral:gym_ui:routines-import-form\n",
+             'lamaral:gym_ui:routines-import-form')

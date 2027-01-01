@@ -45,6 +45,7 @@ class FreyaTexts {
   static const carbsShort = 'C';
   static const ok = 'OK';
   static const halfMore = '+½';
+  static const extraMark = 'Extra';
 
   /// "8 reps", "1 rep".
   static String reps(num n, String shown) => '$shown\u00A0${n == 1 ? 'rep' : 'reps'}';
@@ -100,6 +101,7 @@ class FreyaTexts {
   /// Date patterns: "Ter, 29 dez" / "Tue, Dec 29".
   String get dayPattern => _t('EEE, d MMM', 'EEE, MMM d');
   String get shortDatePattern => _t('d MMM', 'MMM d');
+  String get shortDateYearPattern => _t('d MMM y', 'MMM d, y');
   String get spokenDatePattern => _t("d 'de' MMMM", 'MMMM d');
   String get spokenDateYearPattern => _t("d 'de' MMMM 'de' y", 'MMMM d, y');
   String get spokenDayPattern => _t("EEEE, d 'de' MMMM", 'EEEE, MMMM d');
@@ -450,4 +452,32 @@ class FreyaTexts {
   String get imported => _t('De outro app', 'From another app');
   String get calculated => _t('Calculada', 'Calculated');
   String moreFor(String entry) => _t('Mais, $entry', 'More, $entry');
+
+  // --- the routine, week and exercise pages ------------------------------------------------------------------------
+
+  String get routines => _t('Rotinas', 'Routines');
+  String get exercises => _t('Exercícios', 'Exercises');
+  String get contributeExercise => _t('Enviar um exercício', 'Contribute an exercise');
+  String get workoutLogs => _t('Registros de treinos', 'Workout logs');
+  String get editRoutine => _t('Editar rotina', 'Edit routine');
+  String get deleteRoutine => _t('Excluir rotina', 'Delete routine');
+  String weekOf(int n, int total) => _t('semana $n de $total', 'week $n of $total');
+  String get superset => _t('Supersérie', 'Superset');
+  String get noDays => _t('Sem dias de treino', 'No training days');
+  String get routineNotDownloaded => _t('Rotina não baixada', 'Routine not downloaded');
+  String get weekSummary => _t('Resumo da semana', 'Weekly summary');
+  String get doneMark => _t('Feito', 'Done');
+  String get missedMark => _t('Perdido', 'Missed');
+  String get plannedMark => _t('Planejado', 'Planned');
+  String get noRoutineInWeek => _t('Sem rotina nesta semana', 'No routine this week');
+  String workoutsDone(int done, int n) => _t('$done de ${workouts(n)}', '$done of ${workouts(n)}');
+  String get alsoCalled => _t('Também: ', 'Also: ');
+  String pictureOf(String name, int n, int of) =>
+      _t('$name, imagem $n de $of', '$name, picture $n of $of');
+  String get howTo => _t('Como fazer', 'How to do it');
+  String get muscles => _t('Músculos', 'Muscles');
+  String get mainMuscles => _t('Principais', 'Main');
+  String get otherMuscles => _t('Secundários', 'Secondary');
+  String get notes => _t('Notas', 'Notes');
+  String get variations => _t('Variações', 'Variations');
 }

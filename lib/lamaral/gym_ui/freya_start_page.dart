@@ -265,9 +265,9 @@ class _ExerciseRow extends StatelessWidget {
         for (final line in lines.values)
           Padding(
             padding: const EdgeInsets.only(top: 2),
-            child: _plan(
+            child: freyaPlanLine(
               context,
-              line,
+              line.first.setConfigData!,
               count(line),
               // The diamonds are the planned sets only
               bare: showDots && lines.length == 1 && line.every((s) => (optional[s.key] ?? 0) == 0),
@@ -307,18 +307,28 @@ class _ExerciseRow extends StatelessWidget {
   }
 }
 
-/// The plan of [line], the rest behind a stopwatch; [bare] without the number of sets, which the diamonds show, unless
+/// The plan of [s], [count] times, the rest behind a stopwatch; [bare] without the number of sets, which the diamonds show, unless
 /// there is nothing else to say.
-Widget _plan(BuildContext context, List<SlotPageEntry> line, String count, {required bool bare}) {
+/// [whole]: a line never ends in "8–", and with large text it breaks at the "·".
+Widget freyaPlanLine(
+  BuildContext context,
+  SetConfigData s,
+  String count, {
+  bool bare = false,
+  bool whole = false,
+}) {
   final t = FreyaTexts.of(context);
   final c = FreyaColors.of(context);
-  final s = line.first.setConfigData!;
   final plan = freyaPlanText(context, s, withRest: false);
   final full = freyaPlanText(context, s);
   final rest = s.restTime;
   final rests = rest != null && rest > 0;
   final withCount = !bare || plan.isEmpty && !rests;
-  final shown = [if (withCount) count, if (plan.isNotEmpty) plan].join('   ');
+  final text = [if (withCount) count, if (plan.isNotEmpty) plan].join('   ');
+  final large = MediaQuery.textScalerOf(context).scale(10) > 14;
+  final shown = whole
+      ? text.replaceAll('–', '\u2060–\u2060').replaceAll(' · ', large ? '\n' : '\u00A0· ')
+      : text;
   return Text.rich(
     TextSpan(
       children: [

@@ -34,6 +34,7 @@ const _shared = {
   'lb',
   'g',
   'OK',
+  'Extra',
   'rep',
   'reps',
   'd',
