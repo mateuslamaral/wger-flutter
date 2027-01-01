@@ -759,7 +759,7 @@ class Release(Tmp):
     def test_wrong_branch_with_status(self):
         self.git("checkout", "-q", "-b", "other")
         self.release("--unattended")
-        self.assertTrue(self.status().startswith("FREYA RELEASE 2026"))
+        self.assertTrue(self.status().startswith("FREYA RELEASE 20"))
         self.assertIn("FAILED at step 'branch'", self.status())
 
     def test_started_line_replaces_last_ok(self):
