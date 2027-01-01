@@ -39,7 +39,7 @@ DART=${DART:-$(dirname "$FLUTTER")/dart}
 # "passed N  failed F  skipped S" line, check that every difference is explained (tests added/removed upstream or
 # by us; never a file that stopped loading), then set MIN_PASSED=N / MAX_SKIPPED=S here in the same commit as the
 # test change, with the reason in the commit message (rebase runbook §6.1).
-MIN_PASSED=4023
+MIN_PASSED=4026
 MAX_SKIPPED=0
 FEATURES=(reminders live_activity widget passkeys app_lock watch gym_ui)
 

@@ -222,9 +222,10 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
         title: Text(watchLeadsEndTitle(pt)),
         content: Text(watchLeadsEndBody(pt)),
         actions: [
+          // "Voltar", not "Cancelar" (which can read as cancelling the workout): the word of both apps.
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: Text(watchLeadsCancel(pt)),
+            child: Text(watchLeadsBack(pt)),
           ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(true),
@@ -236,6 +237,15 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
     if (mounted && (sure ?? false)) {
       await _follow.end();
     }
+  }
+
+  /// Every set of the watch's day in the phone's plan, or null when gym mode here isn't on that routine day.
+  List<String>? _dayKeys(WatchLinkLive live) {
+    final s = ref.read(gymStateProvider);
+    if (!s.isInitialized || s.routine.id != live.routineId || s.dayId != live.dayId) {
+      return null;
+    }
+    return freyaLinkPlan(s).keys.toList();
   }
 
   /// The phone's plan for the watch's set [setKey], when gym mode holds the same routine's day.
@@ -362,7 +372,7 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
           const SizedBox(height: 20),
           if (setKey != null)
             FreyaUpNextCard(
-              name: plan?.name ?? live.exercise ?? t.workout,
+              name: live.exercise ?? plan?.name ?? t.workout,
               setNumber: _setNumber(setKey),
               sets: [for (final k in plan?.keys ?? const <String>[]) live.done.contains(k)],
               current: plan?.keys.indexOf(setKey) ?? -1,
@@ -393,13 +403,16 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
     }
 
     // After the last set, or the watch asking "end?": the one thing left is to end it, at once (no second
-    // question). Only after the last set are all sets done; mid-workout it is the watch's question.
+    // question). The watch sends no set key in either, so "all sets done" only when the phone's plan shows every
+    // set done; otherwise it is the watch's question.
     if (setKey == null || live.phase == WatchLinkPhase.endPrompt) {
+      final day = _dayKeys(live);
+      final allDone = day != null && day.isNotEmpty && day.every(live.done.contains);
       return _page(
         c,
         key: 'all-done',
         bar: bar,
-        title: setKey == null ? watchLeadsAllDone(pt) : watchLeadsEndTitle(pt),
+        title: allDone ? watchLeadsAllDone(pt) : watchLeadsEndTitle(pt),
         children: banners,
         button: FreyaPrimaryButton(
           key: const ValueKey('watch-follow-end'),
@@ -419,7 +432,8 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
       c,
       key: 'set',
       bar: bar,
-      title: plan?.name ?? live.exercise ?? t.workout,
+      // The watch's exercise (plan §2.8): a swapped exercise or an older copy on the watch is logged to that one.
+      title: live.exercise ?? plan?.name ?? t.workout,
       children: [
         // Which set it is, as gym mode's log page: the diamonds and "3/4" (the total from the phone's plan).
         Padding(
@@ -460,7 +474,7 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
         _pair(
           _Stepper(
             label: repUnit ?? i18n.repetitions,
-            short: repUnit ?? FreyaTexts.repsShort,
+            short: (repUnit ?? FreyaTexts.repsShort).toUpperCase(),
             value: _values.reps == null ? '–' : number.format(_values.reps),
             enabled: f.canAct,
             onMinus: () => _edit(_with(reps: math.max(0, (_values.reps ?? 0) - 1))),
@@ -468,7 +482,7 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
           ),
           _Stepper(
             label: '${t.weight} (${lb ? FreyaTexts.lb : FreyaTexts.kg})',
-            short: lb ? FreyaTexts.lb : FreyaTexts.kg,
+            short: (lb ? FreyaTexts.lb : FreyaTexts.kg).toUpperCase(),
             value: _values.weight == null ? '–' : number.format(_values.weight),
             enabled: f.canAct,
             onMinus: () =>
@@ -641,7 +655,7 @@ class _Stepper extends StatelessWidget {
     required this.onPlus,
   });
 
-  /// Read by VoiceOver and in the buttons' names ("Peso (kg)"); [short] is shown ("KG").
+  /// Read by VoiceOver and in the buttons' names ("Peso (kg)"); [short] is shown as given ("KG", "RiR").
   final String label;
   final String short;
   final String value;
@@ -665,7 +679,7 @@ class _Stepper extends StatelessWidget {
             child: Column(
               children: [
                 Text(
-                  short.toUpperCase(),
+                  short,
                   style: text.bodySmall!.copyWith(
                     color: c.secondaryLabel,
                     letterSpacing: 0.6,

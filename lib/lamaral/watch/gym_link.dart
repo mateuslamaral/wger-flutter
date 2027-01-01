@@ -883,20 +883,18 @@ class FreyaGymLink implements WatchLinkGym {
       }
       // Step 5, status first (§2.7): the watch's own workout, asked before the phone publishes an id of its own.
       final watchLive = await _watchWorkout(s, backend);
+      // Whether it takes the phone's commands, asked before gym mode is read again: nothing awaited after that read.
+      final led = watchLive != null && await _channel.watchLed();
       if (!_ref.mounted) {
         return;
       }
-      // Gym mode as it is after the ask: it may have moved on, or logged a set (then the phone leads).
+      // Gym mode as it is after the asks: it may have moved on, or logged a set (then the phone leads).
       s = _state;
       if (!s.isInitialized || !_ref.read(gymModeVisibleProvider)) {
         retry = true;
         return;
       }
       if (watchLive != null && !s.progress.values.any((p) => p.done)) {
-        final led = await _channel.watchLed();
-        if (!_ref.mounted) {
-          return;
-        }
         _ref.read(watchFollowProvider.notifier).begin(watchLive, led: led);
         _setStatus(FreyaLinkState.watchLeads);
         _logger.info(
