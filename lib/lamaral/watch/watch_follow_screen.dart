@@ -29,6 +29,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:wger/core/consts.dart';
 import 'package:wger/features/exercises/models/exercise.dart';
 import 'package:wger/features/routines/models/slot_entry.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
@@ -87,6 +88,7 @@ typedef _PlanSet = ({
   List<String> keys,
   String? target,
   String? repUnit,
+  int repUnitId,
   bool usesRir,
   num repStep,
   num weightStep,
@@ -163,8 +165,10 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
     super.dispose();
   }
 
-  /// The watch's draft for the set on screen, until the phone edits it; a new set starts from its draft again.
-  void _seed(WatchLinkLive live) {
+  /// The watch's draft for the set on screen, until the phone edits it; a new set starts from its draft again. Not
+  /// while a command is in flight or unsent: a retry sends the numbers on screen as they were.
+  void _seed(WatchFollow f) {
+    final live = f.live;
     if (_seededFor != live.setKey) {
       _seededFor = live.setKey;
       _edited = false;
@@ -173,15 +177,17 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
       return;
     }
     final draft = live.draft;
-    if (!_edited && draft != null) {
+    if (!_edited && draft != null && !f.sending && f.unsent == null) {
       _values = draft;
     }
   }
 
   /// An edit for the set [setKey] was on screen for (the keypad waits for OK): dropped when the watch has moved on to
-  /// another set meanwhile, or the page is gone, so a number never lands in the wrong set.
+  /// another set meanwhile, or the page is gone, so a number never lands in the wrong set; and while the buttons are
+  /// off (a set in flight or waiting on "Tentar de novo", the watch out of reach), so the numbers on screen are the
+  /// ones a retry sends.
   void _editFor(String setKey, WatchLinkValues Function() next) {
-    if (!mounted || _seededFor != setKey) {
+    if (!mounted || _seededFor != setKey || !(ref.read(watchFollowProvider)?.canAct ?? false)) {
       return;
     }
     _edit(next());
@@ -340,6 +346,8 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
                 ) ??
                 data.textRepr,
       repUnit: data == null ? null : freyaRepUnit(data.repetitionsUnit),
+      // The unit shown (its name above), as the past set's line shows its own
+      repUnitId: data?.repetitionsUnit?.id ?? data?.repetitionsUnitId ?? REP_UNIT_REPETITIONS_ID,
       usesRir: data?.rir != null,
       // Gym mode's steps (its log page): the plan's rounding, else 1 and 1.25.
       repStep: data?.repetitionsRounding ?? 1,
@@ -390,7 +398,7 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
       ],
     );
 
-    _seed(live);
+    _seed(f);
     final rest = live.rest;
     final restLeft = rest == null
         ? null
@@ -566,7 +574,7 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
         // Gym mode's "Última vez", for the plan's exercise only: after a swap on the watch it would be another's.
         if (own != null) ...[
           const SizedBox(height: 16),
-          _pastLogs(live, setKey, own),
+          _pastLogs(f, setKey, own, plan?.repUnitId ?? REP_UNIT_REPETITIONS_ID),
         ],
       ],
       // Gym mode's check button; VoiceOver reads "Registrar série".
@@ -755,8 +763,10 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
   );
 
   /// Gym mode's "Última vez" for [exercise] in the watch's routine; a tapped set fills the numbers of the set on
-  /// screen. Its weight only in the watch's unit: the watch refuses a set in another one.
-  Widget _pastLogs(WatchLinkLive live, String setKey, Exercise exercise) {
+  /// screen. Its weight only in the watch's unit (the watch refuses a set in another one), its reps only in the set's
+  /// unit [repUnitId] (30 seconds aren't 30 reps). Off while the buttons are.
+  Widget _pastLogs(WatchFollow f, String setKey, Exercise exercise, int repUnitId) {
+    final live = f.live;
     final s = ref.watch(gymStateProvider);
     final past = ref.watch(
       pastExerciseLogsProvider(
@@ -772,15 +782,19 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
     }
     return FreyaPastLogsCard(
       logs: logs,
-      onCopy: (l) => _editFor(
-        setKey,
-        () => WatchLinkValues(
-          reps: l.repetitions,
-          weight: l.weightUnitId == _values.weightUnit ? l.weight : _values.weight,
-          rir: l.rir,
-          weightUnit: _values.weightUnit,
-        ),
-      ),
+      onCopy: !f.canAct
+          ? null
+          : (l) => _editFor(
+              setKey,
+              () => WatchLinkValues(
+                reps: (l.repetitionsUnitId ?? REP_UNIT_REPETITIONS_ID) == repUnitId
+                    ? l.repetitions
+                    : _values.reps,
+                weight: l.weightUnitId == _values.weightUnit ? l.weight : _values.weight,
+                rir: l.rir,
+                weightUnit: _values.weightUnit,
+              ),
+            ),
     );
   }
 

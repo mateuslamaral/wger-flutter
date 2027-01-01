@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+import 'package:wger/core/consts.dart';
 import 'package:wger/features/routines/models/day.dart';
 import 'package:wger/features/routines/models/day_data.dart';
 import 'package:wger/features/routines/models/log.dart';
@@ -771,6 +772,196 @@ void main() {
           await tester.pump(watchFollowAnswerWithin);
           expect(commands(), hasLength(1));
           expect(calls, isEmpty);
+        });
+      }
+    },
+  );
+
+  group(
+    'review of bdde6b52: the numbers on screen are the ones sent; reps copied in their unit',
+    () {
+      const bench = 'Bench press';
+      final benchId = getTestExercises().first.id;
+      String? appliesBench(Map<String, Object?> m) => encodeWatchLink(
+        _live(lastSeq: m['kind'] == 'cmd' ? m['seq']! as int : 3, exercise: bench),
+      );
+      // Reached for status, no answer to a command: the set waits on "Tentar de novo".
+      String? noCommand(Map<String, Object?> m) =>
+          m['kind'] == 'cmd' ? null : encodeWatchLink(_live(exercise: bench));
+
+      List<num?> shown(WidgetTester tester) => [
+        for (final t in tester.widgetList<FreyaStepperTile>(find.byType(FreyaStepperTile))) t.value,
+      ];
+
+      Override pastLogs(List<Log> logs) => pastExerciseLogsProvider(
+        routineId: 1,
+        exerciseId: benchId,
+      ).overrideWith((ref) => Stream.value(logs));
+
+      Log past({int unit = REP_UNIT_REPETITIONS_ID, int reps = 10}) => Log(
+        exerciseId: benchId,
+        routineId: 1,
+        repetitions: reps,
+        repetitionsUnitId: unit,
+        weight: 62.5,
+        rir: 1.5,
+        date: DateTime.now().subtract(const Duration(days: 3)),
+      )..id = 'past';
+
+      Future<void> openPast(WidgetTester tester) async {
+        await tester.ensureVisible(freyaIcon(Icons.history_rounded));
+        await tester.tap(freyaIcon(Icons.history_rounded));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.byKey(const ValueKey('freya-past-log-past')));
+      }
+
+      for (final (what, lock, unlock) in [
+        (
+          'a set waiting on Tentar de novo',
+          (WidgetTester tester) async {
+            reply = noCommand;
+            await tester.tap(logButton());
+            await tester.pump();
+            expect(find.text('Não enviado ao relógio.'), findsOneWidget);
+          },
+          (WidgetTester tester) async {
+            reply = appliesBench;
+            await tester.ensureVisible(find.text('Tentar de novo'));
+            await tester.tap(find.text('Tentar de novo'));
+            await tester.pump();
+          },
+        ),
+        (
+          'the watch out of reach',
+          (WidgetTester tester) async {
+            reply = (_) => null;
+            await tester.pump(watchFollowAskEvery);
+            await tester.pump(watchFollowAnswerWithin);
+            expect(find.textContaining('fora de alcance'), findsOneWidget);
+          },
+          (WidgetTester tester) async {
+            reply = appliesBench;
+            await tester.pump(watchFollowAskEvery);
+            await tester.pump();
+            await tester.ensureVisible(logButton());
+            await tester.tap(logButton());
+            await tester.pump();
+          },
+        ),
+      ]) {
+        testWidgets('$what: a past set changes nothing, and what is sent is what shows', (
+          tester,
+        ) async {
+          reply = appliesBench;
+          await pump(
+            tester,
+            live: _live(exercise: bench),
+            overrides: [
+              pastLogs([past()]),
+            ],
+          );
+          await tester.pumpAndSettle();
+          await lock(tester);
+          await openPast(tester);
+          await tester.tap(find.byKey(const ValueKey('freya-past-log-past')));
+          await tester.pump();
+          expect(shown(tester), [8, 60]);
+          expect(find.text('Dados copiados para o novo registro'), findsNothing);
+          // The other ways in are off too
+          expect(
+            tester
+                .widgetList<FreyaStepperTile>(find.byType(FreyaStepperTile))
+                .map((t) => t.enabled),
+            [false, false],
+          );
+          expect(tester.widget<FreyaRirPicker>(find.byType(FreyaRirPicker)).enabled, isFalse);
+          await unlock(tester);
+          expect((commands().last['values']! as Map)['reps'], 8);
+          expect((commands().last['values']! as Map)['weight'], 60);
+          expect(shown(tester), [8, 60]);
+          await tester.pump(const Duration(seconds: 5));
+        });
+      }
+
+      testWidgets('the keypad open when the watch goes out of reach: its OK changes nothing', (
+        tester,
+      ) async {
+        reply = applies;
+        await pump(tester);
+        await tester.tap(spoken(RegExp(r'^Repetições: 8 ')));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byKey(const ValueKey('freya-keypad-field')), '12');
+        reply = (_) => null;
+        await tester.pump(watchFollowAskEvery);
+        await tester.pump(watchFollowAnswerWithin);
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+        expect(shown(tester), [8, 60]);
+        reply = applies;
+        await tester.pump(watchFollowAskEvery);
+        await tester.pump();
+        await tester.tap(logButton());
+        await tester.pump();
+        expect((commands().single['values']! as Map)['reps'], 8);
+      });
+
+      testWidgets(
+        "a set waiting on Tentar de novo keeps its numbers when the watch's draft changes",
+        (
+          tester,
+        ) async {
+          await pump(tester);
+          reply = (m) => m['kind'] == 'cmd' ? null : encodeWatchLink(_live());
+          await tester.tap(logButton());
+          await tester.pump();
+          expect(find.text('Não enviado ao relógio.'), findsOneWidget);
+          // In reach again, the set not applied there; the watch's draft is now 9 reps
+          reply = (m) => m['kind'] == 'cmd'
+              ? null
+              : encodeWatchLink(
+                  _live(draft: const WatchLinkValues(reps: 9, weight: 60, rir: 2, weightUnit: 1)),
+                );
+          await tester.pump(watchFollowAskEvery);
+          await tester.pump();
+          expect(shown(tester), [8, 60]);
+          reply = applies;
+          await tester.tap(find.text('Tentar de novo'));
+          await tester.pump();
+          expect(commands()[1], commands()[0]);
+          expect((commands()[1]['values']! as Map)['reps'], 8);
+        },
+      );
+
+      const seconds = RepetitionUnit(id: 3, name: 'Seconds');
+      for (final (what, planUnit, pastUnit, reps) in [
+        ('30 seconds on a set of reps: the reps stay', testRepetitionUnit1, seconds.id, 8),
+        ('30 seconds on a timed set: copied', seconds, seconds.id, 30),
+        ('30 reps on a timed set: the seconds stay', seconds, REP_UNIT_REPETITIONS_ID, 8),
+      ]) {
+        testWidgets('a past set of $what; weight and RiR copied', (tester) async {
+          reply = appliesBench;
+          await pump(
+            tester,
+            live: _live(exercise: bench),
+            before: (c) => _phonePlan(c, unit: planUnit),
+            overrides: [
+              pastLogs([past(unit: pastUnit, reps: 30)]),
+            ],
+          );
+          await tester.pumpAndSettle();
+          await openPast(tester);
+          await tester.tap(find.byKey(const ValueKey('freya-past-log-past')));
+          await tester.pump();
+          await tester.ensureVisible(logButton());
+          await tester.tap(logButton());
+          await tester.pump();
+          expect(commands().single['values'], {
+            'reps': reps,
+            'weight': 62.5,
+            'rir': 1.5,
+            'weightUnit': 1,
+          });
+          await tester.pump(const Duration(seconds: 5));
         });
       }
     },
