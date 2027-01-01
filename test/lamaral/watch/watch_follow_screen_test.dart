@@ -203,8 +203,13 @@ void main() {
   ) async {
     final c = await pump(tester);
     expect(find.text('gym pages'), findsNothing);
-    final name = getTestExercises().first.getTranslation('pt').name;
-    expect(find.text(name), findsOneWidget, reason: "the exercise as the phone's plan names it");
+    // The watch's exercise, not the plan's name for the slot (plan §2.8: a swapped exercise is logged to that one)
+    final planName = getTestExercises().first.getTranslation('pt').name;
+    expect(find.text('Supino reto'), findsOneWidget, reason: "the watch's exercise");
+    expect(find.text(planName), findsNothing);
+    // The phone's words (approved 2027-01-01): RiR, not RIR
+    expect(find.text('RiR'), findsOneWidget);
+    expect(find.text('RIR'), findsNothing);
     expect(
       find.textContaining('começou no relógio'),
       findsNothing,
@@ -351,6 +356,7 @@ void main() {
       );
       final card = tester.widget<FreyaUpNextCard>(find.byType(FreyaUpNextCard));
       expect((card.setNumber, card.current), (3, 2));
+      expect(card.name, 'Supino reto', reason: "the watch's exercise");
       expect(card.setText, matches(RegExp(r'^8\s×\s60\skg$')));
       expect(card.sets, [true, true, false, false]);
       await tester.tap(find.text('+30 s'));
@@ -380,9 +386,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Encerrar o treino?'), findsOneWidget);
       expect(find.text('O treino termina no relógio e é salvo no Saúde.'), findsOneWidget);
-      await tester.tap(find.text('Cancelar'));
+      expect(find.text('Cancelar'), findsNothing, reason: '"Voltar", the word of both apps');
+      await tester.tap(find.text('Voltar'));
       await tester.pumpAndSettle();
-      expect(commands(), isEmpty, reason: 'Cancelar sends nothing');
+      expect(commands(), isEmpty, reason: 'Voltar sends nothing');
       await tester.tap(find.byTooltip('Menu do treino'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Encerrar treino'));
@@ -398,6 +405,9 @@ void main() {
     },
   );
 
+  // Every set of the phone's plan (_phonePlan: four sets of slot entry 1)
+  const all = ['1:1', '1:2', '1:3', '1:4'];
+
   testWidgets('after the last set: the button is Encerrar treino, with no second question', (
     tester,
   ) async {
@@ -405,10 +415,14 @@ void main() {
       _live(
         lastSeq: m['kind'] == 'cmd' ? m['seq']! as int : 3,
         setKey: null,
+        done: all,
         phase: m['op'] == 'end' ? WatchLinkPhase.ended : WatchLinkPhase.endPrompt,
       ),
     );
-    await pump(tester, live: _live(setKey: null, phase: WatchLinkPhase.endPrompt));
+    await pump(
+      tester,
+      live: _live(setKey: null, done: all, phase: WatchLinkPhase.endPrompt),
+    );
     expect(find.text('Todas as séries feitas'), findsOneWidget);
     expect(primary(tester).onPressed, isNotNull);
     await tester.tap(find.widgetWithText(FreyaPrimaryButton, 'Encerrar treino'));
@@ -418,20 +432,35 @@ void main() {
     expect(ui, ['leave']);
   });
 
-  testWidgets('the watch asks "end?" mid-workout: the phone asks it too, not "all sets done"', (
-    tester,
-  ) async {
-    reply = (m) => encodeWatchLink(
-      _live(lastSeq: m['kind'] == 'cmd' ? m['seq']! as int : 3, phase: WatchLinkPhase.endPrompt),
-    );
-    await pump(tester, live: _live(phase: WatchLinkPhase.endPrompt));
-    expect(find.text('Encerrar o treino?'), findsOneWidget);
-    expect(find.text('Todas as séries feitas'), findsNothing, reason: 'sets are still open');
-    expect(logButton(), findsNothing);
-    await tester.tap(find.widgetWithText(FreyaPrimaryButton, 'Encerrar treino'));
-    await tester.pump();
-    expect(commands().single['op'], 'end');
-  });
+  // As the watch sends it: no set key in any phase but active (LedCommands.live)
+  for (final (what, live, before) in [
+    (
+      'the watch asks "end?" with sets left',
+      _live(setKey: null, phase: WatchLinkPhase.endPrompt),
+      _phonePlan,
+    ),
+    ('no set with sets left (skipped exercises)', _live(setKey: null), _phonePlan),
+    (
+      'every set done but the phone has no plan for that day',
+      _live(setKey: null, done: all, dayId: 99, phase: WatchLinkPhase.endPrompt),
+      _phonePlan,
+    ),
+  ]) {
+    testWidgets('$what: "Encerrar o treino?", never "all sets done"', (tester) async {
+      reply = (_) => encodeWatchLink(live);
+      await pump(tester, live: live, before: before);
+      expect(find.text('Encerrar o treino?'), findsOneWidget);
+      expect(
+        find.text('Todas as séries feitas'),
+        findsNothing,
+        reason: 'one tap would end it early',
+      );
+      expect(logButton(), findsNothing);
+      await tester.tap(find.widgetWithText(FreyaPrimaryButton, 'Encerrar treino'));
+      await tester.pump();
+      expect(commands().single['op'], 'end');
+    });
+  }
 
   testWidgets('Pausar and Retomar from the menu', (tester) async {
     reply = (m) => encodeWatchLink(

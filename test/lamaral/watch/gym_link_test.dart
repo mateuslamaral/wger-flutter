@@ -126,6 +126,9 @@ void main() {
   /// The watch app's `freya_led` answer (`watchLed`, step 5): false for one that doesn't apply the phone's commands.
   late bool led;
 
+  /// Runs while the watch is asked `watchLed` (the moment between the status answer and the follow).
+  void Function()? whileLedAsked;
+
   /// The account WatchSync reports; tests change it and announce it with a new WatchStatus.
   late FreyaLinkAccount account;
 
@@ -153,6 +156,7 @@ void main() {
     startReply = 'started';
     follows = true;
     led = true;
+    whileLedAsked = null;
     watchReply = (live) => live;
     account = (owner: _owner, optedIn: true, signedOut: false);
     backendGate = null;
@@ -164,7 +168,7 @@ void main() {
       return switch (call.method) {
         'startWatchApp' => startReply,
         'watchFollows' => follows,
-        'watchLed' => led,
+        'watchLed' => _answer(whileLedAsked, led),
         'sendLink' when !watchReachable => throw MissingPluginException(),
         'sendLink' => watchReply(args! as String),
         _ => null,
@@ -1949,6 +1953,24 @@ void main() {
     );
 
     test(
+      'a set logged on the phone while asked whether the watch takes commands: the phone leads it, never follows',
+      () async {
+        late ProviderContainer c;
+        watchReply = (m) => (jsonDecode(m) as Map)['kind'] == 'status' ? ownLive() : m;
+        whileLedAsked = () {
+          final n = c.read(gymStateProvider.notifier);
+          n.state = n.state.copyWith(progress: {'log:1:1': const PageProgress(done: true)});
+        };
+        c = containerWith();
+        addTearDown(c.dispose);
+        startGym(c);
+        await until(() => methods().contains('startWatchApp'));
+        expect(methods(), contains('watchLed'), reason: 'asked before gym mode is read again');
+        expect(c.read(watchFollowProvider), isNull);
+      },
+    );
+
+    test(
       'busy with its own workout (an older phone flow): asked again until it ends, then alone',
       () async {
         var busy = true;
@@ -2555,4 +2577,10 @@ class _FixedExercises extends Exercises {
 
   @override
   Stream<ExerciseState> build() => Stream.value(ExerciseState(_list));
+}
+
+/// [led], after running [first] (the moment of the ask).
+bool _answer(void Function()? first, bool led) {
+  first?.call();
+  return led;
 }

@@ -286,6 +286,8 @@ String watchLeadsEndBody(bool pt) => _t(
 
 String watchLeadsCancel(bool pt) => _t(pt, 'Cancelar', 'Cancel');
 
+String watchLeadsBack(bool pt) => _t(pt, 'Voltar', 'Back');
+
 /// No `freya_led` in the watch's context: an older watch app, the phone only shows.
 String watchLeadsReadOnly(bool pt) => _t(
   pt,

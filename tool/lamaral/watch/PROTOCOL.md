@@ -439,7 +439,9 @@ reason, is `tool/lamaral/watch/FOLLOW-PLAN.md` (revision 3).
   (≤ 3 s). A `live` of the signed-in account's own watch workout (not ended, not a session this phone led: the saved
   one or one in the ledger's link records), while no set is done on the phone, makes the phone follow it
   (`FreyaLinkState.watchLeads`): no `startWatchApp`, no `live`, no session, nothing written. Anything else: the phone
-  leads as before. The phone never switches to following mid-workout.
+  leads as before. The phone never switches to following mid-workout. `watchLed` is asked right after the `status`
+  answer, before gym mode is read again, so nothing is awaited between that read and the follow: a set logged on the
+  phone meanwhile makes it lead.
 - **The follower (`watch_follow.dart`, `watch_follow_screen.dart`, in place of gym mode's pages):** shows the
   watch's `live`, asks `status` every 3 s while it shows and the app is in front, and sends the taps as `cmd` by
   message only, one at a time, `seq` = above the watch's `lastSeq` and the last sent. A reply of the same session
@@ -447,9 +449,24 @@ reason, is `tool/lamaral/watch/FOLLOW-PLAN.md` (revision 3).
   session or `ended`: the workout ended (numbers typed and not logged say the same); no reply within 3 s: "Não enviado
   ao relógio", buttons wait for Tentar de novo (the same seq and payload). Buttons only with `freya_led`, whatever
   `canLog` says (an older watch app sends it true for its own workout): without it the follower only shows.
-  Encerrar treino asks on the phone first, then sends `end` with the tap's time. The phone writes nothing, and while
-  it follows its own gym state shows nowhere: no workout notification, no rest or Freya Live Activity
-  (`freyaGymQuietProvider`). An ended workout closes with Fechar; its sets reach the phone with the watch's export.
+  - **Unsent:** any later `live` of the same workout whose `lastSeq` reached the unsent seq settles it (applied after
+    all: no retry, no notice); it settles a `log` in flight the same way. An unsent pause, rest or end can be dropped
+    (Descartar) and the buttons work again; an unsent `log` never can (Tentar de novo, or close and log it on the
+    watch). A `log` in flight or unsent and not settled counts as not logged when the workout ends, edited or not.
+  - **Shown:** the exercise's name is the watch's (`live.exercise`; a swapped exercise, or an older copy on the
+    watch, is logged to that one), the phone's plan only when the watch sends none. The set number comes from
+    `setKey`; the total, the diamonds and the next set come from the phone's plan when gym mode holds that routine
+    day, otherwise only the number shows.
+  - **The end page:** the watch sends `setKey` null in every phase but the active one (after the last set, after
+    skipped exercises, and at `Encerrar agora?`). The phone says "Todas as séries feitas" only when it holds the
+    plan of that routine day and every set of it is in `done`; otherwise "Encerrar o treino?". Either way Encerrar
+    treino there sends `end` at once; from the menu it asks on the phone first (Voltar / Encerrar treino).
+  - The phone writes nothing, and while it follows its own gym state shows nowhere: no workout notification, no rest
+    or Freya Live Activity (`freyaGymQuietProvider`). An ended workout (`ended`, `idle` or another session) closes the
+    follower and gym mode by itself; only "A última série não foi registrada" stays, as a notice, when a set was not
+    logged. Its sets reach the phone with the watch's export.
+  - **Stops following** (nothing sent, the watch's workout goes on): closing gym mode (the X; with an unsent set it
+    asks first), logout, another account, Desligar relógio and a wipe. Opening gym mode again asks `status` again.
 - **Two workouts out of reach, one session (§2.4):** the server joins a phone workout and the watch's own workout of
   one routine into one workout session (`freyaOpenWorkoutSession`), with both devices' sets and one Health workout
   (the watch's). The later end wins in both import orders: the watch's `session_close` never moves a stored end
