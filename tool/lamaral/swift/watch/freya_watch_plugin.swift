@@ -110,6 +110,15 @@ final class FreyaWatchBridge: NSObject, WCSessionDelegate {
     }
   }
 
+  /// True when the watch app said it follows a workout the phone leads (`freya_follow` in its application context,
+  /// PROTOCOL §8); false for an older watch app, no report yet, or WCSession not activated within 1 s.
+  func watchFollows(_ done: @escaping (Bool) -> Void) {
+    whenActivated(timeout: 1) {
+      guard WCSession.isSupported(), WCSession.default.activationState == .activated else { return done(false) }
+      done(WCSession.default.receivedApplicationContext["freya_follow"] as? String == "1")
+    }
+  }
+
   /// The copy or a wipe under `freya`; a Together `live`/`end` already in the context stays (PROTOCOL §8).
   func updateContext(_ json: String) throws {
     try WCSession.default.updateApplicationContext(
@@ -127,6 +136,11 @@ final class FreyaWatchBridge: NSObject, WCSessionDelegate {
   /// PROTOCOL §8: the phone's `end`, queued too (delivered when the watch next runs).
   func transferEnd(_ json: String) {
     WCSession.default.transferUserInfo(["freya_end": json])
+  }
+
+  /// Queued commands handled here (switch review M5), under their own key: an older watch ignores it.
+  func transferLinkAck(_ json: String) {
+    WCSession.default.transferUserInfo(["freya_ack": json])
   }
 
   func transferAck(_ json: String) {
@@ -208,6 +222,8 @@ final class FreyaWatchPlugin: NSObject, FlutterPlugin {
       result(bridge.status())
     case "watchQueue":
       bridge.watchQueue { result($0) }
+    case "watchFollows":
+      bridge.watchFollows { result($0) }
     case "updateContext":
       guard let json = call.arguments as? String else {
         return result(FlutterError(code: "BAD_ARGS", message: "json string expected", details: nil))
@@ -236,6 +252,12 @@ final class FreyaWatchPlugin: NSObject, FlutterPlugin {
         return result(FlutterError(code: "BAD_ARGS", message: "json string expected", details: nil))
       }
       bridge.transferEnd(json)
+      result(nil)
+    case "transferLinkAck":
+      guard let json = call.arguments as? String else {
+        return result(FlutterError(code: "BAD_ARGS", message: "json string expected", details: nil))
+      }
+      bridge.transferLinkAck(json)
       result(nil)
     case "startWatchApp":
       // `{"led": true}` from gym mode; no arguments (the settings tile, older callers) is not led.

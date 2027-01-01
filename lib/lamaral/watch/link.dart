@@ -410,6 +410,35 @@ final class WatchLinkIdle extends WatchLinkMessage {
 
 /// The JSON string the plugin sends under the `freya` key. A `live` that would pass [watchLinkMaxBytes] drops its
 /// oldest `doneValues` first (never a `done` key).
+/// The userInfo key of [WatchLinkAck]: its own, so an older watch ignores it.
+const watchLinkAckKey = 'freya_ack';
+
+/// The most seqs one [WatchLinkAck] names (the watch refuses more).
+const watchLinkAckMaxSeqs = 500;
+
+/// Phone → watch, by `transferUserInfo` under [watchLinkAckKey] (switch review M5): these queued commands of one
+/// account's workout are handled here (applied, held in Revisar, or already had). WatchConnectivity calls a transfer
+/// delivered even when the phone failed to store it, so the watch keeps a closed workout's commands until this
+/// names them. Not a [WatchLinkMessage]: the phone never receives one.
+@immutable
+final class WatchLinkAck {
+  const WatchLinkAck({required this.owner, required this.sessionId, required this.seqs});
+
+  final String owner;
+  final String sessionId;
+  final List<int> seqs;
+
+  Map<String, Object?> toJson() => {
+    'v': watchLinkVersion,
+    'kind': 'ack',
+    'owner': owner,
+    'sessionId': sessionId,
+    'seqs': seqs,
+  };
+}
+
+String encodeWatchLinkAck(WatchLinkAck a) => jsonEncode(a.toJson());
+
 String encodeWatchLink(WatchLinkMessage m) {
   final json = m.toJson();
   var text = jsonEncode(json);

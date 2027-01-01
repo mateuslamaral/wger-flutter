@@ -26,6 +26,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:clock/clock.dart';
+import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
@@ -1048,10 +1049,12 @@ Future<void> dropHeldWatchCommand(WatchLedger ledger, WatchPaths paths, WatchHel
 /// mode's handler, or [holdLateWatchCommand]) and is deleted when [route] says it is done (false keeps it, e.g. the
 /// handler's `full`); one that doesn't parse goes to `quarantine/`
 /// (Revisar); one that can't be read now stays. Returns how many were routed. Gym mode drains it (gym_link.dart).
+/// [onDone] gets each command [route] finished, once its file is gone: the ones to confirm to the watch (M5).
 Future<int> drainQueuedWatchCommands(
   WatchPaths paths,
-  Future<bool> Function(WatchLinkCommand c) route,
-) async {
+  Future<bool> Function(WatchLinkCommand c) route, {
+  void Function(WatchLinkCommand c)? onDone,
+}) async {
   var n = 0;
   for (final f in await watchEventFiles(paths.cmdInbox)) {
     final String text;
@@ -1064,8 +1067,11 @@ Future<int> drainQueuedWatchCommands(
     if (c is WatchLinkCommand) {
       final done = await route(c);
       n++;
-      if (done && f.existsSync()) {
-        await f.delete();
+      if (done) {
+        if (f.existsSync()) {
+          await f.delete();
+        }
+        onDone?.call(c);
       }
     } else {
       // Never dropped unseen: Revisar lists it as an unreadable watch file, with Descartar.
@@ -1073,6 +1079,24 @@ Future<int> drainQueuedWatchCommands(
     }
   }
   return n;
+}
+
+/// The acks (M5) for [handled] commands: one per account and workout, in the order first seen, each seq once and in
+/// order, at most [watchLinkAckMaxSeqs] each. A command without a seq is never queued by the watch: none.
+List<WatchLinkAck> watchLinkAcksFor(Iterable<WatchLinkCommand> handled) {
+  final bySession = <(String, String), Set<int>>{};
+  for (final c in handled) {
+    final seq = c.seq;
+    if (seq != null) {
+      bySession.putIfAbsent((c.owner, c.sessionId), () => <int>{}).add(seq);
+    }
+  }
+  return [
+    for (final MapEntry(key: (owner, sessionId), :value) in bySession.entries)
+      for (final seqs
+          in value.toList().sorted((a, b) => a.compareTo(b)).slices(watchLinkAckMaxSeqs))
+        WatchLinkAck(owner: owner, sessionId: sessionId, seqs: seqs),
+  ];
 }
 
 /// The confirmed logout of [owner] (W-D11): its held commands, its link plans, and its queued, kept-ahead and late-end

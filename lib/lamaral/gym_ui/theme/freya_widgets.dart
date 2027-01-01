@@ -433,15 +433,30 @@ class FreyaSquareButton extends StatelessWidget {
   }
 }
 
-/// The top bar: an elapsed chip (clock icon + [elapsed]) at the left, square buttons at the right.
+/// The top bar: an elapsed chip (clock icon + [elapsed], then the [status] icon) at the left, square buttons at the
+/// right.
 class FreyaTopBar extends StatelessWidget {
-  const FreyaTopBar({super.key, this.elapsed, this.elapsedLabel, required this.actions});
+  const FreyaTopBar({
+    super.key,
+    this.elapsed,
+    this.elapsedLabel,
+    this.status,
+    this.statusColor,
+    this.statusLabel,
+    required this.actions,
+  });
 
-  /// The elapsed time ("32:10"); null hides the chip.
+  /// The elapsed time ("32:10"); null (and no [status]) hides the chip.
   final String? elapsed;
 
   /// What VoiceOver reads for the chip ("Treino, 32 minutos").
   final String? elapsedLabel;
+
+  /// An icon after the time in the chip (the watch link's state), with [statusLabel] read after the time and shown
+  /// on a long press; the chip shows for it alone when the time is hidden.
+  final IconData? status;
+  final Color? statusColor;
+  final String? statusLabel;
   final List<Widget> actions;
 
   @override
@@ -456,10 +471,13 @@ class FreyaTopBar extends StatelessWidget {
           Expanded(
             child: Align(
               alignment: AlignmentDirectional.centerStart,
-              child: elapsed == null
+              child: elapsed == null && status == null
                   ? null
                   : Semantics(
-                      label: elapsedLabel ?? elapsed,
+                      label: [
+                        if (elapsed != null) elapsedLabel ?? elapsed,
+                        if (status != null) ?statusLabel,
+                      ].join('. '),
                       excludeSemantics: true,
                       child: Container(
                         constraints: const BoxConstraints(minHeight: 44),
@@ -472,21 +490,35 @@ class FreyaTopBar extends StatelessWidget {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            FreyaIcon(Icons.schedule_rounded, size: 20, color: c.secondaryLabel),
-                            const SizedBox(width: 8),
-                            Flexible(
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Text(
-                                  elapsed!,
-                                  style: freyaNumberStyle(
-                                    17,
-                                    color: c.label,
-                                    weight: FontWeight.w600,
+                            if (elapsed case final shown?) ...[
+                              FreyaIcon(Icons.schedule_rounded, size: 20, color: c.secondaryLabel),
+                              const SizedBox(width: 8),
+                              Flexible(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    shown,
+                                    style: freyaNumberStyle(
+                                      17,
+                                      color: c.label,
+                                      weight: FontWeight.w600,
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
+                            ],
+                            if (status case final icon?) ...[
+                              if (elapsed != null) const SizedBox(width: 10),
+                              Tooltip(
+                                message: statusLabel ?? '',
+                                child: FreyaIcon(
+                                  icon,
+                                  key: const ValueKey('freya-top-bar-status'),
+                                  size: 20,
+                                  color: statusColor ?? c.secondaryLabel,
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),

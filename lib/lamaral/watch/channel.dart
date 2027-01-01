@@ -167,6 +167,18 @@ class FreyaWatchChannel {
     }
   }
 
+  /// Whether the watch app follows a workout the phone leads (PROTOCOL §8, `freya_follow`). False on any failure: an
+  /// older watch app starts a workout of its own when opened, so the phone must not lead it.
+  Future<bool> watchFollows() async {
+    try {
+      return await _channel.invokeMethod<bool>('watchFollows') ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   /// A copy or a wipe (PROTOCOL §1–§2). False on any failure (logged by the caller, never the JSON).
   Future<bool> updateContext(String json) async {
     try {
@@ -209,6 +221,19 @@ class FreyaWatchChannel {
   Future<bool> transferEnd(String json) async {
     try {
       await _channel.invokeMethod<void>('transferEnd', json);
+      return true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// The ack of queued commands the phone handled (M5), by `transferUserInfo` under `freya_ack`. False when it
+  /// couldn't be queued: the watch then sends them again a day later, and the next drain confirms them.
+  Future<bool> transferLinkAck(String json) async {
+    try {
+      await _channel.invokeMethod<void>('transferLinkAck', json);
       return true;
     } on MissingPluginException {
       return false;

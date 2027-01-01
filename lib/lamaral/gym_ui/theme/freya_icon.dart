@@ -86,6 +86,9 @@ final freyaKeptIcons = <IconData>{
   Icons.sentiment_satisfied_alt_rounded,
   Icons.straighten_rounded,
   Icons.sync_problem,
+  // The watch link's state in gym mode's top bar (CupertinoIcons has no watch).
+  Icons.watch_off_outlined,
+  Icons.watch_rounded,
 };
 
 /// Freya's own drawing stands for these.

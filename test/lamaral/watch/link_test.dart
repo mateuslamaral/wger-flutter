@@ -513,4 +513,17 @@ void main() {
       );
     }
   });
+
+  test(
+    'the ack of queued commands (switch review M5): the fixture the watch parses, its own userInfo key',
+    () {
+      const ack = WatchLinkAck(
+        owner: '7@3f2a9c1e',
+        sessionId: '0193f1a2-7b00-7c3d-8e4f-1a2b3c4d5e6f',
+        seqs: [3, 4, 11],
+      );
+      expect(jsonDecode(encodeWatchLinkAck(ack)), _json('link_ack'));
+      expect(watchLinkAckKey, 'freya_ack');
+    },
+  );
 }

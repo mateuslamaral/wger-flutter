@@ -65,6 +65,7 @@ final class AppModel: ObservableObject {
     data.meta = f.load(WatchMeta.self, from: File.meta) ?? WatchMeta()
     session = f.load(SessionState.self, from: File.session)
     follow = f.load(FollowData.self, from: File.follow) ?? FollowData()
+    follow.upgradeStopped()  // an earlier build's summary question: saved at the tap (persisted at the next change)
   }
 
   var now: Date { demoNow ?? Date() }
@@ -79,6 +80,7 @@ final class AppModel: ObservableObject {
     wc.onActivated = { [weak self] in self?.activated() }
     wc.onLink = { [weak self] in self?.receiveLink($0) }
     wc.onCommandTransferred = { [weak self] json, ok in self?.commandTransferred(json, ok: ok) }
+    wc.onLinkAck = { [weak self] a in self?.linkAcked(a) }
     wc.onReachability = { [weak self] r in self?.reachabilityChanged(r) }
     wc.activate()
     Task { await recoverWorkout() }
@@ -304,13 +306,8 @@ final class AppModel: ObservableObject {
 
   /// Summary: `Salvar no Saúde` / `Não salvar` (sets are kept either way, W-D12).
   func finish(saveToHealth: Bool) async {
-    if isFollowShown {
-      // Only the watch's own Encerrar asks: never a workout the phone ended, which saves as the phone chose.
-      guard !followSaving, follow.asksHealth else { return }
-      runFollowEnd(follow.endStopped(save: saveToHealth))
-      persistFollow()
-      return
-    }
+    // A followed workout never asks: Encerrar saves at once, the phone's end saves as it chose (or with a set).
+    if isFollowShown { return }
     guard session?.phase == .ended else { return }
     if !demo {
       data.meta.hrMissing = !workout.sawHeartRate
@@ -470,8 +467,8 @@ final class AppModel: ObservableObject {
     return v
   }
 
-  /// The summary's Salvar no Saúde / Não salvar show: the watch's own workout, or one ended here by Encerrar.
-  var summaryAsks: Bool { session != nil || follow.asksHealth }
+  /// The summary's Salvar no Saúde / Não salvar show: only for the watch's own workout (Watch alone).
+  var summaryAsks: Bool { session != nil }
 
   /// Registrar shows: always for the watch's own workout; in follow mode only while the phone shows a set.
   var canLog: Bool { session != nil || follow.canLog }
@@ -526,7 +523,7 @@ final class AppModel: ObservableObject {
     }
   }
 
-  /// "Treinar só no relógio" (only by a tap): the running HealthKit session becomes today's Watch-alone workout.
+  /// "Só no relógio" (only by a tap): the running HealthKit session becomes today's Watch-alone workout.
   func trainAlone() {
     follow.stopWaiting()
     persistFollow()
@@ -786,14 +783,14 @@ final class AppModel: ObservableObject {
     _ = receiveLink(m)
   }
 
-  /// Encerrar while following: one plan (`FollowData.encerrar`). It ends the workout on both: the watch stops at the
-  /// tap and shows its summary (the one Health choice); the phone gets `end` after every waiting set.
+  /// Encerrar while following: one plan (`FollowData.encerrar`). It ends the workout on both: the watch saves its
+  /// Health workout at once, ending at the tap (no choice after it); the phone gets `end` after every waiting set.
   private func followEncerrar() {
     guard let plan = (try? follow.encerrar(now: now, outstanding: outstandingSeqs())) ?? nil else { return }
-    if plan.stopWatch, !demo { workout.end(at: plan.endedAt) }
     cancelRest()
-    persistFollow()  // before the send
+    persistFollow()  // before the send and the save
     if let json = plan.json { sendFollowCommand(json) }
+    if plan.stopWatch { runFollowEnd(.finish(save: true, endedAt: plan.endedAt)) }
   }
 
   /// "O Saúde não salvou o treino": the end's question, or a switch's old part.
@@ -998,6 +995,14 @@ final class AppModel: ObservableObject {
     persistFollow()
   }
 
+  /// The phone stored and handled these queued commands (M5): only now do they leave the outbox.
+  private func linkAcked(_ a: LinkAck) {
+    guard !demo, follow.confirm(a) > 0 else { return }
+    Log.count("wc.acked", a.seqs.count)
+    persistFollow()
+    reportUnsent()
+  }
+
   /// The link came back: the uncovered commands go again by message. It dropped: count rest here.
   private func reachabilityChanged(_ reachable: Bool) {
     guard !demo else { return }
@@ -1124,6 +1129,11 @@ final class AppModel: ObservableObject {
     self.data = data
     self.queue = queue
     self.session = session
+  }
+
+  func setDemoFollow(_ f: FollowData, contextLive: LinkLive?) {
+    follow = f
+    self.contextLive = contextLive
   }
   #endif
 }

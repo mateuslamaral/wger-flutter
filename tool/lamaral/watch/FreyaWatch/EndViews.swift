@@ -1,5 +1,6 @@
 // End flow (plan v5 change #1; board 7, 8): `Encerrar agora?` → summary with `Salvar no Saúde` / `Não salvar`
-// (destructive, confirmed) and the fixed line `As séries registradas são mantidas.` (W-D12).
+// (destructive, confirmed) and the fixed line `As séries registradas são mantidas.` (W-D12). A workout followed from
+// the iPhone shows the summary without the two buttons: ended on either device, it saves by itself.
 import SwiftUI
 
 struct EndConfirmView: View {
@@ -40,11 +41,13 @@ struct SummaryView: View {
         VStack(alignment: .leading, spacing: 4) {
           Text(SessionEngine.countText(done: c.done, total: c.total, logged: false, m.L)).font(.title3.bold())
           Text(stats.joined(separator: " · ")).font(.footnote).foregroundStyle(Theme.secondary)
-          Text(m.L.t("As séries registradas são mantidas."))
+          // The watch's own workout: its sets are kept whatever is chosen below. A followed one is saving to Health
+          // now (it leaves once saved; a failure shows "O Saúde não salvou o treino"), so it says that instead.
+          Text(m.L.t(m.summaryAsks ? "As séries registradas são mantidas." : "Salvando no Saúde…"))
             .font(.footnote)
             .foregroundStyle(Theme.secondary)
             .fixedSize(horizontal: false, vertical: true)
-          // Ended on the phone (or saving): nothing to answer here.
+          // A followed workout (ended here or on the phone): nothing to answer.
           if m.summaryAsks {
             VStack(spacing: Theme.stackSpacing) {
               Button { finish(true) } label: { Text(m.L.t("Salvar no Saúde")) }

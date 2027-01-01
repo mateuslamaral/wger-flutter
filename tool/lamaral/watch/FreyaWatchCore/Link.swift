@@ -206,6 +206,66 @@ public enum LinkMessage: Equatable {
   public var message: [String: Any] { ["freya": (try? json()) ?? ""] }
 }
 
+/// Phone → watch, by `transferUserInfo` under its own key `freya_ack` (switch review M5): the seqs of one session's
+/// queued commands the phone has handled (applied, held in Revisar, or already had). WatchConnectivity counts a
+/// transfer as delivered even when the phone failed to store it, so the watch keeps a closed session's commands until
+/// this names them. Never a link message: an older watch ignores the key.
+public struct LinkAck: Equatable {
+  public static let key = "freya_ack"
+  public static let maxSeqs = 500
+  public var owner: String
+  public var sessionId: String
+  public var seqs: [Int]
+  public init(owner: String, sessionId: String, seqs: [Int]) {
+    self.owner = owner; self.sessionId = sessionId; self.seqs = seqs
+  }
+
+  public static func parse(_ json: String) throws -> LinkAck {
+    let data = Data(json.utf8)
+    guard data.count <= LinkMessage.maxBytes else { throw FreyaParseError.badValue("size") }
+    guard let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw FreyaParseError.notJSON }
+    // Whole JSON integers only (JSONDecoder would read 3.0 as 3).
+    guard let seqs = raw["seqs"] as? [Any], seqs.allSatisfy({
+      guard let n = $0 as? NSNumber else { return false }
+      return CFGetTypeID(n) != CFBooleanGetTypeID() && !CFNumberIsFloatType(n)
+    }) else { throw FreyaParseError.badValue("seqs") }
+    do {
+      return try JSONDecoder().decode(AckWire.self, from: data).ack
+    } catch let e as FreyaParseError {
+      throw e
+    } catch {
+      throw FreyaParseError.notJSON
+    }
+  }
+
+  public func json() throws -> String {
+    let enc = JSONEncoder()
+    enc.outputFormatting = [.sortedKeys]
+    return String(decoding: try enc.encode(AckWire(ack: self)), as: UTF8.self)
+  }
+}
+
+private struct AckWire: Codable {
+  let ack: LinkAck
+  init(ack: LinkAck) { self.ack = ack }
+  init(from d: Decoder) throws {
+    let o = try StrictObject(d, required: ["v", "kind", "owner", "sessionId", "seqs"])
+    guard try o.int("v") == LinkMessage.version else { throw FreyaParseError.badValue("v") }
+    guard try o.str("kind", max: 10) == "ack" else { throw FreyaParseError.badValue("kind") }
+    let owner = try o.str("owner", max: 40)
+    guard FreyaID.isOwner(owner) else { throw FreyaParseError.badValue("owner") }
+    let seqs = try o.obj("seqs", [Int].self)
+    guard (1...LinkAck.maxSeqs).contains(seqs.count), Set(seqs).count == seqs.count,
+          seqs.allSatisfy({ (1...1_000_000).contains($0) }) else { throw FreyaParseError.badValue("seqs") }
+    ack = LinkAck(owner: owner, sessionId: try o.matching("sessionId", anyUUID), seqs: seqs)
+  }
+  func encode(to e: Encoder) throws {
+    var w = StrictWriter(e)
+    try w.put("v", LinkMessage.version); try w.put("kind", "ack"); try w.put("owner", ack.owner)
+    try w.put("sessionId", ack.sessionId); try w.put("seqs", ack.seqs)
+  }
+}
+
 /// Rest ends travel as whole milliseconds. One function turns the watch's `Date` into them, both when it builds a
 /// `live` and when it checks a command's rest, so the two can't round differently. Int64, never Int: on arm64_32
 /// `Int(…)` of an epoch in ms would trap.

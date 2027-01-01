@@ -23,7 +23,11 @@ DART=${DART:-$(dirname "$FLUTTER")/dart}
 # Watch link part 2 (#32): + 50 = 3897; review fixes: + 7 = 3904; second review: + 2 = 3906;
 # toasts above the buttons of the gym pages (#33): + 34 = 3940;
 # ending on one device ends the other (#34): - 1 widget test of the removed phone question, + 2 = 3941;
-# nutrition pages: + 85 tests, - 21 upstream tests of the pages they replace now known failures = 4005),
+# the switch on, the watch status in gym mode's top bar: - 1 overlay chip test, + 6 = 3946;
+# the switch PR's review (M1 an older watch app, U1 the sign on every page): + 5 = 3951;
+# its code review (S1 Sem salvar after a phone set): + 1 = 3952;
+# the watch keeps commands until the phone confirms them (M5): + 2 = 3954;
+# nutrition pages: + 85 tests, - 21 upstream tests of the pages they replace now known failures = 4018),
 # and a skip
 # ceiling (0: the suite runs with TZ=Europe/Berlin as CI does, where upstream's 7 daylight-saving tests run instead of
 # skipping, so the count is the same on any Mac). A run below the floor or above the ceiling fails even when the failing set
@@ -32,7 +36,7 @@ DART=${DART:-$(dirname "$FLUTTER")/dart}
 # "passed N  failed F  skipped S" line, check that every difference is explained (tests added/removed upstream or
 # by us; never a file that stopped loading), then set MIN_PASSED=N / MAX_SKIPPED=S here in the same commit as the
 # test change, with the reason in the commit message (rebase runbook §6.1).
-MIN_PASSED=4005
+MIN_PASSED=4018
 MAX_SKIPPED=0
 FEATURES=(reminders live_activity widget passkeys app_lock watch gym_ui)
 

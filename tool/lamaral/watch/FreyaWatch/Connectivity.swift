@@ -13,6 +13,8 @@ final class Connectivity: NSObject, WCSessionDelegate {
   var onLink: ((LinkMessage) -> String?)?
   /// A queued `freya_cmd` transfer finished (`ok`: without an error).
   var onCommandTransferred: ((String, Bool) -> Void)?
+  /// The phone's ack of queued commands (`freya_ack` by userInfo, switch review M5).
+  var onLinkAck: ((LinkAck) -> Void)?
   /// Reachability changed (the link came back or dropped).
   var onReachability: ((Bool) -> Void)?
   /// Called on the main queue once activated (flush unsent events, resend due ones).
@@ -89,10 +91,9 @@ final class Connectivity: NSObject, WCSessionDelegate {
   /// The queue's size for the phone's `Desligar relógio` (`QueueReport`), as the application context; only when it
   /// changed. Before activation nothing is sent: AppModel.activated reports again.
   func reportQueue(_ count: Int) {
-    guard activated, count != reported,
-          let data = try? JSONEncoder().encode(QueueReport(count: count)) else { return }
+    guard activated, count != reported, let context = try? WatchContextReport.context(count: count) else { return }
     do {
-      try WCSession.default.updateApplicationContext([QueueReport.key: String(decoding: data, as: UTF8.self)])
+      try WCSession.default.updateApplicationContext(context)
       reported = count
     } catch {
       Log.code("wc.queue.report.failed")
@@ -106,7 +107,8 @@ final class Connectivity: NSObject, WCSessionDelegate {
   }
 
   /// The phone's context holds up to three keys (`freya`: copy or wipe, `freya_live`, `freya_end`), its userInfo one
-  /// (`freya`: copy or ack, or `freya_end`). Each key is parsed on its own: a bad `live` never costs the copy.
+  /// (`freya`: copy or ack, `freya_end`, or `freya_ack`: queued commands handled). Each key is parsed on its own: a bad
+  /// `live` never costs the copy.
   private func handle(_ dict: [String: Any], source: StaticString) {
     guard !dict.isEmpty else { return }
     if let s = dict["freya"] as? String {
@@ -124,6 +126,14 @@ final class Connectivity: NSObject, WCSessionDelegate {
         DispatchQueue.main.async { _ = self.onLink?(m) }
       } catch {
         Log.error("wc.link.rejected")
+      }
+    }
+    if let s = dict[LinkAck.key] as? String {
+      do {
+        let a = try LinkAck.parse(s)
+        DispatchQueue.main.async { self.onLinkAck?(a) }
+      } catch {
+        Log.error("wc.ack.rejected")
       }
     }
   }
