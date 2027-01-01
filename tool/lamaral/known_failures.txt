@@ -117,3 +117,33 @@ test/core/widgets/dashboard/calendar_test.dart::a profile without a zone falls b
 test/core/widgets/dashboard/calendar_test.dart::a finished session shows when it ran::expect=Found 0 widgets with text containing (10:00 - 11:30)
 test/core/widgets/dashboard/calendar_test.dart::a day of diary entries is one event with the calories of the day::expect=Found 0 widgets with text "Nutritional diary"
 test/screenshots/screenshots_01_dashboard_test.dart::the store scene has its cards before the settings arrive::expect=Found 0 widgets with text "3 day split"
+#
+# 90_gym_ui nutrition (U11): Freya's pages replace upstream's list of plans, plan, diary day and the two pages that log a
+# meal, so upstream's buttons, cards and English labels are gone. The same cases are covered by
+# test/lamaral/gym_ui/nutrition: a portion scales and is refused outside 1 to 1000 (freya_log_meal_page_test), the day's
+# entries and a deleted one that goes (freya_diary_page_test), the meals to choose and a plan without any
+# (freya_log_meal_page_test), dates, the weight change with its sign and decimal comma (freya_plans_page_test,
+# freya_plan_weight_test; a gain is no longer red nor a loss green), new plan, deleting one (freya_plan_page_test; from the
+# plan's menu now). No button depends on the connection.
+test/features/nutrition/screens/log_meal_screen_test.dart::a portion scales every amount, rounded to two decimal places::expect=Found 0 widgets with type "TextButton"
+test/features/nutrition/screens/log_meal_screen_test.dart::a portion that puts an amount below 1 cannot be saved::expect=RangeError (index): Index out of range: no indices are valid: 0
+test/features/nutrition/screens/log_meal_screen_test.dart::a portion that puts an amount above 1000 cannot be saved::expect=RangeError (index): Index out of range: no indices are valid: 0
+test/features/nutrition/screens/nutritional_diary_screen_test.dart::shows the logs of the day it was opened for::expect=Found 0 widgets with type "AppBar" that are ancestors of
+test/features/nutrition/screens/nutritional_diary_screen_test.dart::a deleted log disappears from the diary::expect=Bad state: No element
+test/features/nutrition/screens/log_meals_screen_test.dart::lists the meals of the plan read only::expect=MappedIterable<MealWidget, (bool, bool)>:[]
+test/features/nutrition/screens/log_meals_screen_test.dart::a plan without meals says so and leads to the plan::expect=Found 0 widgets with text "Your current nutrition plan has no
+test/features/nutrition/screens/nutritional_plans_screen_test.dart::Test the widgets on the nutritional plans screen::expect=Found 0 widgets with text "Nutritional plans"
+test/features/nutrition/screens/nutritional_plans_screen_test.dart::Test deleting an item using the Delete button::expect=Found 0 widgets with icon "IconData(U+0E1B9)"
+test/features/nutrition/screens/nutritional_plans_screen_test.dart::Test the form on the nutritional plan screen::expect=Found 0 widgets with type "FloatingActionButton"
+test/features/nutrition/screens/nutritional_plans_screen_test.dart::Add-plan FAB stays enabled when offline::expect=Bad state: No element
+test/features/nutrition/screens/nutritional_plans_screen_test.dart::Delete button stays enabled when offline::expect=Bad state: No element
+test/features/nutrition/screens/nutritional_plans_screen_test.dart::Tests the localization of dates - EN::expect=Found 0 widgets with text "from 1/1/2021 (Open ended)"
+test/features/nutrition/screens/nutritional_plans_screen_test.dart::Tests the localization of dates - DE::expect=Found 0 widgets with text "ab 1.1.2021 (Offenes Ende)"
+test/features/nutrition/screens/nutritional_plans_screen_test.dart::A plan with an end date shows the date range::expect=Found 0 widgets with text "von 1.1.2021 bis 31.3.2021"
+test/features/nutrition/screens/nutritional_plans_screen_test.dart::Shows the body weight change over the plan::expect=Found 0 widgets with text "Weight change: "
+test/features/nutrition/screens/nutritional_plans_screen_test.dart::The body weight change uses the decimal separator of the locale::expect=Found 0 widgets with text containing RegExp
+test/features/nutrition/screens/nutritional_plans_screen_test.dart::A weight loss shows as negative in green::expect=Bad state: No element
+test/features/nutrition/screens/nutritional_plans_screen_test.dart::A weight gain shows with a plus in red::expect=Bad state: No element
+test/features/nutrition/screens/nutritional_plans_screen_test.dart::An unchanged weight shows as zero in grey::expect=Bad state: No element
+test/features/nutrition/screens/nutritional_plan_screen_test.dart::Test the widgets on the nutritional plan screen::expect=Found 0 widgets with icon "IconData(U+0E33D)"
+test/features/nutrition/screens/nutritional_plan_screen_test.dart::Logging and meal actions stay enabled when offline::expect=MappedIterable<Element, FloatingActionButton>:[]

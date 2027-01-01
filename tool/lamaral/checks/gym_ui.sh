@@ -37,6 +37,11 @@ case "$state" in
     grep -q 'freyaSyncName(context, status.label)' "$BAR" || fail "U9 the cloud button has no Freya name in $BAR"
     [ "$(grep -c 'freyaDashboardTitle\|alwaysShow' "$TABS")" = 2 ] || fail "U9 tab names missing in $TABS"
     [ "$(grep -c 'freyaToastContent(message, worked: false)' "$ERRORS")" = 2 ] || fail "the app's two failure toasts have no icon in $ERRORS"
+    for hook in nutritional_plans:freyaPlansPage nutritional_plan:freyaPlanPage nutritional_diary:freyaDiaryPage \
+      log_meals:freyaChooseMealPage log_meal:freyaLogMealPage; do
+      screen=lib/features/nutrition/screens/${hook%%:*}_screen.dart
+      [ "$(grep -c "final freya = ${hook##*:}(" "$screen")" = 1 ] || fail "U11 ${hook##*:} missing or doubled in $screen"
+    done
     ;;
   off)
     ! grep -rq 'lamaral:gym_ui' lib/features lib/core || fail "gym_ui=off but upstream files carry gym_ui edits"

@@ -26,7 +26,22 @@ const _dir = 'lib/lamaral/gym_ui';
 const _strings = '$_dir/strings.dart';
 
 /// Texts that are the same in both languages, or belong to neither.
-const _shared = {'RiR', 'Reps', 'kg', 'lb', 'g', 'OK', 'rep', 'reps', 'd', 'min', 'h', 's', 'kcal'};
+const _shared = {
+  'RiR',
+  'Reps',
+  'kg',
+  'g/kg',
+  'lb',
+  'g',
+  'OK',
+  'rep',
+  'reps',
+  'd',
+  'min',
+  'h',
+  's',
+  'kcal',
+};
 
 /// What a screen's file may spell out, never shown or said: page kinds, date patterns, log messages, a server's name.
 const _notShown = {
@@ -45,6 +60,7 @@ const _notShown = {
   'freya_log_page.dart': {'log:', 'timer:'},
   'freya_start_page.dart': {'Max Reps', 'added:'},
   'module.dart': {'gym_ui'},
+  'nutrition/freya_log_meal_page.dart': {'FreyaLogMealPage', 'Could not log the meal'},
 };
 
 /// A widget's key, with its text: `ValueKey('freya-start-button')`.
@@ -215,6 +231,10 @@ void main() {
   test('weight and reps are never called a goal', () {
     final goal = RegExp(r'\b(metas?|goals?|targets?|objetivos?|alvos?)\b', caseSensitive: false);
     for (final p in all) {
+      // A nutrition plan does have goals, and that is its page's heading
+      if (p.join() == "'Metas''Goals'") {
+        continue;
+      }
       expect(goal.hasMatch(p.map(_textOf).join(' ')), isFalse, reason: '$p');
     }
   });

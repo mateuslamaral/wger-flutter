@@ -40,6 +40,9 @@ class FreyaTexts {
   static const kg = 'kg';
   static const lb = 'lb';
   static const grams = 'g';
+  static const kcalUnit = 'kcal';
+  static const proteinShort = 'P';
+  static const carbsShort = 'C';
   static const ok = 'OK';
   static const halfMore = '+½';
 
@@ -327,6 +330,57 @@ class FreyaTexts {
   String get meal => _t('Refeição', 'Meal');
   String get food => _t('Alimento', 'Food');
   String amountOf(String amount, String goal) => _t('$amount de $goal', '$amount of $goal');
+
+  // --- the nutrition pages -----------------------------------------------------------------------------------------
+
+  String get carbs => _t('Carboidratos', 'Carbs');
+  String get sugar => _t('Açúcar', 'Sugar');
+  String get fat => _t('Gordura', 'Fat');
+  String get saturatedFat => _t('Gordura saturada', 'Saturated fat');
+  String get fibre => _t('Fibra', 'Fiber');
+  String get sodium => _t('Sódio', 'Sodium');
+
+  /// "P 10 g   C 44 g   G 4 g" under a food.
+  String get fatShort => _t('G', 'F');
+  String macrosSpoken(String protein, String carbs, String fat) => _t(
+    '$protein g de proteína, $carbs g de carboidratos, $fat g de gordura',
+    '$protein g of protein, $carbs g of carbs, $fat g of fat',
+  );
+  String get sevenDayAverage => _t('média de 7 dias', '7-day average');
+  String get sevenDays => _t('7 dias', '7 days');
+  String get todayTab => _t('Hoje', 'Today');
+  String get logMeal => _t('Registrar refeição', 'Log meal');
+  String get logFood => _t('Registrar alimento', 'Log food');
+  String get addMeal => _t('Adicionar refeição', 'Add meal');
+  String get addFood => _t('Adicionar alimento', 'Add food');
+  String get nameAndTime => _t('Nome e hora', 'Name and time');
+  String get deleteMeal => _t('Excluir refeição', 'Delete meal');
+  String get deletePlan => _t('Excluir plano', 'Delete plan');
+  String get editPlan => _t('Editar plano', 'Edit plan');
+  String deleteNamed(String name) => _t('Excluir $name', 'Delete $name');
+  String editNamed(String name) => _t('Editar $name', 'Edit $name');
+  String get done => _t('Pronto', 'Done');
+  String get more => _t('Mais', 'More');
+  String get loggedToday => _t('Registrado hoje', 'Logged today');
+  String get outsideMeals => _t('Fora das refeições', 'Outside the meals');
+  String get noFood => _t('Sem alimentos', 'No food');
+  String get noMeals => _t('Sem refeições', 'No meals');
+  String get viewPlan => _t('Ver plano', 'View plan');
+  String get goals => _t('Metas', 'Goals');
+  String energyShare(String percent) => _t('$percent % da energia', '$percent % of energy');
+  static String perKilo(String grams) => '$grams\u00A0g/kg';
+  String perKiloSpoken(String grams) =>
+      _t('$grams g por quilo de peso', '$grams g per kilo of body weight');
+  String seeAllDays(int n) => _t('Ver os $n dias', 'See all $n days');
+  String sinceDate(String date) => _t('desde $date', 'since $date');
+  String fromTo(String from, String to) => _t('de $from a $to', 'from $from to $to');
+  String weightChange(String change) =>
+      _t('Peso: $change no período', 'Weight: $change over the plan');
+  String get portion => _t('Porção', 'Portion');
+  String get date => _t('Data', 'Date');
+  String get time => _t('Hora', 'Time');
+  String get logIt => _t('Registrar', 'Log');
+  String get foods => _t('Alimentos', 'Foods');
 
   String get weight => _t('Peso', 'Weight');
   String get logWeight => _t('Registrar peso', 'Log weight');

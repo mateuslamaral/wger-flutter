@@ -487,3 +487,32 @@ for text, name in (('errorCouldNotConnectToServer', 'offline-toast'), ('sessionE
     replace(ERRORS, head + show % 'Text(message)',
             f"  // lamaral:gym_ui:{name}\n" + head + show % 'freyaToastContent(message, worked: false)',
             f'lamaral:gym_ui:{name}')
+
+# U11 — nutrition: the plans, a plan, a day of its diary and the two pages that log a meal are Freya's
+# (lib/lamaral/gym_ui/nutrition); upstream's forms, food list and food page stay.
+NUTRITION = 'lib/features/nutrition/screens/'
+for screen, page, before in [
+    ('nutritional_plans', 'freyaPlansPage()', "    final i18n = AppLocalizations.of(context);\n    return Scaffold(\n"),
+    ('nutritional_plan', 'freyaPlanPage(ModalRoute.of(context)?.settings.arguments)',
+     "    final planId = ModalRoute.of(context)!.settings.arguments as String;\n"),
+    ('nutritional_diary', 'freyaDiaryPage(ModalRoute.of(context)?.settings.arguments)',
+     "    final args = ModalRoute.of(context)!.settings.arguments as NutritionalDiaryArguments;\n"),
+    ('log_meals', 'freyaChooseMealPage(ModalRoute.of(context)?.settings.arguments)',
+     "    final nutritionalPlan = ModalRoute.of(context)!.settings.arguments as NutritionalPlan;\n"),
+    ('log_meal', 'freyaLogMealPage(ModalRoute.of(context)?.settings.arguments)',
+     "    final i18n = AppLocalizations.of(context);\n\n    final args = "),
+]:
+    name = screen.replace('_', '-')
+    path = f'{NUTRITION}{screen}_screen.dart'
+    insert_before(path, before,
+                  f"    // lamaral:gym_ui:nutrition-{name}\n"
+                  f"    final freya = {page};\n"
+                  "    if (freya != null) {\n"
+                  "      return freya;\n"
+                  "    }\n\n",
+                  f'lamaral:gym_ui:nutrition-{name}')
+    insert_after(path, L10N if screen != 'nutritional_diary' else
+                 "import 'package:wger/features/nutrition/widgets/nutritional_diary_detail.dart';\n",
+                 "import 'package:wger/lamaral/gym_ui/nutrition/freya_nutrition.dart'; "
+                 f"// lamaral:gym_ui:nutrition-import-{name}\n",
+                 f'lamaral:gym_ui:nutrition-import-{name}')
