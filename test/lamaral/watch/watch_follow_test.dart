@@ -162,6 +162,24 @@ void main() {
       },
     );
 
+    test(
+      "log says what the watch made of it (the screen vibrates on applied only, as gym mode's save)",
+      () async {
+        final n = follower().read(watchFollowProvider.notifier);
+        reply = (m) => answer(m);
+        expect(await n.log('101:1', values), WatchSettle.applied);
+        reply = (m) => answer(m, lastSeq: 4);
+        expect(await n.log('101:2', values), WatchSettle.refused);
+        reply = (_) => null;
+        expect(await n.log('101:2', values), WatchSettle.noAnswer);
+        expect(
+          await n.log('101:2', values),
+          isNull,
+          reason: 'an unsent command waits: nothing sent',
+        );
+      },
+    );
+
     test('a refused log says the last set was not logged, and sends nothing again', () async {
       final c = follower();
       final n = c.read(watchFollowProvider.notifier)..holding(true);
