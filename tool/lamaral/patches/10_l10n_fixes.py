@@ -144,7 +144,7 @@ for key, text in {
     'aboutPrivacyPolicyTitle': 'Termos e política de privacidade',
     'health': 'Saúde',
     'healthSync': 'Sincronizar dados de saúde',
-    'healthSyncDescription': 'Traz medidas do corpo do Apple Health ou do Health Connect',
+    'healthSyncDescription': 'Traz medidas do corpo do app Saúde ou do Health Connect',
     'healthSyncSuccess': '{count, plural, one{{count} medida importada} other{{count} medidas importadas}}',
     'healthSyncPermissionDenied': 'Sem acesso aos dados de saúde',
     'healthSyncNoData': 'Nenhum dado de saúde encontrado. Veja em {platform} se a Freya pode ler seus dados.',
