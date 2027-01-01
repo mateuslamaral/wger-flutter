@@ -278,7 +278,33 @@ struct SessionTests {
       _ = SessionEngine.end(&ended, now: at(600))
       check(Recovery.decide(freya: ended, hkRecovered: true, system: false, afterGrace: false) == .keepForSummary,
             "after Encerrar: keep for Salvar")
-      check(Recovery.decide(freya: ended, hkRecovered: false, system: false, afterGrace: true) == .nothing, "ended: nothing")
+      check(Recovery.decide(freya: ended, hkRecovered: false, system: false, afterGrace: false) == .waitGrace,
+            "ended: a late recovery gets its grace")
+      check(Recovery.decide(freya: ended, hkRecovered: false, system: false, afterGrace: true) == .nothing,
+            "ended, after the grace: no restart (the save route decides)")
+      check(Recovery.decide(freya: ended, hkRecovered: false, system: true, afterGrace: false) == .nothing,
+            "ended, system path: nothing")
+    }
+
+    run("own workout ended, Health: finish the session; none: save from the start once; a started save never twice") {
+      var s = try SessionEngine.start(copy: c, dayId: 11, now: t0, ids: ids.next).0
+      check(OwnHealth.route(s, hasSession: true, recovering: false) == .clear, "running: nothing to save")
+      _ = SessionEngine.end(&s, now: at(600))
+      check(OwnHealth.route(s, hasSession: true, recovering: false) == .healthKit, "a session: finish it")
+      check(OwnHealth.route(s, hasSession: true, recovering: true) == .healthKit, "a session: finish it while recovering")
+      check(OwnHealth.route(s, hasSession: false, recovering: true) == .wait, "recovery may bring it back")
+      check(OwnHealth.route(s, hasSession: false, recovering: false) == .withoutSession,
+            "the app stopped after Encerrar: save from the recorded start")
+      s.healthSaveStarted = true
+      check(OwnHealth.route(s, hasSession: false, recovering: false) == .clear, "a save had started: close, never again")
+      check(OwnHealth.route(s, hasSession: true, recovering: false) == .healthKit, "its session came back: finish it")
+      // The flag survives the app stopping (it is what a relaunch reads)
+      let back = try JSONDecoder().decode(SessionState.self, from: JSONEncoder().encode(s))
+      check(back.healthSaveStarted == true, "saved with the session")
+      var old = s
+      old.healthSaveStarted = nil
+      check(OwnHealth.route(old, hasSession: false, recovering: false) == .withoutSession,
+            "a session saved before this: never started")
     }
 
     run("state survives a Codable round trip (crash recovery)") {

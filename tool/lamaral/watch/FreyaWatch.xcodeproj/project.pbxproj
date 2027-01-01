@@ -28,6 +28,7 @@
 		603A4D8E2AD1B40765ECBF3A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2EE9CC12BEC2C0E1E11DB21B /* Assets.xcassets */; };
 		6234F85B25C26155DA0C9860 /* Workout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F22D1BE78C8B0C2B22A59EB /* Workout.swift */; };
 		6428E91177EA3A9DC0880BE2 /* Complication.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8EE0BD23B88331F2B8B4464 /* Complication.swift */; };
+		68DF0E49EF1B4935B28024F1 /* Led.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82D383F9D203BB0B615233D6 /* Led.swift */; };
 		6DE4E30C1D0237B9D1A830D4 /* AdjustView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81CDEC85409B19DB28DDAC7C /* AdjustView.swift */; };
 		71C2643794D82D3D64BF8444 /* Home.swift in Sources */ = {isa = PBXBuildFile; fileRef = DBE66F971D5B0AD7EC789967 /* Home.swift */; };
 		7415A4E510029F190F319C6A /* AppIntents.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D14B081A5B06E50FC37952CB /* AppIntents.framework */; };
@@ -47,6 +48,7 @@
 		B5B0CB4256B73994947E71DC /* FreyaWatchWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 257B75FD581D9A3F2199E751 /* FreyaWatchWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		BDA9BE8325DE146ECDE46EEA /* Protocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 333984837604071E78D25D9A /* Protocol.swift */; };
 		BFD698A0CB2BB73330C9553A /* Complication.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8EE0BD23B88331F2B8B4464 /* Complication.swift */; };
+		CA37D83321AF57519213C041 /* Led.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82D383F9D203BB0B615233D6 /* Led.swift */; };
 		CAFC447C39D5D964E5EE87AA /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = FDB995943B9B46D0B1091D03 /* SwiftUI.framework */; };
 		EDB6006CB5FA347407493319 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 3337638E341DE4179F115F8F /* PrivacyInfo.xcprivacy */; };
 		EF6F0CCFB5FE9BD2D982C108 /* Debug.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8789768742C7D2B56852E635 /* Debug.swift */; };
@@ -95,6 +97,7 @@
 		7F7386A3724492119EF7F402 /* EndViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EndViews.swift; sourceTree = "<group>"; };
 		81CDEC85409B19DB28DDAC7C /* AdjustView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdjustView.swift; sourceTree = "<group>"; };
 		81EF612CE0827E75E0C65EA9 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
+		82D383F9D203BB0B615233D6 /* Led.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Led.swift; sourceTree = "<group>"; };
 		865BEFF601FA1EFA0067D9E5 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		8789768742C7D2B56852E635 /* Debug.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Debug.swift; sourceTree = "<group>"; };
 		87CFA3E87D75E02BD64E4EBC /* ComplicationViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComplicationViews.swift; sourceTree = "<group>"; };
@@ -179,6 +182,7 @@
 				F8EE0BD23B88331F2B8B4464 /* Complication.swift */,
 				72216A58210B39F3ADA5D097 /* Follow.swift */,
 				DBE66F971D5B0AD7EC789967 /* Home.swift */,
+				82D383F9D203BB0B615233D6 /* Led.swift */,
 				FA9437A1511ACFD4B7DB5EED /* Link.swift */,
 				8D780FA73CA2A4DE44E472A1 /* Localizer.swift */,
 				333984837604071E78D25D9A /* Protocol.swift */,
@@ -351,6 +355,7 @@
 				8EB4104FCFBD858CB21B675C /* FreyaWatchApp.swift in Sources */,
 				45E06039B33DD0A92685DAE7 /* Home.swift in Sources */,
 				7D95B17EE123D717B3C05A88 /* HomeView.swift in Sources */,
+				CA37D83321AF57519213C041 /* Led.swift in Sources */,
 				A9C7BA57952AA4E3C0D79283 /* Link.swift in Sources */,
 				40C23DA39A69661EB1ED07E9 /* Localizer.swift in Sources */,
 				BDA9BE8325DE146ECDE46EEA /* Protocol.swift in Sources */,
@@ -373,6 +378,7 @@
 				9F77680778D91629BC9DF3C3 /* Follow.swift in Sources */,
 				0630F67229EB79E04238FA93 /* FreyaWatchWidgets.swift in Sources */,
 				71C2643794D82D3D64BF8444 /* Home.swift in Sources */,
+				68DF0E49EF1B4935B28024F1 /* Led.swift in Sources */,
 				56B78F8201C1846F99BFF52A /* Link.swift in Sources */,
 				0C3FD0477B430F85AF645D06 /* Localizer.swift in Sources */,
 				5C2555E685A38339CDB7C15A /* Protocol.swift in Sources */,
