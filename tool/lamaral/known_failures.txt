@@ -164,3 +164,4 @@ test/features/measurements/screens/weight_screen_test.dart::Converts mixed-unit 
 test/features/measurements/screens/weight_screen_test.dart::Imported entries have the edit menu and carry a warning badge::expect=Found 0 widgets with widget matching predicate
 test/features/measurements/screens/weight_screen_test.dart::Tests the localization of dates - EN::expect=Found 0 widgets with text "1/1/2021"
 test/features/measurements/screens/weight_screen_test.dart::Tests the localization of dates - DE::expect=Found 0 widgets with text "1.1.2021"
+test/screenshots/screenshots_04_measurements_test.dart::the store scene fills the grid: weight card plus one tile per form::expect=Found 0 widgets with type "CategoriesCard"
