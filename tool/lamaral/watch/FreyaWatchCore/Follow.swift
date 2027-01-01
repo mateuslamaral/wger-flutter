@@ -178,7 +178,7 @@ public struct FollowBook: Codable, Equatable {
 public enum FollowWaitScreen: Equatable {
   /// "Aguardando o iPhone…"
   case waiting
-  /// Still waiting, and "Treinar só no relógio" is offered (from 30 s).
+  /// Still waiting, and "Só no relógio" is offered (from 30 s).
   case offerAlone
   /// 3 min with no usable `live` and no tap: end the HealthKit session unsaved, back to Hoje.
   case giveUp
@@ -258,7 +258,7 @@ public enum FollowTimeout: Equatable {
 /// Encerrar on the watch while following: one plan, so a different decision edits this and its test, not the
 /// screens. Mateus (revision 4): it ends the whole workout, on both.
 public struct FollowStop: Equatable {
-  /// The watch's Health workout stops at `endedAt` (the tap) and goes to the summary.
+  /// The watch's Health workout is saved at once, ending at `endedAt` (the tap).
   public var stopWatch: Bool
   /// The phone gets `end` (a sequenced command after every waiting set).
   public var tellPhone: Bool
@@ -323,7 +323,7 @@ public struct FollowData: Codable, Equatable {
     return waited >= FollowData.offerAlone ? .offerAlone : .waiting
   }
 
-  /// "Treinar só no relógio" (tapped) or the 3 min limit: the wait is over.
+  /// "Só no relógio" (tapped) or the 3 min limit: the wait is over.
   public mutating func stopWaiting() { waitingSince = nil }
 
   static func sent(_ l: LinkLive) -> Date { Date(timeIntervalSince1970: TimeInterval(l.sentAt) / 1000) }
@@ -453,12 +453,13 @@ public struct FollowData: Codable, Equatable {
       // The watch ended it (Encerrar): its summary decides Health, the phone's echo saves nothing.
       return .ignored
     case .following, .dropped:
-      // Ended on the phone: no question here, also when the watch was out of reach or asleep meanwhile; the
-      // phone's choice saves or discards.
-      s.phase = .ending(save: e.save, endedAt: e.endedAt)
-      if e.save { book.savedUntil[s.sessionId] = e.endedAt }
+      // Ended on the phone: no question here, also when the watch was out of reach or asleep meanwhile. "Sem
+      // salvar" there skips the end page's notes, never the sets: a workout with a set is saved to Health anyway.
+      let save = e.save || s.anySet
+      s.phase = .ending(save: save, endedAt: e.endedAt)
+      if save { book.savedUntil[s.sessionId] = e.endedAt }
       current = s
-      return .finish(save: e.save, endedAt: e.endedAt)
+      return .finish(save: save, endedAt: e.endedAt)
     }
   }
 
@@ -610,9 +611,10 @@ public struct FollowData: Codable, Equatable {
     return v.pages.contains { v.logs[$0.key] == nil }
   }
 
-  /// Encerrar: the workout ends on both. The watch stops at the tap and shows its summary; the phone gets `end`
-  /// with the next seq, so it comes after every waiting set; the watch doesn't follow this session again while it
-  /// waits.
+  /// Encerrar: the workout ends on both (Mateus, Dec 31: "Encerrar on the Watch ends that workout, full stop"). The
+  /// watch saves its Health workout at once, ending at the tap, with no choice after it; the phone gets `end` with
+  /// the next seq, so it comes after every waiting set; the watch doesn't follow this session again. `.stopped` (the
+  /// summary's choice of earlier revisions) is never entered any more.
   public mutating func encerrar(now: Date, outstanding: [Int]) throws -> FollowStop? {
     guard var s = current, s.isActive else { return nil }
     var plan = FollowData.encerrar(now: now)
@@ -626,22 +628,27 @@ public struct FollowData: Codable, Equatable {
                                   isEnd: true))
     }
     book.ended[s.sessionId] = plan.endedAt
-    if plan.stopWatch { s.phase = .stopped(endedAt: plan.endedAt) }
+    if plan.stopWatch {
+      s.phase = .ending(save: true, endedAt: plan.endedAt)
+      book.savedUntil[s.sessionId] = plan.endedAt
+    }
     s.view.phase = .active
     current = s
     if !plan.keepCommands { outbox.removeAll { $0.sessionId == s.sessionId && !$0.isEnd } }
     return plan
   }
 
-  /// The summary's choice after Encerrar. "Não salvar" also replaces a save that is failing (never in flight:
-  /// AppModel runs one save at a time).
-  /// The summary's Health choice (Salvar no Saúde / Não salvar) shows: only for a workout ended on the watch itself
-  /// (Encerrar) and not yet answered. One the phone ended, or the 60 min save, decides by itself and asks nothing.
-  public var asksHealth: Bool {
-    if case .stopped? = current?.phase { return true }
-    return false
+  /// At load: a summary an earlier build left waiting for Salvar no Saúde / Não salvar (`.stopped`) has no buttons any
+  /// more, so it becomes Encerrar's save at the tap; launch recovery then runs it like any pending end.
+  public mutating func upgradeStopped() {
+    guard var s = current, case .stopped(let at) = s.phase else { return }
+    s.phase = .ending(save: true, endedAt: at)
+    book.savedUntil[s.sessionId] = at
+    current = s
   }
 
+  /// "Não salvar" of "O Saúde não salvou o treino": replaces a save that is failing (never one in flight: AppModel
+  /// runs one save at a time). A followed workout never asks Salvar no Saúde / Não salvar otherwise.
   public mutating func endStopped(save: Bool) -> FollowEndEffect {
     guard var s = current else { return .ignored }
     if case .ending(true, let at) = s.phase, !save {

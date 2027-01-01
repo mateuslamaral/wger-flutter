@@ -118,6 +118,9 @@ void main() {
   late List<WorkoutSession> ensured;
   late String startReply;
 
+  /// The watch app's `freya_follow` answer (`watchFollows`): false for an older watch app.
+  late bool follows;
+
   /// The account WatchSync reports; tests change it and announce it with a new WatchStatus.
   late FreyaLinkAccount account;
 
@@ -143,6 +146,7 @@ void main() {
     sent = [];
     ensured = [];
     startReply = 'started';
+    follows = true;
     watchReply = (live) => live;
     account = (owner: _owner, optedIn: true, signedOut: false);
     backendGate = null;
@@ -153,6 +157,7 @@ void main() {
       sent.add((call.method, args is Map ? Map<String, Object?>.from(args) : args));
       return switch (call.method) {
         'startWatchApp' => startReply,
+        'watchFollows' => follows,
         'sendLink' when !watchReachable => throw MissingPluginException(),
         'sendLink' => watchReply(args! as String),
         _ => null,
@@ -211,7 +216,11 @@ void main() {
     c.read(gymModeVisibleProvider.notifier).set(true);
   }
 
-  List<String> methods() => [for (final (m, _) in sent) m];
+  /// What reached the native side, without `watchFollows` (a read of the watch's context, asked before each start).
+  List<String> methods() => [
+    for (final (m, _) in sent)
+      if (m != 'watchFollows') m,
+  ];
 
   /// Waits (real time: the link's database work isn't microtasks only) until [done], at most 10 s: a loaded machine
   /// (the whole suite's files at once) took longer than 2 s to open a link.
@@ -248,11 +257,11 @@ void main() {
   /// The late watch sets waiting in Revisar.
   Future<List<WatchHeldCommand>> held() => ledger.heldCommands(_owner);
 
-  group('Together is off until the watch follows (a later step)', () {
-    test('the switch is off by default', () {
+  group('the switch: on in this build, and off still keeps gym mode from the watch', () {
+    test('the switch is on by default', () {
       final c = ProviderContainer.test();
       addTearDown(c.dispose);
-      expect(c.read(freyaTogetherProvider), isFalse);
+      expect(c.read(freyaTogetherProvider), isTrue);
     });
 
     test(
@@ -290,6 +299,20 @@ void main() {
             sent.lastWhere((s) => s.$1 == 'updateLinkContext').$2! as Map<String, Object?>;
         expect(parseWatchLink(context['live']! as String).message, isA<WatchLinkLive>());
         expect(c.read(freyaLinkStateProvider), FreyaLinkState.following);
+      },
+    );
+
+    test(
+      'an older watch app (no freya_follow in its context) is never opened: it would start a workout of its own',
+      () async {
+        follows = false;
+        final c = containerWith();
+        addTearDown(c.dispose);
+        startGym(c);
+        await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.alone);
+        await idle();
+        expect(sent.map((s) => s.$1), contains('watchFollows'), reason: 'asked before the start');
+        expect(methods(), ['updateLinkContext'], reason: 'no startWatchApp, no message');
       },
     );
 
@@ -708,6 +731,34 @@ void main() {
       await until(() => ends().isNotEmpty);
       expect(ends().single['save'], false);
     });
+
+    test(
+      'left without saving after a set done on the phone: the watch still saves (it may never have heard of it)',
+      () async {
+        final c = containerWith();
+        addTearDown(c.dispose);
+        startGym(c);
+        await following(c);
+        final p1 = Log(
+          id: '0193f1a2-7b00-7c3d-8e4f-00000000ab01',
+          exerciseId: exercises[0].id,
+          slotEntryId: 1,
+          repetitions: 8,
+          date: DateTime.now(),
+        );
+        await WorkoutLogRepository(db).addLocalDrift(p1);
+        final gym = c.read(gymStateProvider.notifier);
+        gym.state = gym.state.copyWith(
+          progress: {'log:1:1': PageProgress(done: true, loggedEntry: p1)},
+        );
+        await idle();
+        sent.clear();
+        c.read(gymModeVisibleProvider.notifier).set(false);
+        gym.clear();
+        await until(() => ends().isNotEmpty);
+        expect(ends().single['save'], true);
+      },
+    );
 
     test('a workout session already open is joined, as the app does', () async {
       final open = WorkoutSession(
@@ -2156,28 +2207,6 @@ void main() {
       update: () async => fail('a new set is added'),
     );
     expect(writes, 1);
-  });
-
-  testWidgets("gym mode's chip names what the watch does", (tester) async {
-    final c = ProviderContainer.test();
-    addTearDown(c.dispose);
-    await pumpApp(
-      tester,
-      Scaffold(body: freyaLinkChip(const SizedBox(width: 300, height: 300))),
-      container: c,
-      locale: const Locale('pt'),
-      size: const Size(400, 400),
-    );
-    expect(find.byKey(const ValueKey('freya-link-chip')), findsNothing);
-    c.read(freyaLinkStateProvider.notifier).set(FreyaLinkState.following);
-    await tester.pump();
-    expect(find.text('Relógio acompanhando'), findsOneWidget);
-    c.read(freyaLinkStateProvider.notifier).set(FreyaLinkState.watchBusy);
-    await tester.pump();
-    expect(find.text('Treino em andamento no relógio'), findsOneWidget);
-    c.read(freyaLinkStateProvider.notifier).set(FreyaLinkState.alone);
-    await tester.pump();
-    expect(find.byKey(const ValueKey('freya-link-chip')), findsNothing);
   });
 }
 

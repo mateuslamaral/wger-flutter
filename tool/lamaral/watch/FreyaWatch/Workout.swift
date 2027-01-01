@@ -53,7 +53,7 @@ final class WorkoutManager: NSObject, ObservableObject {
   func start(at date: Date) {
     guard Self.available else { return }
     if session != nil {
-      // A led start's session already runs ("Treinar só no relógio", or the phone's first `live`): start collecting.
+      // A led start's session already runs ("Só no relógio", or the phone's first `live`): start collecting.
       beginCollection(at: date)
       return
     }

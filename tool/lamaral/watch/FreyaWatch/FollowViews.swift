@@ -3,7 +3,7 @@
 import SwiftUI
 
 /// "Aguardando o iPhone…": a led start runs HealthKit and waits for the phone's first `live`. From 30 s it offers
-/// "Treinar só no relógio" (only by a tap, never by itself); at 3 min AppModel ends the session unsaved.
+/// "Só no relógio" (only by a tap, never by itself); at 3 min AppModel ends the session unsaved.
 struct FollowWaitView: View {
   @EnvironmentObject private var m: AppModel
 
@@ -14,7 +14,7 @@ struct FollowWaitView: View {
           ProgressView()
           Text(m.L.t("Aguardando o iPhone…")).font(.title3.bold())
           if m.followWaitScreen == .offerAlone {
-            Button { m.trainAlone() } label: { Text(m.L.t("Treinar só no relógio")) }
+            Button { m.trainAlone() } label: { Text(m.L.t("Só no relógio")) }
               .freyaButton()
           }
           Button { m.stopWaitingForPhone() } label: { Text(m.L.t("Voltar")) }

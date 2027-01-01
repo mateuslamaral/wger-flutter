@@ -212,6 +212,12 @@ class FakeWatchChannel extends FreyaWatchChannel {
   @override
   Future<String?> watchQueue() async => watchQueueReport;
 
+  /// The watch app's `freya_follow` (an older app: false).
+  bool follows = true;
+
+  @override
+  Future<bool> watchFollows() async => follows;
+
   List<Map<String, Object?>> get contexts => [
     for (final (m, a) in calls)
       if (m == 'updateContext') jsonDecode(a!) as Map<String, Object?>,

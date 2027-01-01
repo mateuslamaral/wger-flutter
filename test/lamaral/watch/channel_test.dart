@@ -57,6 +57,31 @@ void main() {
     expect((sent.last! as (String, Object?)).$2, isNull);
   });
 
+  test(
+    'watchFollows: only a watch app that said so; no answer, no plugin or an error read as an older app',
+    () async {
+      final c = FreyaWatchChannel();
+      Object? answer = true;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'watchFollows');
+        final a = answer;
+        if (a is Exception) {
+          throw a;
+        }
+        return a;
+      });
+      expect(await c.watchFollows(), isTrue);
+      answer = false;
+      expect(await c.watchFollows(), isFalse);
+      answer = null;
+      expect(await c.watchFollows(), isFalse, reason: 'no freya_follow yet');
+      answer = PlatformException(code: 'WC_ERROR');
+      expect(await c.watchFollows(), isFalse);
+      messenger.setMockMethodCallHandler(channel, null);
+      expect(await c.watchFollows(), isFalse, reason: 'no native side');
+    },
+  );
+
   group('sendLink', () {
     test("returns the watch's reply string", () async {
       final sent = <Object?>[];

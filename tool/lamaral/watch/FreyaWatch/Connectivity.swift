@@ -89,10 +89,9 @@ final class Connectivity: NSObject, WCSessionDelegate {
   /// The queue's size for the phone's `Desligar relógio` (`QueueReport`), as the application context; only when it
   /// changed. Before activation nothing is sent: AppModel.activated reports again.
   func reportQueue(_ count: Int) {
-    guard activated, count != reported,
-          let data = try? JSONEncoder().encode(QueueReport(count: count)) else { return }
+    guard activated, count != reported, let context = try? WatchContextReport.context(count: count) else { return }
     do {
-      try WCSession.default.updateApplicationContext([QueueReport.key: String(decoding: data, as: UTF8.self)])
+      try WCSession.default.updateApplicationContext(context)
       reported = count
     } catch {
       Log.code("wc.queue.report.failed")

@@ -285,7 +285,7 @@ class GymHarness {
 
   Future<void> skipRest() async {
     gymNow = gymNow.add(const Duration(seconds: 60));
-    await tap('Pular descanso');
+    await tap(FreyaTexts(_locale.languageCode == 'pt').skipRest);
   }
 
   /// Taps the card's undo, an icon alone.
