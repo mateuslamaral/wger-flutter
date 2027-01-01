@@ -186,7 +186,6 @@ class _FreyaPasskeyLoginButtonState extends ConsumerState<FreyaPasskeyLoginButto
         children: [
           SizedBox(
             width: double.infinity,
-            height: 45,
             child: OutlinedButton.icon(
               key: const Key('freyaPasskeyLoginButton'),
               onPressed: (_running || widget.busy) ? null : _signIn,

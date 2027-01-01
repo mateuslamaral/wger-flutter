@@ -26,6 +26,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:wger/features/routines/models/routine.dart';
 import 'package:wger/features/routines/providers/routines_notifier.dart';
 import 'package:wger/features/routines/screens/routine_screen.dart';
+import 'package:wger/lamaral/gym_ui/dashboard/freya_today_card.dart';
+import 'package:wger/lamaral/gym_ui/routines/freya_week_page.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/reminders/calendar.dart';
 import 'package:wger/lamaral/reminders/providers.dart';
 import 'package:wger/lamaral/reminders/strings.dart';
@@ -82,6 +85,19 @@ class _FreyaWeeklySummaryScreenState extends ConsumerState<FreyaWeeklySummaryScr
     final oldest = addDays(current, -7 * kFreyaWeekHistory);
     final report = ref.watch(weekReportProvider(ws));
     final synced = ref.watch(freyaFirstSyncProvider);
+    final earlier = ws.isAfter(oldest)
+        ? () => setState(() => _weekStart = addDays(ws, -7))
+        : null;
+    final later = ws.isBefore(current) ? () => setState(() => _weekStart = addDays(ws, 7)) : null;
+    // Freya's theme is on only with her look (gym_ui)
+    if (theme.extension<FreyaColors>() != null) {
+      return FreyaWeekPage(
+        weekStart: ws,
+        report: report.whenData((value) => (widget.adjust ?? freyaWeekNow)(ref, value)),
+        onPrevious: earlier,
+        onNext: later,
+      );
+    }
     final md = _md(context);
     return Scaffold(
       appBar: AppBar(
@@ -91,17 +107,13 @@ class _FreyaWeeklySummaryScreenState extends ConsumerState<FreyaWeeklySummaryScr
             key: const ValueKey('freya-week-prev'),
             tooltip: weekPrev(l),
             icon: const Icon(Icons.chevron_left),
-            onPressed: ws.isAfter(oldest)
-                ? () => setState(() => _weekStart = addDays(ws, -7))
-                : null,
+            onPressed: earlier,
           ),
           IconButton(
             key: const ValueKey('freya-week-next'),
             tooltip: weekNext(l),
             icon: const Icon(Icons.chevron_right),
-            onPressed: ws.isBefore(current)
-                ? () => setState(() => _weekStart = addDays(ws, 7))
-                : null,
+            onPressed: later,
           ),
         ],
       ),

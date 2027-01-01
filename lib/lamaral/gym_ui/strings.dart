@@ -40,8 +40,12 @@ class FreyaTexts {
   static const kg = 'kg';
   static const lb = 'lb';
   static const grams = 'g';
+  static const kcalUnit = 'kcal';
+  static const proteinShort = 'P';
+  static const carbsShort = 'C';
   static const ok = 'OK';
   static const halfMore = '+½';
+  static const extraMark = 'Extra';
 
   /// "8 reps", "1 rep".
   static String reps(num n, String shown) => '$shown\u00A0${n == 1 ? 'rep' : 'reps'}';
@@ -97,9 +101,12 @@ class FreyaTexts {
   /// Date patterns: "Ter, 29 dez" / "Tue, Dec 29".
   String get dayPattern => _t('EEE, d MMM', 'EEE, MMM d');
   String get shortDatePattern => _t('d MMM', 'MMM d');
+  String get shortDateYearPattern => _t('d MMM y', 'MMM d, y');
   String get spokenDatePattern => _t("d 'de' MMMM", 'MMMM d');
   String get spokenDateYearPattern => _t("d 'de' MMMM 'de' y", 'MMMM d, y');
   String get spokenDayPattern => _t("EEEE, d 'de' MMMM", 'EEEE, MMMM d');
+  String get spokenDayYearPattern => _t("EEEE, d 'de' MMMM 'de' y", 'EEEE, MMMM d, y');
+  String get dayYearPattern => _t('EEE, d MMM y', 'EEE, MMM d, y');
 
   String get yesterday => _t('ontem', 'yesterday');
   String daysAgo(int n) => _t('há $n dias', '$n days ago');
@@ -328,6 +335,57 @@ class FreyaTexts {
   String get food => _t('Alimento', 'Food');
   String amountOf(String amount, String goal) => _t('$amount de $goal', '$amount of $goal');
 
+  // --- the nutrition pages -----------------------------------------------------------------------------------------
+
+  String get carbs => _t('Carboidratos', 'Carbs');
+  String get sugar => _t('Açúcar', 'Sugar');
+  String get fat => _t('Gordura', 'Fat');
+  String get saturatedFat => _t('Gordura saturada', 'Saturated fat');
+  String get fibre => _t('Fibra', 'Fiber');
+  String get sodium => _t('Sódio', 'Sodium');
+
+  /// "P 10 g   C 44 g   G 4 g" under a food.
+  String get fatShort => _t('G', 'F');
+  String macrosSpoken(String protein, String carbs, String fat) => _t(
+    '$protein g de proteína, $carbs g de carboidratos, $fat g de gordura',
+    '$protein g of protein, $carbs g of carbs, $fat g of fat',
+  );
+  String get sevenDayAverage => _t('média de 7 dias', '7-day average');
+  String get sevenDays => _t('Média 7 dias', '7-day avg');
+  String get todayTab => _t('Hoje', 'Today');
+  String get logMeal => _t('Registrar refeição', 'Log meal');
+  String get logFood => _t('Registrar alimento', 'Log food');
+  String get addMeal => _t('Adicionar refeição', 'Add meal');
+  String get addFood => _t('Adicionar alimento', 'Add food');
+  String get nameAndTime => _t('Nome e hora', 'Name and time');
+  String get deleteMeal => _t('Excluir refeição', 'Delete meal');
+  String get deletePlan => _t('Excluir plano', 'Delete plan');
+  String get editPlan => _t('Editar plano', 'Edit plan');
+  String deleteNamed(String name) => _t('Excluir $name', 'Delete $name');
+  String editNamed(String name) => _t('Editar $name', 'Edit $name');
+  String get done => _t('Pronto', 'Done');
+  String get more => _t('Mais', 'More');
+  String get loggedToday => _t('Registrado hoje', 'Logged today');
+  String get outsideMeals => _t('Fora das refeições', 'Outside the meals');
+  String get noFood => _t('Sem alimentos', 'No food');
+  String get noMeals => _t('Sem refeições', 'No meals');
+  String get viewPlan => _t('Ver plano', 'View plan');
+  String get goals => _t('Metas', 'Goals');
+  String energyShare(String percent) => _t('$percent % da energia', '$percent % of energy');
+  static String perKilo(String grams) => '$grams\u00A0g/kg';
+  String perKiloSpoken(String grams) =>
+      _t('$grams g por quilo de peso', '$grams g per kilo of body weight');
+  String seeAllDays(int n) => _t('Ver os $n dias', 'See all $n days');
+  String sinceDate(String date) => _t('desde $date', 'since $date');
+  String fromTo(String from, String to) => _t('de $from a $to', 'from $from to $to');
+  String weightChange(String change) =>
+      _t('Peso: $change no período', 'Weight: $change over the plan');
+  String get portion => _t('Porção', 'Portion');
+  String get date => _t('Data', 'Date');
+  String get time => _t('Hora', 'Time');
+  String get logIt => _t('Registrar', 'Log');
+  String get foods => _t('Alimentos', 'Foods');
+
   String get weight => _t('Peso', 'Weight');
   String get logWeight => _t('Registrar peso', 'Log weight');
   String get measurements => _t('Medidas', 'Measurements');
@@ -366,4 +424,80 @@ class FreyaTexts {
     3 => '3rd',
     _ => '${n}th',
   };
+
+  // --- the body pages ----------------------------------------------------------------------------------------------
+
+  String get body => _t('Corpo', 'Body');
+  String get reorder => _t('Reordenar medidas', 'Reorder measurements');
+  String get logOne => _t('Registrar', 'Log');
+  String get noEntries => _t('Nenhum registro', 'No entries');
+  String get period => _t('Período', 'Period');
+  String get allTime => _t('Tudo', 'All');
+  String get oneMonth => _t('1\u00A0mês', '1\u00A0mo');
+  String get threeMonths => _t('3\u00A0meses', '3\u00A0mo');
+  String get oneYear => _t('1\u00A0ano', '1\u00A0yr');
+  String get spokenOneWeek => _t('7 dias', '7 days');
+  String get spokenOneMonth => _t('1 mês', '1 month');
+  String get spokenThreeMonths => _t('3 meses', '3 months');
+  String get spokenOneYear => _t('1 ano', '1 year');
+  String get values => _t('Valores', 'Values');
+  String get trend => _t('Tendência', 'Trend');
+  String averageOf(int days) => _t('Média $days\u00A0d', '$days\u00A0d avg');
+  String spokenAverageOf(int days) => _t('média de $days dias', '$days-day average');
+  String average(String value) => _t('média $value', 'avg $value');
+  String get edit => _t('Editar', 'Edit');
+  String get delete => _t('Excluir', 'Delete');
+  String get editMeasurement => _t('Editar medida', 'Edit measurement');
+  String get deleteMeasurement => _t('Excluir medida', 'Delete measurement');
+  String get entriesGoToo =>
+      _t('Todos os registros dela também são excluídos.', 'All its entries are deleted too.');
+  String get imported => _t('De outro app', 'From another app');
+  String get calculated => _t('Calculada', 'Calculated');
+  String moreFor(String entry) => _t('Mais, $entry', 'More, $entry');
+
+  // --- the routine, week and exercise pages ------------------------------------------------------------------------
+
+  String get routines => _t('Rotinas', 'Routines');
+  String get exercises => _t('Exercícios', 'Exercises');
+  String get contributeExercise => _t('Enviar um exercício', 'Contribute an exercise');
+  String get workoutLogs => _t('Registros de treinos', 'Workout logs');
+  String get editRoutine => _t('Editar rotina', 'Edit routine');
+  String get deleteRoutine => _t('Excluir rotina', 'Delete routine');
+  String weekOf(int n, int total) => _t('semana $n de $total', 'week $n of $total');
+  String get superset => _t('Supersérie', 'Superset');
+  String get noDays => _t('Sem dias de treino', 'No training days');
+  String get routineNotDownloaded => _t('Rotina não baixada', 'Routine not downloaded');
+  String get weekSummary => _t('Resumo da semana', 'Weekly summary');
+  String get doneMark => _t('Feito', 'Done');
+  String get missedMark => _t('Perdido', 'Missed');
+  String get plannedMark => _t('Planejado', 'Planned');
+  String get noRoutineInWeek => _t('Sem rotina nesta semana', 'No routine this week');
+  String workoutsDone(int done, int n) => _t('$done de ${workouts(n)}', '$done of ${workouts(n)}');
+  String get alsoCalled => _t('Também: ', 'Also: ');
+  String pictureOf(String name, int n, int of) =>
+      _t('$name, imagem $n de $of', '$name, picture $n of $of');
+  String get howTo => _t('Como fazer', 'How to do it');
+  String get muscles => _t('Músculos', 'Muscles');
+  String get mainMuscles => _t('Principais', 'Main');
+  String get otherMuscles => _t('Secundários', 'Secondary');
+  String get notes => _t('Notas', 'Notes');
+  String get variations => _t('Variações', 'Variations');
+
+  // --- settings, photos and trophies -------------------------------------------------------------------------------
+
+  String get privacyAndData => _t('Privacidade e dados', 'Privacy and data');
+  String get showPassword => _t('Mostrar senha', 'Show password');
+  String get hidePassword => _t('Ocultar senha', 'Hide password');
+  String get clearImages => _t('Limpar imagens', 'Clear images');
+  String get appearance => _t('Aparência', 'Appearance');
+  String get photos => _t('Fotos', 'Photos');
+  String get photo => _t('Foto', 'Photo');
+  String get newPhoto => _t('Nova foto', 'New photo');
+  String get editPhoto => _t('Editar foto', 'Edit photo');
+  String get deletePhoto => _t('Excluir foto', 'Delete photo');
+  String get noPhotos => _t('Nenhuma foto', 'No photos');
+  String nOf(int n, int of) => _t('$n de $of', '$n of $of');
+  String get trophiesWon => _t('Ganhos', 'Won');
+  String get trophiesOpen => _t('A ganhar', 'To win');
+  String trophyWonOn(String day) => _t('ganho em $day', 'won on $day');
 }

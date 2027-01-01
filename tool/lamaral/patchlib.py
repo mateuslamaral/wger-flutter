@@ -374,6 +374,45 @@ class Session:
         self._arb_applied.append((lang, key, feature))
         return self._record(label, path, "arb", 1, None)
 
+    def arb_add(self, lang: str, key: str, value: str) -> str:
+        """Add the translation of a text upstream has only in English. Once upstream has one, upstream's stays."""
+        path = f"lib/l10n/app_{lang}.arb"
+        label = f"{lang}:{key}"
+        self.targets.add(path)
+        feature = self.feature or "?"
+        if not self.reads:
+            self.results.append(EditResult(feature, label, path, "arb", "applied"))
+            return ""
+        if label in self._arb_owner:
+            return self._record(label, path, "arb", 1,
+                                f"{path}: {key}: set by both {self._arb_owner[label]} and {feature}")
+        self._arb_owner[label] = feature
+        s = self._load(path)
+        en = self._load("lib/l10n/app_en.arb")
+        if s is None or en is None:
+            return self._record(label, path, "arb", 1, f"{path} or app_en.arb: file not found")
+        if key in json.loads(s):
+            self.results.append(EditResult(feature, label, path, "arb", "superseded"))
+            return ""
+        en_val = json.loads(en).get(key)
+        if en_val is None:
+            return self._record(label, path, "arb", 1, f"{path}: {key}: not in app_en.arb")
+        # A branch of a plural can be a word alone, "=0{today}": no placeholder
+        used, wanted = ({p for p in PLACEHOLDER_RE.findall(re.sub(r"(=\d+|one|few|many|other)\{\w+\}", "", v))}
+                        for v in (value, en_val))
+        if used != wanted:
+            return self._record(label, path, "arb", 1,
+                                f"{path}: {key}: placeholders of {value!r} differ from app_en.arb {en_val!r}")
+        body = s.rstrip()
+        s2 = body[:-1].rstrip() + f',\n    "{key}": {json.dumps(value, ensure_ascii=False)}\n}}' + s[len(body):]
+        try:
+            json.loads(s2)
+        except ValueError as e:
+            return self._record(label, path, "arb", 1, f"{path}: {key}: JSON broken after edit ({e})")
+        self._buffers[path] = s2
+        self._arb_applied.append((lang, key, feature))
+        return self._record(label, path, "arb", 1, None)
+
     def pbx_insert(self, section_end_comment: str, block: str, marker: str, *, path: str = PBXPROJ) -> str:
         kind = "pbx_insert"
         if f"/* {marker} */" not in block:
@@ -488,6 +527,10 @@ def arb_set(lang, key, value, *, expect=None):
     return _cur().arb_set(lang, key, value, expect=expect)
 
 
+def arb_add(lang, key, value):
+    return _cur().arb_add(lang, key, value)
+
+
 def pbx_insert(section_end_comment, block, marker, *, path=PBXPROJ):
     return _cur().pbx_insert(section_end_comment, block, marker, path=path)
 
@@ -545,7 +588,9 @@ def _summary(sess: Session) -> str:
             counts[r.feature] = 0
         counts[r.feature] += 1
     total = sum(counts.values())
-    return ", ".join(f"{counts[f]} {f}" for f in order) + f" ({total} applied)"
+    done = [r.marker for r in sess.results if r.status == "superseded"]
+    return (", ".join(f"{counts[f]} {f}" for f in order) + f" ({total} applied)"
+            + (f"; upstream translates these now, drop ours: {', '.join(done)}" if done else ""))
 
 
 def main(argv: list[str]) -> int:

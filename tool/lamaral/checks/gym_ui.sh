@@ -37,6 +37,32 @@ case "$state" in
     grep -q 'freyaSyncName(context, status.label)' "$BAR" || fail "U9 the cloud button has no Freya name in $BAR"
     [ "$(grep -c 'freyaDashboardTitle\|alwaysShow' "$TABS")" = 2 ] || fail "U9 tab names missing in $TABS"
     [ "$(grep -c 'freyaToastContent(message, worked: false)' "$ERRORS")" = 2 ] || fail "the app's two failure toasts have no icon in $ERRORS"
+    for hook in nutritional_plans:freyaPlansPage nutritional_plan:freyaPlanPage nutritional_diary:freyaDiaryPage \
+      log_meals:freyaChooseMealPage log_meal:freyaLogMealPage; do
+      screen=lib/features/nutrition/screens/${hook%%:*}_screen.dart
+      [ "$(grep -c "final freya = ${hook##*:}(" "$screen")" = 1 ] || fail "U11 ${hook##*:} missing or doubled in $screen"
+    done
+    for hook in measurement_categories:freyaBodyPage weight:freyaWeightPage measurement_entries:freyaEntriesPage; do
+      screen=lib/features/measurements/screens/${hook%%:*}_screen.dart
+      [ "$(grep -c "final freya = ${hook##*:}(" "$screen")" = 1 ] || fail "U12 ${hook##*:} missing or doubled in $screen"
+    done
+    for hook in routines/screens/routine_list:freyaRoutinesPage routines/screens/routine:freyaRoutinePage \
+      exercises/screens/exercise:freyaExercisePage; do
+      screen=lib/features/${hook%%:*}_screen.dart
+      [ "$(grep -c "final freya = ${hook##*:}(" "$screen")" = 1 ] || fail "U13 ${hook##*:} missing or doubled in $screen"
+    done
+    [ "$(grep -c 'freyaFormGaps(children)' lib/features/routines/widgets/forms/routine.dart)" = 2 ] || fail "U13 the routine form's gaps are missing"
+    for hook in auth/screens/auth_screen:freyaLoginPage account/widgets/settings:freyaSettingsPage \
+      gallery/screens/gallery_screen:freyaPhotosPage trophies/screens/trophy_screen:freyaTrophiesPage; do
+      screen=lib/features/${hook%%:*}.dart
+      [ "$(grep -c "final freya = ${hook##*:}(" "$screen")" = 1 ] || fail "U14 ${hook##*:} missing or doubled in $screen"
+    done
+    # A setting upstream adds must not go missing on Freya's page
+    for tile in $(grep -oE '(Settings|HealthSync)[A-Za-z]+\(\)' lib/features/account/widgets/settings.dart | grep -v '^SettingsPage' | sort -u); do
+      grep -qF "$tile" lib/lamaral/gym_ui/more/freya_settings_page.dart || fail "U14 upstream's setting $tile is not on Freya's settings page"
+    done
+    [ "$(grep -c 'freyaFormBody(args)' lib/core/form_screen.dart)" = 1 ] || fail "U14 the form page hook is missing"
+    [ "$(grep -c 'FreyaChoiceTile(' lib/features/account/widgets/settings/language.dart lib/features/account/widgets/settings/theme.dart | grep -c ':1$')" = 2 ] || fail "U14 the two choices of the settings are not Freya's"
     ;;
   off)
     ! grep -rq 'lamaral:gym_ui' lib/features lib/core || fail "gym_ui=off but upstream files carry gym_ui edits"

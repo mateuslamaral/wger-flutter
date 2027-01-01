@@ -355,6 +355,13 @@ void main() {
       expect(find.byType(FreyaWeeklySummaryScreen), findsOneWidget);
     });
 
+    testDash('a week without a routine expected nothing: it counts', (tester) async {
+      await seedTrainingDays(tester, {1, 2, 5});
+      await pump(tester, routines: () => StubRoutines(const []));
+      expect(spoken('1 treino nesta semana'), findsOneWidget);
+      expect(find.text('1/0'), findsNothing);
+    });
+
     testDash('a missed day is marked only once synced, without a notice', (tester) async {
       await seedTrainingDays(tester, {1, 5});
       final past = [dashSession(-7, peito)];
@@ -379,16 +386,17 @@ void main() {
 
     testDash('the summary behind it says the same while a workout is open', (tester) async {
       await seedTrainingDays(tester, {1, 2, 5});
-      Future<String> summary(WorkoutSession today) async {
+      Future<void> summary(WorkoutSession today) async {
         await tester.pumpWidget(const SizedBox());
         await pump(tester, sessions: [...dashSessions, today]);
         await tester.tap(find.byKey(const ValueKey('freya-week-open')));
         await tester.pumpAndSettle();
-        return tester.widget<Text>(find.byKey(const ValueKey('freya-week-headline'))).data!;
       }
 
-      expect(await summary(dashSession(0, peito, sets: 7, open: true)), contains('1 de 3'));
-      expect(await summary(dashSession(0, peito)), contains('2 de 3'));
+      await summary(dashSession(0, peito, sets: 7, open: true));
+      expect(spoken('1 de 3 treinos'), findsOneWidget);
+      await summary(dashSession(0, peito));
+      expect(spoken('2 de 3 treinos'), findsOneWidget);
     });
 
     testDash('without training days an open workout is not counted, a finished one is', (

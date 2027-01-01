@@ -487,3 +487,252 @@ for text, name in (('errorCouldNotConnectToServer', 'offline-toast'), ('sessionE
     replace(ERRORS, head + show % 'Text(message)',
             f"  // lamaral:gym_ui:{name}\n" + head + show % 'freyaToastContent(message, worked: false)',
             f'lamaral:gym_ui:{name}')
+
+# U11 — nutrition: the plans, a plan, a day of its diary and the two pages that log a meal are Freya's
+# (lib/lamaral/gym_ui/nutrition); upstream's forms, food list and food page stay.
+NUTRITION = 'lib/features/nutrition/screens/'
+for screen, page, before in [
+    ('nutritional_plans', 'freyaPlansPage()', "    final i18n = AppLocalizations.of(context);\n    return Scaffold(\n"),
+    ('nutritional_plan', 'freyaPlanPage(ModalRoute.of(context)?.settings.arguments)',
+     "    final planId = ModalRoute.of(context)!.settings.arguments as String;\n"),
+    ('nutritional_diary', 'freyaDiaryPage(ModalRoute.of(context)?.settings.arguments)',
+     "    final args = ModalRoute.of(context)!.settings.arguments as NutritionalDiaryArguments;\n"),
+    ('log_meals', 'freyaChooseMealPage(ModalRoute.of(context)?.settings.arguments)',
+     "    final nutritionalPlan = ModalRoute.of(context)!.settings.arguments as NutritionalPlan;\n"),
+    ('log_meal', 'freyaLogMealPage(ModalRoute.of(context)?.settings.arguments)',
+     "    final i18n = AppLocalizations.of(context);\n\n    final args = "),
+]:
+    name = screen.replace('_', '-')
+    path = f'{NUTRITION}{screen}_screen.dart'
+    insert_before(path, before,
+                  f"    // lamaral:gym_ui:nutrition-{name}\n"
+                  f"    final freya = {page};\n"
+                  "    if (freya != null) {\n"
+                  "      return freya;\n"
+                  "    }\n\n",
+                  f'lamaral:gym_ui:nutrition-{name}')
+    insert_after(path, L10N if screen != 'nutritional_diary' else
+                 "import 'package:wger/features/nutrition/widgets/nutritional_diary_detail.dart';\n",
+                 "import 'package:wger/lamaral/gym_ui/nutrition/freya_nutrition.dart'; "
+                 f"// lamaral:gym_ui:nutrition-import-{name}\n",
+                 f'lamaral:gym_ui:nutrition-import-{name}')
+
+# U12 — the body: the overview, the weight and the page behind a measurement are Freya's (lib/lamaral/gym_ui/body);
+# upstream's forms, the picker of a new measurement and the reorder page stay.
+BODY = 'lib/features/measurements/screens/'
+for screen, page, before in [
+    ('measurement_categories', 'freyaBodyPage()',
+     "    final i18n = AppLocalizations.of(context);\n    return Scaffold(\n"),
+    ('weight', 'freyaWeightPage()', "    final i18n = AppLocalizations.of(context);\n    // New entries need"),
+    ('measurement_entries', 'freyaEntriesPage(_categoryId)',
+     "    final categoryValue = ref.watch(measurementCategoryProvider(_categoryId));\n"),
+]:
+    name = screen.replace('_', '-')
+    path = f'{BODY}{screen}_screen.dart'
+    insert_before(path, before,
+                  f"    // lamaral:gym_ui:body-{name}\n"
+                  f"    final freya = {page};\n"
+                  "    if (freya != null) {\n"
+                  "      return freya;\n"
+                  "    }\n\n",
+                  f'lamaral:gym_ui:body-{name}')
+    insert_after(path, L10N,
+                 "import 'package:wger/lamaral/gym_ui/body/freya_body.dart'; "
+                 f"// lamaral:gym_ui:body-import-{name}\n",
+                 f'lamaral:gym_ui:body-import-{name}')
+
+# The fourth part of a group (the time awake in a night) was the error red, next to the crimson of the first.
+COLORS = 'lib/features/measurements/charts/colors.dart'
+replace(COLORS, '  return [scheme.primary, scheme.tertiary, scheme.secondary, scheme.error];\n',
+        '  return [scheme.primary, scheme.tertiary, scheme.secondary, freyaFourthColor(scheme)];'
+        ' // lamaral:gym_ui:body-fourth-color\n',
+        'lamaral:gym_ui:body-fourth-color')
+insert_after(COLORS, "import 'package:wger/features/measurements/charts/series.dart';\n",
+             "import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart'; // lamaral:gym_ui:body-import-colors\n",
+             'lamaral:gym_ui:body-import-colors')
+
+# U13 — the routines, a routine and an exercise are Freya's pages (lib/lamaral/gym_ui/routines); upstream's forms, the
+# edit page, the logs and the exercise list stay. The weekly summary is the reminders' own file, without a patch.
+for screen, page, last_import, before in [
+    ('routines/screens/routine_list', 'freyaRoutinesPage()', L10N,
+     "    final isOnline = ref.watch(networkStatusProvider);\n"),
+    ('routines/screens/routine', 'freyaRoutinePage(ModalRoute.of(context)?.settings.arguments)',
+     "import 'package:wger/features/routines/widgets/routine_detail.dart';\n",
+     "    final routineId = ModalRoute.of(context)!.settings.arguments as int;\n"),
+    ('exercises/screens/exercise', 'freyaExercisePage(ModalRoute.of(context)?.settings.arguments)',
+     "import 'package:wger/features/exercises/widgets/exercises.dart';\n",
+     "    final exercise = ModalRoute.of(context)!.settings.arguments as Exercise;\n"),
+]:
+    name = screen.split('/')[-1].replace('_', '-')
+    path = f'lib/features/{screen}_screen.dart'
+    insert_before(path, before,
+                  f"    // lamaral:gym_ui:routines-{name}\n"
+                  f"    final freya = {page};\n"
+                  "    if (freya != null) {\n"
+                  "      return freya;\n"
+                  "    }\n\n",
+                  f'lamaral:gym_ui:routines-{name}')
+    insert_after(path, last_import,
+                 "import 'package:wger/lamaral/gym_ui/routines/freya_routines.dart'; "
+                 f"// lamaral:gym_ui:routines-import-{name}\n",
+                 f'lamaral:gym_ui:routines-import-{name}')
+# The edit page's fields stood on top of each other
+replace('lib/features/routines/widgets/forms/routine.dart',
+        "      child: widget.useListView ? ListView(children: children) : Column(children: children),\n",
+        "      // lamaral:gym_ui:routines-form-gaps\n"
+        "      child: widget.useListView\n"
+        "          ? ListView(children: freyaFormGaps(children))\n"
+        "          : Column(children: freyaFormGaps(children)),\n",
+        'lamaral:gym_ui:routines-form-gaps')
+insert_after('lib/features/routines/widgets/forms/routine.dart', L10N,
+             "import 'package:wger/lamaral/gym_ui/theme/freya_page.dart'; // lamaral:gym_ui:routines-import-form\n",
+             'lamaral:gym_ui:routines-import-form')
+
+# U14 — the pages opened rarely: the login, the settings, the photos and the trophies are Freya's pages
+# (lib/lamaral/gym_ui/more) around upstream's own form and rows; the profile and the About page get small fixes.
+for path, page, last_import, before in [
+    ('features/auth/screens/auth_screen', 'freyaLoginPage()', "import 'package:wger/features/auth/widgets/auth_card.dart';\n",
+     "    final deviceSize = MediaQuery.sizeOf(context);\n"),
+    ('features/account/widgets/settings', 'freyaSettingsPage()', L10N,
+     "    final i18n = AppLocalizations.of(context);\n\n    return Scaffold(\n"),
+    ('features/gallery/screens/gallery_screen', 'freyaPhotosPage()', L10N,
+     "    // Adding an image is a binary REST upload, so it needs connectivity.\n"),
+    ('features/trophies/screens/trophy_screen', 'freyaTrophiesPage()', L10N,
+     "    return Scaffold(\n      appBar: EmptyAppBar(AppLocalizations.of(context).trophies),\n"),
+]:
+    name = path.split('/')[-1].replace('_screen', '')
+    path = f'lib/{path}.dart'
+    insert_before(path, before,
+                  f"    // lamaral:gym_ui:more-{name}\n"
+                  f"    final freya = {page};\n"
+                  "    if (freya != null) {\n"
+                  "      return freya;\n"
+                  "    }\n\n",
+                  f'lamaral:gym_ui:more-{name}')
+    insert_after(path, last_import,
+                 "import 'package:wger/lamaral/gym_ui/more/freya_more.dart'; "
+                 f"// lamaral:gym_ui:more-import-{name}\n",
+                 f'lamaral:gym_ui:more-import-{name}')
+# The login button was 45 pt high whatever the text size, in the bright crimson white text is hard to read on
+replace('lib/features/auth/widgets/auth_card.dart',
+        "                    height: 45,\n"
+        "                    child: ElevatedButton(\n",
+        "                    // lamaral:gym_ui:more-login-button\n"
+        "                    child: ElevatedButton(\n",
+        'lamaral:gym_ui:more-login-button')
+replace('lib/features/auth/widgets/auth_card.dart',
+        "                        backgroundColor: Theme.of(context).colorScheme.primary,\n",
+        "                        backgroundColor: FreyaColors.of(context).accent, // lamaral:gym_ui:more-login-color\n",
+        'lamaral:gym_ui:more-login-color')
+insert_after('lib/features/auth/widgets/auth_card.dart', L10N,
+             "import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart'; // lamaral:gym_ui:more-import-login-card\n",
+             'lamaral:gym_ui:more-import-login-card')
+replace('lib/features/auth/widgets/web_handoff_link.dart',
+        "                  Text(\n                    i18n.webHandoffLinkLabel,\n"
+        "                    style: theme.textTheme.bodyMedium?.copyWith(\n"
+        "                      color: theme.colorScheme.primary,\n"
+        "                      fontWeight: FontWeight.w500,\n"
+        "                    ),\n                  ),\n",
+        "                  Flexible( // lamaral:gym_ui:more-login-web\n"
+        "                    child: Text(\n                      i18n.webHandoffLinkLabel,\n"
+        "                      style: theme.textTheme.bodyMedium?.copyWith(\n"
+        "                        color: theme.colorScheme.primary,\n"
+        "                        fontWeight: FontWeight.w500,\n"
+        "                      ),\n                    ),\n                  ),\n",
+        'lamaral:gym_ui:more-login-web')
+# The profile: a form stood at the bottom of its page, and above it what didn't fit was cut
+FORM = 'lib/core/form_screen.dart'
+replace(FORM,
+        "            : Column(\n"
+        "                mainAxisSize: MainAxisSize.max,\n"
+        "                mainAxisAlignment: MainAxisAlignment.end,\n"
+        "                children: [Padding(padding: args.padding, child: args.widget)],\n"
+        "              ),\n",
+        "            : freyaFormBody(args), // lamaral:gym_ui:more-form-body\n",
+        'lamaral:gym_ui:more-form-body')
+insert_after(FORM, "import 'package:wger/core/wide_screen_wrapper.dart';\n",
+             "import 'package:wger/lamaral/gym_ui/more/freya_more.dart'; // lamaral:gym_ui:more-import-form\n",
+             'lamaral:gym_ui:more-import-form')
+# Two settings had no room for their name and their choice with large text: the page then drew nothing
+for name, title, kind in [('language', 'appLanguage', 'Locale?'), ('theme', 'themeMode', 'ThemeMode')]:
+    path = f'lib/features/account/widgets/settings/{name}.dart'
+    pad = '    ' if name == 'language' else '        '
+    start = 'return ' if name == 'language' else ''
+    replace(path,
+            f"{pad}{start}ListTile(\n{pad}  title: Text(i18n.{title}),\n{pad}  trailing: DropdownButton<{kind}>(\n",
+            f"{pad}{start}FreyaChoiceTile( // lamaral:gym_ui:more-{name}\n{pad}  title: Text(i18n.{title}),\n"
+            f"{pad}  trailing: DropdownButton<{kind}>(\n{pad}    isExpanded: true,\n{pad}    itemHeight: null,\n",
+            f'lamaral:gym_ui:more-{name}')
+    insert_after(path, "import 'package:wger/l10n/language_native_names.dart';\n" if name == 'language' else L10N,
+                 f"import 'package:wger/lamaral/gym_ui/more/freya_more.dart'; // lamaral:gym_ui:more-import-{name}\n",
+                 f'lamaral:gym_ui:more-import-{name}')
+# About: Freya's icon, and room for its texts
+ABOUT = 'lib/core/widgets/about.dart'
+replace(ABOUT,
+        "                  Image.asset(\n                    'assets/images/logo.png',\n"
+        "                    width: 60,\n                    semanticLabel: " "'wger logo',\n                  ),\n",
+        "                  const FreyaAppIcon(size: 64), // lamaral:gym_ui:more-about-icon\n",
+        'lamaral:gym_ui:more-about-icon')
+replace(ABOUT,
+        "                  const SizedBox(width: 20),\n                  Column(\n",
+        "                  const SizedBox(width: 20),\n"
+        "                  Flexible(child: Column( // lamaral:gym_ui:more-about-room\n",
+        'lamaral:gym_ui:more-about-room')
+replace(ABOUT,
+        "                          style: Theme.of(context).textTheme.bodySmall,\n"
+        "                        ),\n                      ),\n                    ],\n                  ),\n",
+        "                          style: Theme.of(context).textTheme.bodySmall,\n"
+        "                        ),\n                      ),\n                    ],\n"
+        "                  )), // lamaral:gym_ui:more-about-room-end\n",
+        'lamaral:gym_ui:more-about-room-end')
+insert_after(ABOUT, L10N,
+             "import 'package:wger/lamaral/gym_ui/more/freya_more.dart'; // lamaral:gym_ui:more-import-about\n",
+             'lamaral:gym_ui:more-import-about')
+# The same button on the sheet with the server, and the wait in the login's: as high as its text was
+replace('lib/features/auth/widgets/advanced_sheet.dart',
+        "                height: 45,\n                child: ElevatedButton(\n",
+        "                // lamaral:gym_ui:more-sheet-button\n                child: ElevatedButton(\n",
+        'lamaral:gym_ui:more-sheet-button')
+replace('lib/features/auth/widgets/auth_card.dart',
+        "                          ? const CircularProgressIndicator(\n"
+        "                              valueColor: AlwaysStoppedAnimation(Colors.white),\n"
+        "                            )\n",
+        "                          ? const SizedBox.square( // lamaral:gym_ui:more-login-wait\n"
+        "                              dimension: 24,\n"
+        "                              child: CircularProgressIndicator(\n"
+        "                                strokeWidth: 3,\n"
+        "                                valueColor: AlwaysStoppedAnimation(Colors.white),\n"
+        "                              ),\n                            )\n",
+        'lamaral:gym_ui:more-login-wait')
+# For VoiceOver: a name for the bin, and Apple Health's title is one
+CACHE = 'lib/features/account/widgets/settings/image_cache.dart'
+insert_after(CACHE, "        key: const ValueKey('cacheIconImages'),\n",
+             "        tooltip: FreyaTexts.of(context).clearImages, // lamaral:gym_ui:more-cache-name\n",
+             'lamaral:gym_ui:more-cache-name')
+insert_after(CACHE, L10N, "import 'package:wger/lamaral/gym_ui/strings.dart'; // lamaral:gym_ui:more-import-cache\n",
+             'lamaral:gym_ui:more-import-cache')
+for pad, name in [('            ', 'install'), ('          ', 'on')]:
+    row = "ListTile(\n" + pad + "title: Text(i18n.health, style: Theme.of(context).textTheme.headlineSmall),\n"
+    replace('lib/features/account/widgets/settings/health_sync.dart', row,
+            "ListTile(\n" + pad + f"title: Semantics( // lamaral:gym_ui:more-health-{name}\n" + pad + "  header: true,\n"
+            + pad + "  child: Text(i18n.health, style: Theme.of(context).textTheme.headlineSmall),\n" + pad + "),\n",
+            f'lamaral:gym_ui:more-health-{name}')
+# The eye of a password says what it does
+for file, name in [('password_field', 'eye'), ('confirm_password_field', 'eye-again')]:
+    file = f'lib/features/auth/widgets/{file}.dart'
+    insert_after(file, "        suffixIcon: IconButton(\n",
+                 f"          // lamaral:gym_ui:more-{name}\n"
+                 "          tooltip: isObscure\n"
+                 "              ? FreyaTexts.of(context).showPassword\n"
+                 "              : FreyaTexts.of(context).hidePassword,\n",
+                 f'lamaral:gym_ui:more-{name}')
+    insert_after(file, L10N, f"import 'package:wger/lamaral/gym_ui/strings.dart'; // lamaral:gym_ui:more-import-{name}\n",
+                 f'lamaral:gym_ui:more-import-{name}')
+# One name for the photos, also in the tab bar
+TABS = 'lib/core/home_tabs_screen.dart'
+replace(TABS, "        label: AppLocalizations.of(context).gallery,\n",
+        "        label: FreyaTexts.of(context).photos, // lamaral:gym_ui:more-tab-photos\n",
+        'lamaral:gym_ui:more-tab-photos')
+insert_after(TABS, "import 'package:wger/lamaral/gym_ui/dashboard/freya_dashboard.dart'; // lamaral:gym_ui:tabs-import\n",
+             "import 'package:wger/lamaral/gym_ui/strings.dart'; // lamaral:gym_ui:more-import-tabs\n",
+             'lamaral:gym_ui:more-import-tabs')
