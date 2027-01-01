@@ -229,6 +229,19 @@ class FreyaWatchChannel {
     }
   }
 
+  /// The ack of queued commands the phone handled (M5), by `transferUserInfo` under `freya_ack`. False when it
+  /// couldn't be queued: the watch then sends them again a day later, and the next drain confirms them.
+  Future<bool> transferLinkAck(String json) async {
+    try {
+      await _channel.invokeMethod<void>('transferLinkAck', json);
+      return true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   /// [led]: gym mode leads the watch (Together); the watch then follows instead of starting its own workout. The
   /// settings tile's start is not led.
   Future<WatchStartResult> startWatchApp({bool led = false}) async {

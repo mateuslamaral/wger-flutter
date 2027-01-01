@@ -26,13 +26,17 @@ public struct FollowPending: Codable, Equatable {
   public var json: String
   /// When its last `transferUserInfo` was queued (the 24 h resend).
   public var queuedAt: Date
-  /// Its transfer finished without an error: the phone holds it on disk.
+  /// Its transfer finished without an error. Not proof the phone stored it (M5): a closed session's command waits for
+  /// the phone's ack (`confirm`).
   public var delivered = false
+  /// When it was first queued (nil in a `follow.json` from before M5: `queuedAt` then). A closed session's delivered
+  /// command no ack named is given up 7 days after it.
+  public var since: Date?
   /// The watch's `end` (Encerrar): while it waits, the watch never follows that session again.
   public var isEnd = false
   public init(owner: String, sessionId: String, seq: Int, json: String, queuedAt: Date, isEnd: Bool = false) {
     self.owner = owner; self.sessionId = sessionId; self.seq = seq; self.json = json; self.queuedAt = queuedAt
-    self.isEnd = isEnd
+    self.isEnd = isEnd; self.since = queuedAt
   }
 }
 
@@ -334,7 +338,7 @@ public struct FollowData: Codable, Equatable {
   public func usable(_ l: LinkLive, copyOwner: String?, now: Date, maxAge: TimeInterval) -> Bool {
     guard let owner = copyOwner, owner == l.owner, l.phase != .ended else { return false }
     if let e = book.ended[l.sessionId], FollowData.sent(l) <= e { return false }
-    if outbox.contains(where: { $0.isEnd && $0.sessionId == l.sessionId }) { return false }
+    if outbox.contains(where: { $0.isEnd && !$0.delivered && $0.sessionId == l.sessionId }) { return false }
     let age = now.timeIntervalSince(FollowData.sent(l))
     return age <= maxAge && age >= -maxAge
   }
@@ -405,7 +409,6 @@ public struct FollowData: Codable, Equatable {
       let n = FollowData.begin(l, copy: copy, now: now, book: book)
       current = n
       partSaving = FollowHeldPart(start: oldStart, endedAt: oldEnd, nextStart: n.healthStart)
-      sweepClosed()
       return .switched(saveOld: saveOld, oldStart: oldStart, oldEnd: oldEnd, healthStart: n.healthStart)
     }
     guard waitingSince != nil,
@@ -473,7 +476,6 @@ public struct FollowData: Codable, Equatable {
     }
     book.noteSeq(s.sessionId, s.highestSent, at: s.endTime)
     current = nil
-    sweepClosed()
     let pending = ledStartPending
     ledStartPending = false
     return pending
@@ -907,24 +909,38 @@ public struct FollowData: Codable, Equatable {
     outbox.removeAll { $0.sessionId == sessionId && $0.seq <= seq }
   }
 
-  /// `didFinish userInfoTransfer` for this command string. A closed session's command goes once its transfer
-  /// finished; an open session's stays until a `live` covers it.
+  /// `didFinish userInfoTransfer` for this command string: delivered, which is not stored (M5). It stays until the
+  /// phone's ack names it, or a `live` covers it while its session is open.
   public mutating func transferFinished(json: String, ok: Bool) {
     guard ok, let i = outbox.firstIndex(where: { $0.json == json }) else { return }
     outbox[i].delivered = true
-    sweepClosed()
   }
 
-  /// Drops the delivered commands of closed sessions (also those delivered before the session closed).
-  public mutating func sweepClosed() {
-    let open = current.flatMap { $0.isActive ? $0.sessionId : nil }
-    outbox.removeAll { $0.delivered && $0.sessionId != open }
+  /// The phone's ack (M5): drops exactly the named commands of that account's session, delivered or not. Returns how
+  /// many went.
+  @discardableResult
+  public mutating func confirm(_ a: LinkAck) -> Int {
+    let before = outbox.count
+    let seqs = Set(a.seqs)
+    outbox.removeAll { $0.owner == a.owner && $0.sessionId == a.sessionId && seqs.contains($0.seq) }
+    return before - outbox.count
   }
 
-  /// Commands to queue again: not delivered, not held by WatchConnectivity, queued more than 24 h ago.
+  /// A closed session's delivered command no ack named is given up this long after it was first queued (the phone
+  /// queued it again every day meanwhile).
+  public static let keepUnconfirmed: TimeInterval = 7 * 24 * 3600
+
+  /// Commands to queue again, more than 24 h after they were last queued and not held by WatchConnectivity: those
+  /// not delivered, and a closed session's delivered ones no ack named yet (the phone may have failed to store them;
+  /// it ignores a seq it already handled). A closed session's delivered command is given up after `keepUnconfirmed`.
   public mutating func dueForResend(now: Date, outstanding: Set<String>) -> [String] {
+    let open = current.flatMap { $0.isActive ? $0.sessionId : nil }
+    outbox.removeAll {
+      $0.delivered && $0.sessionId != open && now.timeIntervalSince($0.since ?? $0.queuedAt) >= FollowData.keepUnconfirmed
+    }
     var due: [String] = []
-    for i in outbox.indices where !outbox[i].delivered && !outstanding.contains(outbox[i].json)
+    for i in outbox.indices where (!outbox[i].delivered || outbox[i].sessionId != open)
+      && !outstanding.contains(outbox[i].json)
       && now.timeIntervalSince(outbox[i].queuedAt) >= FollowData.resendAfter {
       outbox[i].queuedAt = now
       due.append(outbox[i].json)

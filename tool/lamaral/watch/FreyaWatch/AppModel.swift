@@ -80,6 +80,7 @@ final class AppModel: ObservableObject {
     wc.onActivated = { [weak self] in self?.activated() }
     wc.onLink = { [weak self] in self?.receiveLink($0) }
     wc.onCommandTransferred = { [weak self] json, ok in self?.commandTransferred(json, ok: ok) }
+    wc.onLinkAck = { [weak self] a in self?.linkAcked(a) }
     wc.onReachability = { [weak self] r in self?.reachabilityChanged(r) }
     wc.activate()
     Task { await recoverWorkout() }
@@ -992,6 +993,14 @@ final class AppModel: ObservableObject {
   private func commandTransferred(_ json: String, ok: Bool) {
     follow.transferFinished(json: json, ok: ok)
     persistFollow()
+  }
+
+  /// The phone stored and handled these queued commands (M5): only now do they leave the outbox.
+  private func linkAcked(_ a: LinkAck) {
+    guard !demo, follow.confirm(a) > 0 else { return }
+    Log.count("wc.acked", a.seqs.count)
+    persistFollow()
+    reportUnsent()
   }
 
   /// The link came back: the uncovered commands go again by message. It dropped: count rest here.

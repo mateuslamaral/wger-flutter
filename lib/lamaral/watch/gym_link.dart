@@ -1271,7 +1271,12 @@ class FreyaGymLink implements WatchLinkGym {
     try {
       final backend = _session?.backend ?? await _ref.read(freyaLinkBackendProvider)();
       if (backend != null) {
-        await drainQueuedWatchCommands(backend.paths, _route);
+        final handled = <WatchLinkCommand>[];
+        await drainQueuedWatchCommands(backend.paths, _route, onDone: handled.add);
+        // Stored here: the watch may let them go (M5). An ack that isn't queued costs a resend a day later.
+        for (final a in watchLinkAcksFor(handled)) {
+          await _channel.transferLinkAck(encodeWatchLinkAck(a));
+        }
         await applyLateEnds();
       }
     } catch (e) {

@@ -156,9 +156,12 @@ written before every send. It holds:
 - They count in the unsent report: `QueueReport.count` and `live`/`idle` `unsent` add them to the queued events. So
   `Desligar relógio` and the logout warning show them.
 - **A closed session's waiting commands** (ended on either device, switched away from, stopped by a wipe): no `live`
-  will ever cover them. Each one is cleared when its queued transfer **finishes** (`didFinish userInfoTransfer` with
-  no error): the phone then holds it on disk and routes it (Revisar for a `log`). A transfer that finished before the
-  session closed counts too. Without this they would sit in the unsent count for good and block `Desligar relógio`.
+  will ever cover them. Each one is cleared when the phone's **ack** (`freya_ack`, PROTOCOL §8) names its seq: the
+  phone sends it once its drain has handled the command (applied, Revisar for a `log`, or already had). A finished
+  transfer (`didFinish userInfoTransfer`) is not enough: WatchConnectivity counts it even when the phone failed to
+  store it (switch review M5). A delivered one no ack named goes again every 24 h (the phone drops a repeat by
+  `seq` and acks it) and is given up 7 days after it was first queued, so it can't sit in the unsent count for
+  good and block `Desligar relógio`.
 - Commands of a session the phone has already closed land in Revisar on the phone (step 3a), under the command's
   `owner` only.
 
