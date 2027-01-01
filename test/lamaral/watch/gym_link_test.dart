@@ -517,7 +517,8 @@ void main() {
       final second = containerWith();
       addTearDown(second.dispose);
       startGym(second);
-      await until(() => sentLinks().isNotEmpty);
+      // A live, not just any link: the restarted link asks the watch's status first
+      await until(() => sentLinks().whereType<WatchLinkLive>().isNotEmpty);
       expect(lastLive().sessionId, id);
     });
   });
@@ -1852,6 +1853,100 @@ void main() {
       expect(c.read(gymStateProvider).isInitialized, isFalse);
       expect(ui, ['leave']);
     });
+
+    test(
+      "the X (gym mode closed) frees the phone: the watch's workout goes on, and opening again follows it again",
+      () async {
+        watchRuns(ownLive());
+        final c = containerWith();
+        addTearDown(c.dispose);
+        startGym(c);
+        await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.watchLeads);
+        await idle();
+        sent.clear();
+        // The X pops gym mode's route; its screen reports leaving.
+        c.read(gymModeVisibleProvider.notifier).set(false);
+        await idle();
+        expect(c.read(watchFollowProvider), isNull);
+        expect(c.read(freyaGymQuietProvider), isFalse);
+        expect(c.read(freyaLinkStateProvider), FreyaLinkState.off);
+        expect(c.read(gymStateProvider).isInitialized, isFalse, reason: 'no workout of its own');
+        expect(
+          sentLinks().whereType<WatchLinkCommand>(),
+          isEmpty,
+          reason: "the watch's workout isn't ended",
+        );
+        expect(ui, isEmpty, reason: 'already closed');
+        // Opened again while that workout runs: asked first, and followed again.
+        startGym(c);
+        await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.watchLeads);
+        expect(c.read(watchFollowProvider)!.live.sessionId, ownSid);
+        // With the watch gone (out of reach, battery dead): closed again, the phone leads a workout of its own.
+        c.read(gymModeVisibleProvider.notifier).set(false);
+        await idle();
+        watchReply = (_) => null;
+        sent.clear();
+        startGym(c);
+        await until(
+          () =>
+              methods().contains('startWatchApp') ||
+              c.read(freyaLinkStateProvider) == FreyaLinkState.alone,
+        );
+        expect(c.read(watchFollowProvider), isNull);
+      },
+    );
+
+    for (final (what, after) in <(String, FreyaLinkAccount)>[
+      ('a logout', (owner: null, optedIn: false, signedOut: true)),
+      ('another account', (owner: '8@3f2a9c1e', optedIn: true, signedOut: false)),
+      ('Desligar relógio', (owner: _owner, optedIn: false, signedOut: false)),
+    ]) {
+      test('$what stops following', () async {
+        watchRuns(ownLive());
+        final c = containerWith();
+        addTearDown(c.dispose);
+        startGym(c);
+        await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.watchLeads);
+        account = after;
+        c.read(freyaWatchStatusProvider.notifier).set(const WatchStatus(loggedIn: true));
+        await idle();
+        expect(c.read(watchFollowProvider), isNull);
+        expect(c.read(freyaLinkStateProvider), FreyaLinkState.off);
+        expect(c.read(freyaGymQuietProvider), isFalse);
+      });
+    }
+
+    test('a wipe stops following', () async {
+      watchRuns(ownLive());
+      final c = containerWith();
+      addTearDown(c.dispose);
+      startGym(c);
+      await until(() => c.read(freyaLinkStateProvider) == FreyaLinkState.watchLeads);
+      await c.read(freyaGymLinkProvider).closeForWipe();
+      expect(c.read(watchFollowProvider), isNull);
+      expect(c.read(freyaLinkStateProvider), FreyaLinkState.off);
+    });
+
+    test(
+      'a set logged on the phone while the watch is asked: the phone leads it, never follows',
+      () async {
+        late ProviderContainer c;
+        watchReply = (m) {
+          if ((jsonDecode(m) as Map)['kind'] != 'status') {
+            return m;
+          }
+          // While the watch answers, a set is logged on the phone.
+          final n = c.read(gymStateProvider.notifier);
+          n.state = n.state.copyWith(progress: {'log:1:1': const PageProgress(done: true)});
+          return ownLive();
+        };
+        c = containerWith();
+        addTearDown(c.dispose);
+        startGym(c);
+        await until(() => methods().contains('startWatchApp'));
+        expect(c.read(watchFollowProvider), isNull);
+      },
+    );
 
     test(
       'busy with its own workout (an older phone flow): asked again until it ends, then alone',

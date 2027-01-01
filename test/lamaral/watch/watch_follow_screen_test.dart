@@ -8,12 +8,27 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+import 'package:wger/features/routines/models/day.dart';
+import 'package:wger/features/routines/models/day_data.dart';
+import 'package:wger/features/routines/models/repetition_unit.dart';
+import 'package:wger/features/routines/models/slot_data.dart';
+import 'package:wger/features/routines/notifications/workout_notification_controller.dart'
+    show gymModeVisibleProvider;
+import 'package:wger/features/routines/providers/gym_state.dart';
+import 'package:wger/features/routines/providers/gym_state_notifier.dart';
+import 'package:wger/lamaral/gym_ui/freya_log_page.dart';
+import 'package:wger/lamaral/gym_ui/freya_rest_page.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 import 'package:wger/lamaral/watch/channel.dart';
+import 'package:wger/lamaral/watch/gym_link.dart';
 import 'package:wger/lamaral/watch/link.dart';
 import 'package:wger/lamaral/watch/watch_follow.dart';
 import 'package:wger/lamaral/watch/watch_follow_screen.dart';
 
+import '../../../test_data/exercises.dart';
+import '../../../test_data/routines.dart';
 import '../../helpers/pump_app.dart';
 import '../gym_ui/freya_a11y.dart';
 
@@ -28,14 +43,18 @@ WatchLinkLive _live({
   bool paused = false,
   WatchLinkPhase phase = WatchLinkPhase.active,
   List<String> done = const ['1:1', '1:2'],
+  String? setKey = '1:3',
+  WatchLinkValues? draft = const WatchLinkValues(reps: 8, weight: 60, rir: 2, weightUnit: 1),
+  int routineId = 1,
+  int dayId = 11,
 }) => WatchLinkLive(
   owner: _owner,
   sessionId: _sid,
-  routineId: 3,
-  dayId: 11,
+  routineId: routineId,
+  dayId: dayId,
   iteration: 1,
-  setKey: '1:3',
-  draft: const WatchLinkValues(reps: 8, weight: 60, rir: 2, weightUnit: 1),
+  setKey: setKey,
+  draft: draft,
   canLog: true,
   rest: rest,
   paused: paused,
@@ -48,19 +67,67 @@ WatchLinkLive _live({
   exercise: 'Supino reto',
 );
 
+/// The phone's own gym mode on the watch's routine day: slot entry 1 with [sets] sets (the plan's total).
+void _phonePlan(
+  ProviderContainer c, {
+  int sets = 4,
+  RepetitionUnit unit = testRepetitionUnit1,
+}) {
+  final exercise = getTestExercises().first;
+  final routine = getTestRoutine()
+    ..dayDataGym = [
+      DayData(
+        iteration: 1,
+        date: DateTime(2024, 11, 1),
+        day: Day(id: 11, routineId: 1, name: 'Push'),
+        slots: [
+          SlotData(
+            isSuperset: false,
+            exerciseIds: [exercise.id],
+            setConfigs: [
+              for (var i = 0; i < sets; i++)
+                makeSetConfig(
+                  exercise: exercise,
+                  repetitions: 8,
+                  weight: 60,
+                  repetitionsUnit: unit,
+                  textRepr: '8x60kg',
+                ),
+            ],
+          ),
+        ],
+      ),
+    ];
+  final n = c.read(gymStateProvider.notifier);
+  n.state = GymModeState(
+    showExercisePages: false,
+    showTimerPages: true,
+    dayId: 11,
+    iteration: 1,
+    routine: routine,
+    isInitialized: true,
+    workoutStart: DateTime.now(),
+  );
+  n.calculatePages();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   const channel = MethodChannel(freyaWatchChannelName);
   late List<Map<String, Object?>> sent;
   late FutureOr<String?> Function(Map<String, Object?> m) reply;
+  late List<String> ui;
 
   /// The watch applies each command (its lastSeq becomes the command's seq), and answers `status` with [_live].
   String? applies(Map<String, Object?> m) =>
       encodeWatchLink(_live(lastSeq: m['kind'] == 'cmd' ? m['seq']! as int : 3));
 
   setUp(() {
+    // Gym mode's clear (the follower closing) forgets its saved progress
+    SharedPreferencesAsyncPlatform.instance = InMemorySharedPreferencesAsync.empty();
     sent = [];
+    ui = [];
     reply = applies;
     messenger.setMockMethodCallHandler(channel, (call) async {
       if (call.method != 'sendLink') {
@@ -82,6 +149,16 @@ void main() {
       if (m['kind'] == 'cmd') m,
   ];
 
+  ProviderContainer container() => ProviderContainer.test(
+    overrides: [
+      freyaLinkUiProvider.overrideWithValue((leaveGymMode: () => ui.add('leave'))),
+      // Signed in as the followed workout's owner: the link keeps following.
+      freyaLinkAccountProvider.overrideWithValue(
+        () => (owner: _owner, optedIn: true, signedOut: false),
+      ),
+    ],
+  );
+
   Future<ProviderContainer> pump(
     WidgetTester tester, {
     WatchLinkLive? live,
@@ -89,22 +166,29 @@ void main() {
     Locale locale = _pt,
     Size size = const Size(390, 844),
     double textScale = 1,
+    void Function(ProviderContainer c)? before,
+    bool route = false,
   }) async {
     tester.platformDispatcher.textScaleFactorTestValue = textScale;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    final c = ProviderContainer.test();
+    final c = container();
+    // Gym mode as the follower finds it: initialized on the watch's routine day (the plan's diamonds)
+    (before ?? _phonePlan)(c);
+    // The follower stands in gym mode's pages: gym mode shows.
+    c.read(gymModeVisibleProvider.notifier).set(true);
     c.read(watchFollowProvider.notifier).begin(live ?? _live(), led: led);
-    await pumpApp(
-      tester,
-      Scaffold(body: freyaWatchFollowOr(const Text('gym pages'))),
-      container: c,
-      locale: locale,
-      size: size,
-    );
+    Widget screen() => Scaffold(body: freyaWatchFollowOr(const Text('gym pages')));
+    if (route) {
+      await pumpRoute(tester, (_) => screen(), container: c, locale: locale, size: size);
+    } else {
+      await pumpApp(tester, screen(), container: c, locale: locale, size: size);
+    }
     // The follower's tickers stop with it.
     addTearDown(() => tester.pumpWidget(const SizedBox()));
     return c;
   }
+
+  Finder logButton() => find.byKey(const ValueKey('watch-follow-log'));
 
   FreyaPrimaryButton primary(WidgetTester tester) =>
       tester.widget<FreyaPrimaryButton>(find.byType(FreyaPrimaryButton));
@@ -114,30 +198,116 @@ void main() {
     expect(find.text('gym pages'), findsOneWidget);
   });
 
-  testWidgets('the set: the watch numbers, steered with − and +, logged as the shown set', (
+  testWidgets('the set: the watch numbers, steered with − and +, logged with the check button', (
     tester,
   ) async {
     final c = await pump(tester);
     expect(find.text('gym pages'), findsNothing);
-    expect(find.text('Supino reto'), findsOneWidget);
-    expect(find.text('Este treino começou no relógio. 2 séries feitas'), findsOneWidget);
+    final name = getTestExercises().first.getTranslation('pt').name;
+    expect(find.text(name), findsOneWidget, reason: "the exercise as the phone's plan names it");
+    expect(
+      find.textContaining('começou no relógio'),
+      findsNothing,
+      reason: 'which set it is, instead',
+    );
     expect(find.text('Treino do relógio'), findsNothing, reason: 'the sign is read, not shown');
     expect(
       find.descendant(of: find.byType(Scrollable), matching: find.byType(FreyaPrimaryButton)),
       findsNothing,
       reason: 'the button stays at the bottom',
     );
-    await tester.tap(find.byTooltip('Mais Reps'));
+    // Gym mode's check: an icon, VoiceOver says "Registrar série"
+    expect(find.text('Registrar série'), findsNothing);
+    expect(primary(tester).icon, Icons.check_rounded);
+    expect(primary(tester).iconOnly, isTrue);
+    expect(primary(tester).label, 'Registrar série');
+    await tester.tap(find.byTooltip('Mais Repetições'));
     await tester.tap(find.byTooltip('Mais Peso (kg)'));
     await tester.pump();
     expect(find.text('9'), findsOneWidget);
     expect(find.text('62,5'), findsOneWidget, reason: 'formatted in the locale');
-    await tester.tap(find.text('Registrar série'));
+    await tester.tap(logButton());
     await tester.pump();
     final log = commands().single;
     expect((log['op'], log['seq'], log['setKey']), ('log', 4, '1:3'));
     expect(log['values'], {'reps': 9, 'weight': 62.5, 'rir': 2, 'weightUnit': 1});
     expect(c.read(watchFollowProvider)!.live.lastSeq, 4);
+  });
+
+  testWidgets('asked at once, not only after the first 3 s', (tester) async {
+    await pump(tester);
+    expect(sent.where((m) => m['kind'] == 'status'), isNotEmpty);
+  });
+
+  testWidgets(
+    'which set: the number from the set key, the diamonds and total from the phone plan',
+    (
+      tester,
+    ) async {
+      await pump(tester, live: _live(), before: _phonePlan);
+      final row = find.byKey(const ValueKey('watch-follow-set-of'));
+      expect(find.descendant(of: row, matching: find.text('3/4')), findsOneWidget);
+      final dots = tester.widgetList<FreyaSetDot>(
+        find.descendant(of: row, matching: find.byType(FreyaSetDot)),
+      );
+      expect(dots.map((d) => (d.done, d.current)).toList(), [
+        (true, false),
+        (true, false),
+        (false, true),
+        (false, false),
+      ]);
+      expect(find.bySemanticsLabel(RegExp('3.*4')), findsWidgets);
+      expect(
+        find.textContaining(RegExp(r'^8\s×\s60\skg$')),
+        findsOneWidget,
+        reason: "the plan's numbers, as on the log page",
+      );
+    },
+  );
+
+  testWidgets('without the phone plan (another day): the number alone', (tester) async {
+    reply = (_) => encodeWatchLink(_live(dayId: 99));
+    await pump(tester, live: _live(dayId: 99), before: _phonePlan);
+    final row = find.byKey(const ValueKey('watch-follow-set-of'));
+    expect(find.text('Supino reto'), findsOneWidget, reason: "the watch's name for it");
+    expect(find.descendant(of: row, matching: find.text('3')), findsOneWidget);
+    expect(find.descendant(of: row, matching: find.byType(FreyaSetDot)), findsNothing);
+  });
+
+  testWidgets('a timed set is named by its unit, not REPS', (tester) async {
+    await pump(
+      tester,
+      live: _live(),
+      before: (c) => _phonePlan(c, unit: testRepetitionUnit2),
+    );
+    expect(find.text('HOURS'), findsOneWidget);
+    expect(find.text('REPS'), findsNothing);
+    expect(find.byTooltip('Mais Hours'), findsOneWidget);
+  });
+
+  testWidgets("the watch's new draft of the same set shows until the phone edits it", (
+    tester,
+  ) async {
+    var draftReps = 10;
+    reply = (m) => encodeWatchLink(
+      _live(
+        lastSeq: m['kind'] == 'cmd' ? m['seq']! as int : 3,
+        draft: WatchLinkValues(reps: draftReps, weight: 60, rir: 2, weightUnit: 1),
+      ),
+    );
+    await pump(tester);
+    await tester.pump(watchFollowAskEvery);
+    await tester.pump();
+    expect(find.text('10'), findsOneWidget, reason: 'edited on the watch');
+    await tester.tap(find.byTooltip('Mais Repetições'));
+    await tester.pump();
+    draftReps = 12;
+    await tester.pump(watchFollowAskEvery);
+    await tester.pump();
+    expect(find.text('11'), findsOneWidget, reason: "the phone's edit stays");
+    await tester.tap(logButton());
+    await tester.pump();
+    expect((commands().single['values']! as Map)['reps'], 11);
   });
 
   testWidgets('an older watch app (no freya_led): shown, said, and no button sends', (
@@ -146,41 +316,56 @@ void main() {
     await pump(tester, led: false, locale: _en);
     expect(find.text('To log from here, update the watch app.'), findsOneWidget);
     expect(primary(tester).onPressed, isNull);
-    await tester.tap(find.byTooltip('More Reps'));
-    await tester.tap(find.text('Save set'));
+    await tester.tap(find.byTooltip('More Repetitions'));
+    await tester.tap(logButton());
     await tester.tap(find.byTooltip('Workout menu'));
     await tester.pump();
     expect(commands(), isEmpty);
     expect(find.text('End workout'), findsNothing, reason: 'no menu');
   });
 
-  testWidgets("the rest: the watch's countdown; Pular and +30 s name that rest", (tester) async {
-    final endsAt = DateTime.now().add(const Duration(seconds: 95)).millisecondsSinceEpoch;
-    reply = (m) => encodeWatchLink(
-      _live(
-        lastSeq: m['kind'] == 'cmd' ? m['seq']! as int : 3,
-        rest: WatchLinkRest(endsAt: endsAt + 30000, total: 120),
-      ),
-    );
-    await pump(
+  testWidgets(
+    "the rest: gym mode's ring from the rest's total, the next set's card; Pular and +30 s",
+    (
       tester,
-      live: _live(rest: WatchLinkRest(endsAt: endsAt, total: 90)),
-    );
-    expect(find.text('Descanso'), findsOneWidget);
-    expect(find.textContaining(RegExp(r'^1:3[0-5]$')), findsOneWidget);
-    expect(find.byType(FreyaPrimaryButton), findsOneWidget);
-    await tester.tap(find.text('+30 s'));
-    await tester.pump();
-    await tester.tap(find.byType(FreyaPrimaryButton));
-    await tester.pump();
-    expect(commands().map((m) => (m['op'], m['rest'])).toList(), [
-      ('addRest', endsAt),
-      ('skipRest', endsAt + 30000),
-    ]);
-  });
+    ) async {
+      final endsAt = DateTime.now().add(const Duration(seconds: 95)).millisecondsSinceEpoch;
+      reply = (m) => encodeWatchLink(
+        _live(
+          lastSeq: m['kind'] == 'cmd' ? m['seq']! as int : 3,
+          rest: WatchLinkRest(endsAt: m['kind'] == 'cmd' ? endsAt + 30000 : endsAt, total: 120),
+        ),
+      );
+      await pump(
+        tester,
+        live: _live(rest: WatchLinkRest(endsAt: endsAt, total: 120)),
+        before: _phonePlan,
+      );
+      expect(find.text('Descanso'), findsOneWidget);
+      final ring = tester.widget<FreyaRestRing>(find.byType(FreyaRestRing));
+      expect(ring.time, matches(RegExp(r'^1:3[0-5]$')));
+      expect(
+        ring.progress,
+        closeTo(1 - 95 / 120, 0.02),
+        reason: 'the ring runs down over the rest.total',
+      );
+      final card = tester.widget<FreyaUpNextCard>(find.byType(FreyaUpNextCard));
+      expect((card.setNumber, card.current), (3, 2));
+      expect(card.setText, matches(RegExp(r'^8\s×\s60\skg$')));
+      expect(card.sets, [true, true, false, false]);
+      await tester.tap(find.text('+30 s'));
+      await tester.pump();
+      await tester.tap(find.byType(FreyaPrimaryButton));
+      await tester.pump();
+      expect(commands().map((m) => (m['op'], m['rest'])).toList(), [
+        ('addRest', endsAt),
+        ('skipRest', endsAt + 30000),
+      ]);
+    },
+  );
 
   testWidgets(
-    'Encerrar treino: asked on the phone, sent with its time; the watch ends it and the follower says so',
+    'Encerrar treino: asked on the phone, sent with its time; the watch ends it and gym mode closes by itself',
     (tester) async {
       reply = (m) => encodeWatchLink(
         _live(
@@ -188,7 +373,7 @@ void main() {
           phase: m['op'] == 'end' ? WatchLinkPhase.ended : WatchLinkPhase.active,
         ),
       );
-      await pump(tester);
+      final c = await pump(tester);
       await tester.tap(find.byTooltip('Menu do treino'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Encerrar treino'));
@@ -207,11 +392,46 @@ void main() {
       final end = commands().single;
       expect(end['op'], 'end');
       expect(end['at'], isA<int>());
-      expect(find.text('Treino encerrado no relógio'), findsOneWidget);
-      expect(find.text('Fechar'), findsOneWidget);
+      expect(c.read(watchFollowProvider), isNull, reason: 'closed by itself');
+      expect(ui, ['leave']);
       expect(find.text('A última série não foi registrada.'), findsNothing);
     },
   );
+
+  testWidgets('after the last set: the button is Encerrar treino, with no second question', (
+    tester,
+  ) async {
+    reply = (m) => encodeWatchLink(
+      _live(
+        lastSeq: m['kind'] == 'cmd' ? m['seq']! as int : 3,
+        setKey: null,
+        phase: m['op'] == 'end' ? WatchLinkPhase.ended : WatchLinkPhase.endPrompt,
+      ),
+    );
+    await pump(tester, live: _live(setKey: null, phase: WatchLinkPhase.endPrompt));
+    expect(find.text('Todas as séries feitas'), findsOneWidget);
+    expect(primary(tester).onPressed, isNotNull);
+    await tester.tap(find.widgetWithText(FreyaPrimaryButton, 'Encerrar treino'));
+    await tester.pumpAndSettle();
+    expect(find.text('Encerrar o treino?'), findsNothing);
+    expect(commands().single['op'], 'end');
+    expect(ui, ['leave']);
+  });
+
+  testWidgets('the watch asks "end?" mid-workout: the phone asks it too, not "all sets done"', (
+    tester,
+  ) async {
+    reply = (m) => encodeWatchLink(
+      _live(lastSeq: m['kind'] == 'cmd' ? m['seq']! as int : 3, phase: WatchLinkPhase.endPrompt),
+    );
+    await pump(tester, live: _live(phase: WatchLinkPhase.endPrompt));
+    expect(find.text('Encerrar o treino?'), findsOneWidget);
+    expect(find.text('Todas as séries feitas'), findsNothing, reason: 'sets are still open');
+    expect(logButton(), findsNothing);
+    await tester.tap(find.widgetWithText(FreyaPrimaryButton, 'Encerrar treino'));
+    await tester.pump();
+    expect(commands().single['op'], 'end');
+  });
 
   testWidgets('Pausar and Retomar from the menu', (tester) async {
     reply = (m) => encodeWatchLink(
@@ -235,11 +455,12 @@ void main() {
   });
 
   testWidgets('no answer: not sent, Tentar de novo sends the same command', (tester) async {
-    reply = (_) => null;
     await pump(tester);
-    await tester.tap(find.text('Registrar série'));
+    reply = (_) => null; // in reach for the first ask, gone for the tap
+    await tester.tap(logButton());
     await tester.pump();
     expect(find.text('Não enviado ao relógio.'), findsOneWidget);
+    expect(find.text('Descartar'), findsNothing, reason: 'a set is never dropped this way');
     expect(primary(tester).onPressed, isNull, reason: 'the typed numbers wait for Tentar de novo');
     reply = applies;
     await tester.tap(find.text('Tentar de novo'));
@@ -249,41 +470,97 @@ void main() {
     expect(find.text('Não enviado ao relógio.'), findsNothing);
   });
 
+  testWidgets('an unsent pause can be dropped: Descartar', (tester) async {
+    final c = await pump(tester);
+    reply = (_) => null; // in reach for the first ask, gone for the tap
+    await tester.tap(find.byTooltip('Menu do treino'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pausar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Não enviado ao relógio.'), findsOneWidget);
+    await tester.tap(find.text('Descartar'));
+    await tester.pump();
+    expect(find.text('Não enviado ao relógio.'), findsNothing);
+    expect(c.read(watchFollowProvider)!.unsent, isNull);
+  });
+
   testWidgets('a refused log says the last set was not logged', (tester) async {
     reply = (m) => encodeWatchLink(_live()); // its lastSeq stays 3: not applied
     await pump(tester, locale: _en);
-    await tester.tap(find.byTooltip('More Reps'));
-    await tester.tap(find.text('Save set'));
+    await tester.tap(find.byTooltip('More Repetitions'));
+    await tester.tap(logButton());
     await tester.pump();
     expect(find.text("The last set wasn't logged."), findsOneWidget);
   });
 
-  testWidgets('its workout ends while the phone holds numbers: the last set was not logged', (
+  testWidgets('its workout ends while the phone holds numbers: closed, and only that is said', (
     tester,
   ) async {
-    await pump(tester);
-    await tester.tap(find.byTooltip('Mais Reps'));
+    final c = await pump(tester, route: true);
+    await tester.tap(find.byTooltip('Mais Repetições'));
     reply = (_) => '{"v":2,"kind":"idle","unsent":0}';
     await tester.pump(watchFollowAskEvery);
     await tester.pump();
-    expect(find.text('Treino encerrado no relógio'), findsOneWidget);
-    expect(find.text('A última série não foi registrada.'), findsOneWidget);
+    await tester.pump();
+    expect(c.read(watchFollowProvider), isNull);
+    expect(ui, ['leave']);
+    expect(
+      find.text('A última série não foi registrada.'),
+      findsOneWidget,
+      reason: 'a toast that stays',
+    );
+    expect(find.text('Treino encerrado no relógio'), findsNothing);
   });
 
-  testWidgets('out of reach: said, buttons off, asking goes on and the follower comes back', (
-    tester,
-  ) async {
-    reply = (_) => null;
-    await pump(tester);
-    await tester.pump(watchFollowAskEvery);
-    await tester.pump();
-    expect(find.text('Relógio fora de alcance. O treino segue nele.'), findsOneWidget);
-    expect(primary(tester).onPressed, isNull);
-    reply = applies;
-    await tester.pump(watchFollowAskEvery);
-    await tester.pump();
-    expect(find.text('Relógio fora de alcance. O treino segue nele.'), findsNothing);
-    expect(primary(tester).onPressed, isNotNull);
+  testWidgets(
+    'out of reach: the sign struck through, said, buttons off; asking goes on and it comes back',
+    (
+      tester,
+    ) async {
+      reply = (_) => null;
+      await pump(tester);
+      await tester.pump(watchFollowAskEvery);
+      await tester.pump();
+      Icon sign() => tester.widget<Icon>(find.byKey(const ValueKey('freya-top-bar-status')));
+      expect(find.text('Relógio fora de alcance. O treino segue nele.'), findsOneWidget);
+      expect(sign().icon, Icons.watch_off_outlined);
+      expect(primary(tester).onPressed, isNull);
+      reply = applies;
+      await tester.pump(watchFollowAskEvery);
+      await tester.pump();
+      expect(find.text('Relógio fora de alcance. O treino segue nele.'), findsNothing);
+      expect(sign().icon, Icons.watch_rounded);
+      expect(primary(tester).onPressed, isNotNull);
+    },
+  );
+
+  group('the X', () {
+    testWidgets('closes gym mode at once; the watch gets nothing', (tester) async {
+      await pump(tester, route: true);
+      await tester.tap(find.byTooltip('Fechar'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(routeLauncherKey), findsOneWidget, reason: 'back below gym mode');
+      expect(commands(), isEmpty, reason: "the watch's workout goes on");
+    });
+
+    testWidgets('with a set the watch never got: asks first', (tester) async {
+      await pump(tester, route: true);
+      reply = (_) => null; // in reach for the first ask, gone for the tap
+      await tester.tap(logButton());
+      await tester.pump();
+      await tester.tap(find.byTooltip('Fechar'));
+      await tester.pumpAndSettle();
+      expect(find.text('A última série não foi registrada.'), findsOneWidget);
+      expect(find.text('Tente de novo, ou feche e registre a série no relógio.'), findsOneWidget);
+      await tester.tap(find.text('Cancelar'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(routeLauncherKey), findsNothing, reason: 'still open');
+      await tester.tap(find.byTooltip('Fechar'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Fechar'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(routeLauncherKey), findsOneWidget);
+    });
   });
 
   for (final locale in [_pt, _en]) {
@@ -298,12 +575,12 @@ void main() {
           ),
         ),
       ),
+      ('after the last set', _live(setKey: null, phase: WatchLinkPhase.endPrompt)),
     ]) {
       testWidgets(
         'small iPhone, 3x text, ${locale.languageCode}: the $name page fits and can be tapped',
-        (
-          tester,
-        ) async {
+        (tester) async {
+          reply = (_) => encodeWatchLink(live);
           await pump(
             tester,
             live: live,
@@ -313,12 +590,13 @@ void main() {
             textScale: 3,
           );
           expect(tester.takeException(), isNull);
-          final countdown = find.descendant(
-            of: find.byType(Scrollable),
-            matching: find.textContaining(RegExp(r'^\d+:\d\d$')),
-          );
           if (name == 'rest') {
-            final box = tester.getSize(countdown);
+            final box = tester.getSize(
+              find.descendant(
+                of: find.byType(FreyaRestRing),
+                matching: find.textContaining(RegExp(r'^\d+:\d\d$')),
+              ),
+            );
             expect(box.width, greaterThan(box.height), reason: 'the countdown stays on one line');
           }
           expect(

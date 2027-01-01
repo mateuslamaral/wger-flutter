@@ -98,6 +98,46 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('FreyaTopBar: at 200 % on a 320 pt iPhone the chip never touches the first button', (
+    t,
+  ) async {
+    t.view.physicalSize = const Size(320, 568);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    t.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    await t.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FreyaTopBar(
+            elapsed: '1:23:45',
+            status: Icons.watch,
+            statusLabel: 'Relógio acompanhando',
+            actions: [
+              FreyaSquareButton(
+                key: const ValueKey('menu'),
+                icon: Icons.more_horiz,
+                tooltip: 'Menu',
+                onPressed: () {},
+              ),
+              FreyaSquareButton(icon: Icons.close, tooltip: 'Fechar', onPressed: () {}),
+            ],
+          ),
+        ),
+      ),
+    );
+    final chip = t.getRect(
+      find
+          .ancestor(
+            of: find.byKey(const ValueKey('freya-top-bar-status')),
+            matching: find.byType(Container),
+          )
+          .first,
+    );
+    final menu = t.getRect(find.byKey(const ValueKey('menu')));
+    expect(menu.left - chip.right, greaterThanOrEqualTo(8));
+  });
+
   testWidgets(
     'FreyaSquareButton without onPressed: disabled for VoiceOver, and a tap does nothing',
     (t) async {

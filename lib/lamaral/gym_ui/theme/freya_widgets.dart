@@ -534,8 +534,9 @@ class FreyaTopBar extends StatelessWidget {
                     ),
             ),
           ),
+          // The chip never touches the first button, however wide large text makes it
           for (var i = 0; i < actions.length; i++) ...[
-            if (i > 0) const SizedBox(width: 8),
+            const SizedBox(width: 8),
             actions[i],
           ],
         ],

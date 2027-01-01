@@ -23,6 +23,7 @@ WatchLinkLive _live({
   WatchLinkPhase phase = WatchLinkPhase.active,
   WatchLinkRest? rest,
   bool canLog = true,
+  int sentAt = 1797500001000,
 }) => WatchLinkLive(
   owner: owner,
   sessionId: sid,
@@ -39,7 +40,7 @@ WatchLinkLive _live({
   lastSeq: lastSeq,
   unsent: 0,
   workoutStart: 1797500000000,
-  sentAt: 1797500001000,
+  sentAt: sentAt,
   exercise: 'Supino reto',
 );
 
@@ -289,6 +290,108 @@ void main() {
         expect(f.notice, WatchFollowNotice.lastSetNotLogged);
       },
     );
+
+    test('an unsent command is settled by any later live whose lastSeq reached it', () async {
+      final c = follower();
+      final n = c.read(watchFollowProvider.notifier);
+      reply = (_) => null;
+      await n.pause(true);
+      expect(c.read(watchFollowProvider)!.unsent?.seq, 4);
+      // The message reached the watch after all: its next status shows it applied.
+      reply = (_) => encodeWatchLink(_live(lastSeq: 4));
+      await n.ask();
+      final f = c.read(watchFollowProvider)!;
+      expect(f.unsent, isNull);
+      expect(f.notice, isNull, reason: 'not "not sent" any more');
+      expect(f.canAct, isTrue);
+      // One below it settles nothing.
+      reply = (_) => null;
+      await n.pause(false);
+      reply = (_) => encodeWatchLink(_live(lastSeq: 4));
+      await n.ask();
+      expect(c.read(watchFollowProvider)!.unsent?.seq, 5);
+    });
+
+    test('an unsent pause, rest or end can be dropped; an unsent log cannot', () async {
+      final c = follower(
+        live: _live(lastSeq: 3, rest: const WatchLinkRest(endsAt: 1797500090000, total: 90)),
+      );
+      final n = c.read(watchFollowProvider.notifier);
+      final shown = encodeWatchLink(
+        _live(lastSeq: 3, rest: const WatchLinkRest(endsAt: 1797500090000, total: 90)),
+      );
+      for (final send in [() => n.pause(true), n.skipRest, n.addRest, n.end]) {
+        reply = (_) => null;
+        await send();
+        expect(c.read(watchFollowProvider)!.unsent, isNotNull);
+        n.drop();
+        final f = c.read(watchFollowProvider)!;
+        expect((f.unsent, f.notice), (null, null));
+        // In reach again (the next ask): the buttons work
+        reply = (_) => shown;
+        await n.ask();
+        expect(c.read(watchFollowProvider)!.canAct, isTrue);
+      }
+      reply = (_) => null;
+      await n.log('101:1', values);
+      n.drop();
+      expect(c.read(watchFollowProvider)!.unsent?.op, WatchLinkOp.log);
+    });
+
+    test(
+      'a log never applied counts as not logged at the end, typed on the phone or not',
+      () async {
+        // Unsent, the numbers untouched (the watch's draft): the workout then ends without it.
+        var c = follower();
+        var n = c.read(watchFollowProvider.notifier);
+        reply = (_) => null;
+        await n.log('101:1', values);
+        reply = (_) => encodeWatchLink(const WatchLinkIdle());
+        await n.ask();
+        expect(c.read(watchFollowProvider)!.notice, WatchFollowNotice.lastSetNotLogged);
+        // In flight when the watch ends: an ended live below its seq.
+        c = follower();
+        n = c.read(watchFollowProvider.notifier);
+        reply = (_) => encodeWatchLink(_live(lastSeq: 3, phase: WatchLinkPhase.ended));
+        await n.log('101:1', values);
+        expect(c.read(watchFollowProvider)!.notice, WatchFollowNotice.lastSetNotLogged);
+        // Applied late (unsent, then an ended live that reached it): logged, nothing said.
+        c = follower();
+        n = c.read(watchFollowProvider.notifier);
+        reply = (_) => null;
+        await n.log('101:1', values);
+        reply = (_) => encodeWatchLink(_live(lastSeq: 4, phase: WatchLinkPhase.ended));
+        await n.ask();
+        expect(c.read(watchFollowProvider)!.ended, isTrue);
+        expect(c.read(watchFollowProvider)!.notice, isNull);
+      },
+    );
+
+    test('a live older than the one shown is not shown (a late reply)', () async {
+      final c = follower(live: _live(lastSeq: 3, sentAt: 1797500005000));
+      final n = c.read(watchFollowProvider.notifier);
+      reply = (_) => encodeWatchLink(
+        _live(
+          lastSeq: 3,
+          sentAt: 1797500002000,
+          rest: const WatchLinkRest(endsAt: 1797500090000, total: 90),
+        ),
+      );
+      await n.ask();
+      final f = c.read(watchFollowProvider)!;
+      expect(f.live.sentAt, 1797500005000);
+      expect(f.live.rest, isNull);
+      expect(f.reachable, isTrue, reason: 'it answered');
+      reply = (_) => encodeWatchLink(
+        _live(
+          lastSeq: 3,
+          sentAt: 1797500009000,
+          rest: const WatchLinkRest(endsAt: 1797500090000, total: 90),
+        ),
+      );
+      await n.ask();
+      expect(c.read(watchFollowProvider)!.live.rest, isNotNull);
+    });
 
     test('ended without numbers held: closes and says nothing more', () async {
       final c = follower();

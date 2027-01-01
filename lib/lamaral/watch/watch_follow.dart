@@ -140,6 +140,10 @@ class WatchFollowNotifier extends Notifier<WatchFollow?> {
   /// set wasn't logged.
   bool _holding = false;
 
+  /// The phone's `log` in flight or unsent, until a `live` shows the watch applied it (its `lastSeq` reached it) or
+  /// refused it. An end before that says the last set wasn't logged, typed on the phone or not.
+  WatchLinkCommand? _log;
+
   FreyaWatchChannel get _channel => ref.read(freyaWatchChannelProvider);
 
   @override
@@ -149,6 +153,7 @@ class WatchFollowNotifier extends Notifier<WatchFollow?> {
   void begin(WatchLinkLive live, {required bool led}) {
     _lastSent = null;
     _holding = false;
+    _log = null;
     state = WatchFollow(live: live, led: led);
   }
 
@@ -169,10 +174,11 @@ class WatchFollowNotifier extends Notifier<WatchFollow?> {
     }
     final m = reply == null ? null : parseWatchLink(reply).message;
     if (m is WatchLinkLive && m.sessionId == now.live.sessionId && m.owner == now.live.owner) {
+      final settled = _settleByLive(now, m);
       if (m.phase == WatchLinkPhase.ended) {
-        return _end(now, m);
+        return _end(settled, m);
       }
-      state = now.copyWith(live: m, reachable: true);
+      state = settled.copyWith(live: _newer(settled.live, m), reachable: true);
     } else if (m is WatchLinkIdle || m is WatchLinkLive) {
       _end(now, null); // gone: its workout ended (or another one runs)
     } else {
@@ -225,6 +231,41 @@ class WatchFollowNotifier extends Notifier<WatchFollow?> {
     await _settle(c);
   }
 
+  /// Drops an unsent pause, rest or end ("Não enviado ao relógio"): the buttons work again. An unsent `log` is not
+  /// dropped this way (Tentar de novo, or close and log it on the watch). Sent by message only, the dropped command
+  /// may still reach the watch; a later `live` then shows it.
+  void drop() {
+    final f = state;
+    final c = f?.unsent;
+    if (f == null || c == null || f.sending || c.op == WatchLinkOp.log) {
+      return;
+    }
+    state = f.copyWith(unsent: () => null, notice: () => null);
+  }
+
+  /// [m] of the same workout settles what the phone sent: an unsent command its `lastSeq` reached was applied after
+  /// all (no retry, no notice), and so was a `log` in flight.
+  WatchFollow _settleByLive(WatchFollow f, WatchLinkLive m) {
+    final log = _log;
+    if (log != null && m.lastSeq >= log.seq!) {
+      _log = null;
+      _holding = false;
+    }
+    final unsent = f.unsent;
+    if (unsent == null || m.lastSeq < unsent.seq!) {
+      return f;
+    }
+    return f.copyWith(
+      reachable: true,
+      unsent: () => null,
+      notice: () => f.notice == WatchFollowNotice.notSent ? null : f.notice,
+    );
+  }
+
+  /// The `live` to show: [m], unless the watch sent it before the one shown (a late reply).
+  static WatchLinkLive _newer(WatchLinkLive shown, WatchLinkLive m) =>
+      m.sentAt < shown.sentAt ? shown : m;
+
   Future<void> _restCommand({required bool skip}) {
     final rest = state?.live.rest;
     if (rest == null) {
@@ -254,6 +295,9 @@ class WatchFollowNotifier extends Notifier<WatchFollow?> {
     }
     final c = build(nextWatchSeq(f.live, lastSent: _lastSent), f.live);
     _lastSent = c.seq;
+    if (c.op == WatchLinkOp.log) {
+      _log = c;
+    }
     state = f.copyWith(sending: true, notice: () => null);
     await _settle(c);
   }
@@ -268,21 +312,25 @@ class WatchFollowNotifier extends Notifier<WatchFollow?> {
     switch (settleWatchCommand(c, reply)) {
       case WatchSettle.applied:
         final live = m! as WatchLinkLive;
-        if (c.op == WatchLinkOp.log) {
-          _holding = false;
-        }
+        final settled = _settleByLive(f, live);
         if (live.phase == WatchLinkPhase.ended) {
-          return _end(f.copyWith(sending: false, unsent: () => null), live);
+          return _end(settled.copyWith(sending: false, unsent: () => null), live);
         }
-        state = f.copyWith(live: live, reachable: true, sending: false, unsent: () => null);
+        state = settled.copyWith(
+          live: _newer(f.live, live),
+          reachable: true,
+          sending: false,
+          unsent: () => null,
+        );
       case WatchSettle.refused:
         final live = m! as WatchLinkLive;
         final notLogged = c.op == WatchLinkOp.log;
         if (notLogged) {
           _holding = false; // not sent again
+          _log = null;
         }
         state = f.copyWith(
-          live: live,
+          live: _newer(f.live, live),
           reachable: true,
           sending: false,
           unsent: () => null,
@@ -301,8 +349,11 @@ class WatchFollowNotifier extends Notifier<WatchFollow?> {
   }
 
   void _end(WatchFollow f, WatchLinkLive? last) {
-    final notLogged = _holding;
+    // Typed and not logged, or a log the watch never applied (in flight, unsent), edited or not: the last `live`
+    // settled it first (_settleByLive) when its lastSeq reached it.
+    final notLogged = _holding || _log != null;
     _holding = false;
+    _log = null;
     state = f.copyWith(
       live: last,
       ended: true,

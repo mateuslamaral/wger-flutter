@@ -28,10 +28,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:wger/core/formatting/formatting.dart';
+import 'package:wger/features/routines/providers/gym_state_notifier.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
+import 'package:wger/lamaral/gym_ui/freya_gym.dart';
+import 'package:wger/lamaral/gym_ui/freya_log_page.dart';
+import 'package:wger/lamaral/gym_ui/freya_rest_page.dart';
 import 'package:wger/lamaral/gym_ui/strings.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
+import 'package:wger/lamaral/gym_ui/toast.dart';
 import 'package:wger/lamaral/watch/gym_link.dart';
 import 'package:wger/lamaral/watch/link.dart';
 import 'package:wger/lamaral/watch/strings.dart';
@@ -63,13 +68,19 @@ class WatchFollowScreen extends ConsumerStatefulWidget {
   ConsumerState<WatchFollowScreen> createState() => _WatchFollowScreenState();
 }
 
+/// What the phone's own plan knows about the watch's set (same routine and day): its exercise, the set's keys of
+/// the same slot entry (the diamonds, in order), its planned numbers and its repetition unit (a timed set).
+typedef _PlanSet = ({String? name, List<String> keys, String? target, String? repUnit});
+
 class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with WidgetsBindingObserver {
   Timer? _ask;
   Timer? _tick;
   bool _front = true;
 
-  /// The set the numbers below were seeded for (its key), and the numbers as the phone shows them.
+  /// The set the numbers below were seeded for (its key), the numbers as the phone shows them, and whether they were
+  /// edited here: until then a new draft of the same set from the watch replaces them.
   String? _seededFor;
+  bool _edited = false;
   WatchLinkValues _values = const WatchLinkValues(reps: null, weight: null, rir: null);
 
   WatchFollowNotifier get _follow => ref.read(watchFollowProvider.notifier);
@@ -78,6 +89,12 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // Asked at once, then every 3 s while in front (§2.7).
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        unawaited(_follow.ask());
+      }
+    });
     _ask = Timer.periodic(watchFollowAskEvery, (_) {
       if (_front) {
         unawaited(_follow.ask());
@@ -88,6 +105,23 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
         setState(() {}); // the elapsed time and the rest's countdown
       }
     });
+    // The watch's workout ended: gym mode closes by itself, as with the live link; only a set that wasn't logged
+    // is said (a toast that stays after gym mode leaves).
+    ref.listenManual(watchFollowProvider, (prev, next) {
+      if (next != null && next.ended && !(prev?.ended ?? false)) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _closeEnded(next));
+      }
+    }, fireImmediately: true);
+  }
+
+  void _closeEnded(WatchFollow f) {
+    if (!mounted) {
+      return;
+    }
+    if (f.notice == WatchFollowNotice.lastSetNotLogged) {
+      showFreyaToast(context, watchLeadsLastSetNotLogged(FreyaTexts.of(context).pt), worked: false);
+    }
+    ref.read(freyaGymLinkProvider).closeWatchFollow();
   }
 
   @override
@@ -106,19 +140,56 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
     super.dispose();
   }
 
-  /// The watch's draft for a set new on screen; the phone's own numbers stay while the same set shows.
+  /// The watch's draft for the set on screen, until the phone edits it; a new set starts from its draft again.
   void _seed(WatchLinkLive live) {
-    if (_seededFor == live.setKey) {
+    if (_seededFor != live.setKey) {
+      _seededFor = live.setKey;
+      _edited = false;
+      _values = live.draft ?? const WatchLinkValues(reps: null, weight: null, rir: null);
+      _follow.holding(false);
       return;
     }
-    _seededFor = live.setKey;
-    _values = live.draft ?? const WatchLinkValues(reps: null, weight: null, rir: null);
-    _follow.holding(false);
+    final draft = live.draft;
+    if (!_edited && draft != null) {
+      _values = draft;
+    }
   }
 
   void _edit(WatchLinkValues v) {
-    setState(() => _values = v);
+    setState(() {
+      _values = v;
+      _edited = true;
+    });
     _follow.holding(true);
+  }
+
+  /// The X: gym mode closes and the phone is free again (gym_link); the watch's workout goes on. A set the watch
+  /// never got is said first.
+  Future<void> _close(WatchFollow f) async {
+    if (f.unsent?.op == WatchLinkOp.log) {
+      final pt = FreyaTexts.of(context).pt;
+      final t = FreyaTexts.of(context);
+      final sure = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(watchLeadsLastSetNotLogged(pt)),
+          content: Text(watchLeadsCloseUnsent(pt)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: Text(watchLeadsCancel(pt)),
+            ),
+            TextButton(onPressed: () => Navigator.of(ctx).pop(true), child: Text(t.close)),
+          ],
+        ),
+      );
+      if (!mounted || !(sure ?? false)) {
+        return;
+      }
+    }
+    if (mounted) {
+      Navigator.of(context).pop();
+    }
   }
 
   Future<void> _menu(WatchFollow f) async {
@@ -167,9 +238,40 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
     }
   }
 
+  /// The phone's plan for the watch's set [setKey], when gym mode holds the same routine's day.
+  _PlanSet? _planSet(WatchLinkLive live, String setKey) {
+    final s = ref.read(gymStateProvider);
+    if (!s.isInitialized || s.routine.id != live.routineId || s.dayId != live.dayId) {
+      return null;
+    }
+    final entry = setKey.split(':').first;
+    final keys = freyaLinkPlan(s).keys.where((k) => k.split(':').first == entry).toList()
+      ..sort((a, b) => _setNumber(a).compareTo(_setNumber(b)));
+    final pageKey = watchLinkPageKey(setKey);
+    final data = pageKey == null ? null : s.getSlotPageByKey(pageKey)?.setConfigData;
+    final lang = Localizations.localeOf(context).languageCode;
+    return (
+      name: data?.exercise.getTranslation(lang).name,
+      keys: keys,
+      target: data == null
+          ? null
+          : freyaSetText(
+                  context,
+                  data.repetitions,
+                  data.weight,
+                  data.weightUnit?.name,
+                  repUnit: freyaRepUnit(data.repetitionsUnit),
+                ) ??
+                data.textRepr,
+      repUnit: data == null ? null : freyaRepUnit(data.repetitionsUnit),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final f = ref.watch(watchFollowProvider);
+    // The phone's plan for the diamonds; its day is set only once gym mode is initialized.
+    ref.watch(gymStateProvider.select((s) => s.isInitialized ? s.dayId : null));
     if (f == null) {
       return const SizedBox.shrink();
     }
@@ -185,54 +287,41 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
     final bar = FreyaTopBar(
       elapsed: _clock(shown),
       elapsedLabel: t.elapsed(shown.inMinutes),
-      status: Icons.watch_rounded,
-      statusColor: c.accentBright,
-      statusLabel: watchLeadsSign(pt),
+      // Out of reach: struck through, as gym mode's sign when the watch isn't with the workout.
+      status: f.reachable ? Icons.watch_rounded : Icons.watch_off_outlined,
+      statusColor: f.reachable ? c.accentBright : c.secondaryLabel,
+      statusLabel: f.reachable ? watchLeadsSign(pt) : watchLeadsOutOfReach(pt),
       actions: [
-        if (!f.ended)
-          FreyaSquareButton(
-            icon: Icons.more_horiz_rounded,
-            tooltip: t.menu,
-            onPressed: f.canAct ? () => _menu(f) : null,
-          ),
+        FreyaSquareButton(
+          icon: Icons.more_horiz_rounded,
+          tooltip: t.menu,
+          onPressed: f.canAct ? () => _menu(f) : null,
+        ),
         FreyaSquareButton(
           icon: Icons.close_rounded,
           tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: () => _close(f),
         ),
       ],
     );
-
-    if (f.ended) {
-      return _page(
-        c,
-        key: 'ended',
-        bar: bar,
-        title: watchLeadsEnded(pt),
-        children: [
-          if (f.notice == WatchFollowNotice.lastSetNotLogged)
-            _Banner(text: watchLeadsLastSetNotLogged(pt), icon: Icons.error_outline_rounded),
-          _Hint(watchLeadsEndedHint(pt)),
-        ],
-        button: FreyaPrimaryButton(
-          onPressed: () => ref.read(freyaGymLinkProvider).closeWatchFollow(),
-          label: t.close,
-        ),
-      );
-    }
 
     _seed(live);
     final rest = live.rest;
     final restLeft = rest == null
         ? null
         : DateTime.fromMillisecondsSinceEpoch(rest.endsAt, isUtc: true).difference(now);
+    final unsent = f.unsent;
     final banners = [
       if (!f.led) _Banner(text: watchLeadsReadOnly(pt), icon: Icons.system_update_rounded),
       if (f.notice == WatchFollowNotice.notSent)
         _Banner(
           text: watchLeadsNotSent(pt),
           icon: Icons.sync_problem_rounded,
-          action: f.sending ? null : (label: t.tryAgain, onPressed: _follow.retry),
+          actions: [
+            if (!f.sending && unsent != null && unsent.op != WatchLinkOp.log)
+              (label: watchLeadsDrop(pt), onPressed: _follow.drop),
+            if (!f.sending) (label: t.tryAgain, onPressed: _follow.retry),
+          ],
         )
       else if (!f.reachable)
         _Banner(text: watchLeadsOutOfReach(pt), icon: Icons.watch_off_outlined),
@@ -241,8 +330,18 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
       if (live.paused) _Banner(text: watchLeadsPaused(pt), icon: Icons.pause_rounded),
     ];
 
-    if (restLeft != null && !restLeft.isNegative) {
+    final setKey = live.setKey;
+    final plan = setKey == null ? null : _planSet(live, setKey);
+
+    if (rest != null && restLeft != null && !restLeft.isNegative) {
       final i18n = AppLocalizations.of(context);
+      final left = restLeft.inSeconds;
+      final progress = rest.total <= 0 ? 0.0 : (1 - left / rest.total).clamp(0.0, 1.0);
+      final textScale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.5);
+      final screen = MediaQuery.sizeOf(context);
+      final size = _bigText(context)
+          ? math.min(screen.width - 120, screen.height * 0.3)
+          : math.min(300.0 * (1 + (textScale - 1) * 0.35), screen.width - 56);
       return _page(
         c,
         key: 'rest',
@@ -250,23 +349,25 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
         title: t.rest,
         children: [
           ...banners,
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 24),
-            child: Semantics(
-              label: t.restLeft(_clock(restLeft)),
-              excludeSemantics: true,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  _clock(restLeft),
-                  maxLines: 1,
-                  softWrap: false,
-                  style: freyaNumberStyle(72, color: c.label),
-                ),
-              ),
+          const SizedBox(height: 12),
+          Center(
+            child: FreyaRestRing(
+              size: size,
+              progress: progress,
+              over: false,
+              time: _clock(Duration(seconds: left)),
+              label: t.restLeft(_clock(Duration(seconds: left))),
             ),
           ),
-          if (live.exercise != null) _Hint(live.exercise!),
+          const SizedBox(height: 20),
+          if (setKey != null)
+            FreyaUpNextCard(
+              name: plan?.name ?? live.exercise ?? t.workout,
+              setNumber: _setNumber(setKey),
+              sets: [for (final k in plan?.keys ?? const <String>[]) live.done.contains(k)],
+              current: plan?.keys.indexOf(setKey) ?? -1,
+              setText: plan?.target,
+            ),
         ],
         button: Row(
           children: [
@@ -291,59 +392,113 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
       );
     }
 
-    final setKey = live.setKey;
+    // After the last set, or the watch asking "end?": the one thing left is to end it, at once (no second
+    // question). Only after the last set are all sets done; mid-workout it is the watch's question.
+    if (setKey == null || live.phase == WatchLinkPhase.endPrompt) {
+      return _page(
+        c,
+        key: 'all-done',
+        bar: bar,
+        title: setKey == null ? watchLeadsAllDone(pt) : watchLeadsEndTitle(pt),
+        children: banners,
+        button: FreyaPrimaryButton(
+          key: const ValueKey('watch-follow-end'),
+          onPressed: f.canAct ? _follow.end : null,
+          label: watchLeadsEnd(pt),
+        ),
+      );
+    }
+
     final lb = _values.weightUnit == 2;
     final number = NumberFormat.decimalPattern(formatLocale(context).toString());
+    final n = _setNumber(setKey);
+    final keys = plan?.keys ?? const <String>[];
+    final i18n = AppLocalizations.of(context);
+    final repUnit = plan?.repUnit;
     return _page(
       c,
       key: 'set',
       bar: bar,
-      title: live.exercise ?? t.workout,
+      title: plan?.name ?? live.exercise ?? t.workout,
       children: [
+        // Which set it is, as gym mode's log page: the diamonds and "3/4" (the total from the phone's plan).
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 20,
+            runSpacing: 8,
+            children: [
+              Semantics(
+                label: keys.isEmpty ? '$n' : i18n.workoutNotificationSetOf(n, keys.length),
+                excludeSemantics: true,
+                child: Row(
+                  key: const ValueKey('watch-follow-set-of'),
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 8,
+                  children: [
+                    if (keys.length <= 6)
+                      for (final k in keys)
+                        FreyaSetDot(done: live.done.contains(k), current: k == setKey),
+                    Text(
+                      keys.isEmpty ? '$n' : '$n/${keys.length}',
+                      style: freyaNumberStyle(17, color: c.secondaryLabel, weight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+              ),
+              if (plan?.target case final target?)
+                Text(
+                  target,
+                  semanticsLabel: t.plannedSet(target),
+                  style: freyaNumberStyle(17, color: c.label, weight: FontWeight.w600),
+                ),
+            ],
+          ),
+        ),
         ...banners,
-        _Hint('${watchLeadsHint(pt)} ${watchLeadsSetsDone(pt, live.done.length)}'),
-        if (setKey != null) ...[
-          _pair(
-            _Stepper(
-              label: FreyaTexts.repsShort,
-              short: FreyaTexts.repsShort,
-              value: _values.reps == null ? '–' : number.format(_values.reps),
-              enabled: f.canAct,
-              onMinus: () => _edit(_with(reps: math.max(0, (_values.reps ?? 0) - 1))),
-              onPlus: () => _edit(_with(reps: (_values.reps ?? 0) + 1)),
-            ),
-            _Stepper(
-              label: '${t.weight} (${lb ? FreyaTexts.lb : FreyaTexts.kg})',
-              short: lb ? FreyaTexts.lb : FreyaTexts.kg,
-              value: _values.weight == null ? '–' : number.format(_values.weight),
-              enabled: f.canAct,
-              onMinus: () =>
-                  _edit(_with(weight: math.max(0, (_values.weight ?? 0) - (lb ? 5 : 2.5)))),
-              onPlus: () => _edit(_with(weight: (_values.weight ?? 0) + (lb ? 5 : 2.5))),
-            ),
-          ),
-          const SizedBox(height: 12),
+        _pair(
           _Stepper(
-            label: FreyaTexts.rir,
-            short: FreyaTexts.rir,
-            value: _values.rir == null ? '–' : number.format(_values.rir),
+            label: repUnit ?? i18n.repetitions,
+            short: repUnit ?? FreyaTexts.repsShort,
+            value: _values.reps == null ? '–' : number.format(_values.reps),
             enabled: f.canAct,
-            onMinus: () => _edit(_with(rir: math.max(0, (_values.rir ?? 0) - 1))),
-            onPlus: () => _edit(_with(rir: (_values.rir ?? -1) + 1)),
+            onMinus: () => _edit(_with(reps: math.max(0, (_values.reps ?? 0) - 1))),
+            onPlus: () => _edit(_with(reps: (_values.reps ?? 0) + 1)),
           ),
-        ],
+          _Stepper(
+            label: '${t.weight} (${lb ? FreyaTexts.lb : FreyaTexts.kg})',
+            short: lb ? FreyaTexts.lb : FreyaTexts.kg,
+            value: _values.weight == null ? '–' : number.format(_values.weight),
+            enabled: f.canAct,
+            onMinus: () =>
+                _edit(_with(weight: math.max(0, (_values.weight ?? 0) - (lb ? 5 : 2.5)))),
+            onPlus: () => _edit(_with(weight: (_values.weight ?? 0) + (lb ? 5 : 2.5))),
+          ),
+        ),
+        const SizedBox(height: 12),
+        _Stepper(
+          label: FreyaTexts.rir,
+          short: FreyaTexts.rir,
+          value: _values.rir == null ? '–' : number.format(_values.rir),
+          enabled: f.canAct,
+          onMinus: () => _edit(_with(rir: math.max(0, (_values.rir ?? 0) - 1))),
+          onPlus: () => _edit(_with(rir: (_values.rir ?? -1) + 1)),
+        ),
       ],
+      // Gym mode's check button; VoiceOver reads "Registrar série".
       button: FreyaPrimaryButton(
-        onPressed: setKey != null && f.canAct && live.canLog
-            ? () => _follow.log(setKey, _values)
-            : null,
+        key: const ValueKey('watch-follow-log'),
+        onPressed: f.canAct && live.canLog ? () => _follow.log(setKey, _values) : null,
+        icon: Icons.check_rounded,
+        iconOnly: true,
         label: t.saveSet,
       ),
     );
   }
 
   /// Side by side as on the log page; one above the other with large text.
-  Widget _pair(Widget a, Widget b) => MediaQuery.textScalerOf(context).scale(17) > 17 * 1.35
+  Widget _pair(Widget a, Widget b) => _bigText(context)
       ? Column(children: [a, const SizedBox(height: 12), b])
       : Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -371,7 +526,7 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
     required List<Widget> children,
     required Widget button,
   }) {
-    final bigText = MediaQuery.textScalerOf(context).scale(17) > 17 * 1.35;
+    final bigText = _bigText(context);
     final pinned = Padding(padding: const EdgeInsets.fromLTRB(20, 8, 20, 16), child: button);
     return ColoredBox(
       key: ValueKey('watch-follow-$key'),
@@ -389,7 +544,7 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Padding(
-                      padding: const EdgeInsets.only(top: 12, bottom: 8),
+                      padding: const EdgeInsets.only(top: 12, bottom: 12),
                       child: Semantics(
                         header: true,
                         child: Text(
@@ -415,6 +570,11 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
   }
 }
 
+bool _bigText(BuildContext context) => MediaQuery.textScalerOf(context).scale(17) > 17 * 1.35;
+
+/// The set's number in its key (`<slotEntryId>:<n>`, counted from 1 like gym mode's).
+int _setNumber(String setKey) => int.tryParse(setKey.split(':').last) ?? 1;
+
 /// "1:05", "12:30", "1:02:03".
 String _clock(Duration d) {
   final s = d.inSeconds;
@@ -424,29 +584,12 @@ String _clock(Duration d) {
       : '${s ~/ 60}:${two.format(s % 60)}';
 }
 
-class _Hint extends StatelessWidget {
-  const _Hint(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 6),
-    child: Text(
-      text,
-      style: Theme.of(
-        context,
-      ).textTheme.bodyLarge?.copyWith(color: FreyaColors.of(context).secondaryLabel),
-    ),
-  );
-}
-
 class _Banner extends StatelessWidget {
-  const _Banner({required this.text, required this.icon, this.action});
+  const _Banner({required this.text, required this.icon, this.actions = const []});
 
   final String text;
   final IconData icon;
-  final ({String label, VoidCallback onPressed})? action;
+  final List<({String label, VoidCallback onPressed})> actions;
 
   @override
   Widget build(BuildContext context) {
@@ -467,12 +610,15 @@ class _Banner extends StatelessWidget {
                   Expanded(child: Text(text, style: Theme.of(context).textTheme.bodyLarge)),
                 ],
               ),
-              if (action != null)
+              if (actions.isNotEmpty)
                 Align(
                   alignment: AlignmentDirectional.centerEnd,
-                  child: TextButton(
-                    onPressed: action!.onPressed,
-                    child: FreyaLinkLabel(action!.label),
+                  child: Wrap(
+                    alignment: WrapAlignment.end,
+                    children: [
+                      for (final a in actions)
+                        TextButton(onPressed: a.onPressed, child: FreyaLinkLabel(a.label)),
+                    ],
                   ),
                 ),
             ],

@@ -657,6 +657,7 @@ class FreyaGymLink implements WatchLinkGym {
   /// The confirmed logout's wipe (WatchSync, before it deletes the account's link data): the session closes without
   /// keeping anything for Revisar, and the watch's copy goes.
   Future<void> closeForWipe() async {
+    closeWatchFollow(); // following the watch's own workout: it stops too (step 5)
     final session = _session;
     if (session != null) {
       _detach(session);
@@ -716,6 +717,11 @@ class FreyaGymLink implements WatchLinkGym {
     final was = _account;
     _account = now;
     final signedOut = _ref.read(freyaLinkAccountProvider)().signedOut;
+    // Following another account's workout (a logout, another login): the phone stops following (step 5).
+    if (_ref.read(watchFollowProvider) case final f? when signedOut || f.live.owner != now) {
+      // Not while a provider builds (the first read of this link runs start and this)
+      scheduleMicrotask(() => _ref.mounted ? closeWatchFollow() : null);
+    }
     if (!signedOut) {
       _signedOutCleared = false;
     }
@@ -752,7 +758,12 @@ class FreyaGymLink implements WatchLinkGym {
     final session = _session;
     if (session == null) {
       if (_ref.read(watchFollowProvider) != null) {
-        return; // following the watch's own workout: the phone leads nothing (step 5)
+        // Following the watch's own workout: the phone leads nothing (step 5). Gym mode closed (its X, or any way
+        // out): the phone is free again. The watch's workout goes on, and gym mode opened again asks for it first.
+        if (!_ref.read(gymModeVisibleProvider)) {
+          closeWatchFollow();
+        }
+        return;
       }
       if (!_opening && s.isInitialized && _ref.read(gymModeVisibleProvider) && freyaLinkLeads(s)) {
         unawaited(_open());
@@ -862,7 +873,7 @@ class FreyaGymLink implements WatchLinkGym {
     try {
       final backend = await _ref.read(freyaLinkBackendProvider)();
       // Gym mode as it is now (its start may have moved meanwhile): sets restored or logged meanwhile count.
-      final s = _state;
+      var s = _state;
       if (backend == null || backend.owner != _currentAccount()) {
         return;
       }
@@ -872,10 +883,16 @@ class FreyaGymLink implements WatchLinkGym {
       }
       // Step 5, status first (§2.7): the watch's own workout, asked before the phone publishes an id of its own.
       final watchLive = await _watchWorkout(s, backend);
-      if (watchLive != null) {
-        if (!_ref.mounted || !_state.isInitialized || !_ref.read(gymModeVisibleProvider)) {
-          return;
-        }
+      if (!_ref.mounted) {
+        return;
+      }
+      // Gym mode as it is after the ask: it may have moved on, or logged a set (then the phone leads).
+      s = _state;
+      if (!s.isInitialized || !_ref.read(gymModeVisibleProvider)) {
+        retry = true;
+        return;
+      }
+      if (watchLive != null && !s.progress.values.any((p) => p.done)) {
         final led = await _channel.watchLed();
         if (!_ref.mounted) {
           return;
@@ -1019,7 +1036,9 @@ class FreyaGymLink implements WatchLinkGym {
     _ref.read(watchFollowProvider.notifier).stop();
     _setStatus(FreyaLinkState.off);
     final shown = _ref.read(gymModeVisibleProvider);
-    _gym.clear();
+    if (_state.isInitialized) {
+      _gym.clear();
+    }
     _ref.read(freyaEndEditsProvider.notifier).clear();
     if (shown) {
       _ref.read(freyaLinkUiProvider).leaveGymMode();

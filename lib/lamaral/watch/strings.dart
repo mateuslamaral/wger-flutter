@@ -268,13 +268,6 @@ String watchFollowing(bool pt) => _t(pt, 'Relógio acompanhando', 'Watch followi
 /// The follower's top-bar sign, read after the time.
 String watchLeadsSign(bool pt) => _t(pt, 'Treino do relógio', "The watch's workout");
 
-/// Under the exercise: the phone shows and steers the watch's workout; the sets are the watch's.
-String watchLeadsHint(bool pt) =>
-    _t(pt, 'Este treino começou no relógio.', 'This workout started on the watch.');
-
-String watchLeadsSetsDone(bool pt, int n) =>
-    pt ? (n == 1 ? '1 série feita' : '$n séries feitas') : (n == 1 ? '1 set done' : '$n sets done');
-
 String watchLeadsPaused(bool pt) => _t(pt, 'Pausado no relógio', 'Paused on the watch');
 
 String watchLeadsPause(bool pt) => _t(pt, 'Pausar', 'Pause');
@@ -311,13 +304,17 @@ String watchLeadsNotSent(bool pt) => _t(pt, 'Não enviado ao relógio.', 'Not se
 String watchLeadsLastSetNotLogged(bool pt) =>
     _t(pt, 'A última série não foi registrada.', "The last set wasn't logged.");
 
-String watchLeadsEnded(bool pt) =>
-    _t(pt, 'Treino encerrado no relógio', 'Workout ended on the watch');
+/// After the watch's last set: the follower's one button ends the workout.
+String watchLeadsAllDone(bool pt) => _t(pt, 'Todas as séries feitas', 'All sets done');
 
-String watchLeadsEndedHint(bool pt) => _t(
+/// Drops an unsent pause, rest or end ("Não enviado ao relógio").
+String watchLeadsDrop(bool pt) => _t(pt, 'Descartar', 'Discard');
+
+/// The X while the phone's last set never reached the watch.
+String watchLeadsCloseUnsent(bool pt) => _t(
   pt,
-  'As séries chegam ao iPhone com o próximo envio do relógio.',
-  "The sets reach the iPhone with the watch's next transfer.",
+  'Tente de novo, ou feche e registre a série no relógio.',
+  'Try again, or close and log the set on the watch.',
 );
 
 String watchLeadsMinus(bool pt, String label) => _t(pt, 'Menos $label', 'Less $label');
