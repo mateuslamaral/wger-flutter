@@ -21,10 +21,10 @@ struct FormatTests {
         let got = SetFormat.planned(page(k), u, PT)
         check(got == want, k, "got \(got)")
       }
-      check(SetFormat.target(page("102:1"), PT) == "RIR 2" && SetFormat.target(page("101:1"), PT) == nil, "RIR target")
+      check(SetFormat.target(page("102:1"), PT) == "RiR 2" && SetFormat.target(page("101:1"), PT) == nil, "RiR target, as on the iPhone")
       var p = page("102:1")
       p.rir = 1; p.rirMax = 2
-      check(SetFormat.target(p, PT) == "RIR 1–2", "RIR range")
+      check(SetFormat.target(p, PT) == "RiR 1–2", "RiR range")
       p.rir = nil; p.rirMax = nil; p.rpe = 8.5
       check(SetFormat.target(p, PT) == "RPE 8,5", "RPE decimal comma")
     }
@@ -84,10 +84,10 @@ struct FormatTests {
 
     run("Ajustar fields and Crown bounds/steps") {
       let f = { (k: String) in Crown.fields(page(k), copy.units, plateStep: copy.plateStep).map(\.label) }
-      check(f("102:1") == ["Repetições", "Peso (kg)", "RIR"], "reps × kg + RIR", "\(f("102:1"))")
+      check(f("102:1") == ["REPS", "KG", "RiR"], "reps × kg + RiR, the iPhone's words", "\(f("102:1"))")
       check(f("105:1") == ["Tempo"], "timed, no weight", "\(f("105:1"))")
-      check(f("106:1") == ["Repetições", "Carga extra", "RIR"], "body weight", "\(f("106:1"))")
-      check(f("107:1") == ["Repetições", "Anilhas"], "plates", "\(f("107:1"))")
+      check(f("106:1") == ["REPS", "Carga extra", "RiR"], "body weight", "\(f("106:1"))")
+      check(f("107:1") == ["REPS", "Anilhas"], "plates", "\(f("107:1"))")
       check(f("108:1") == ["Distância", "Velocidade"], "distance + speed", "\(f("108:1"))")
       let reps = Crown.reps, w = Crown.weightField(.kg, plateStep: 2.5), rir = Crown.rir, sec = Crown.seconds
       check(reps.min == 0 && reps.max == 100 && reps.step == 1, "reps 0–100 step 1")
@@ -212,13 +212,13 @@ struct FormatTests {
     }
 
     run("string catalog: every §8 watch string, EN fallback, plural variants") {
-      let plan8 = ["Hoje", "Iniciar treino", "Outro treino", "Treino de hoje", "Dia de descanso", "Escolher outro treino",
-                   "Série %lld de %lld", "%lld concluída(s)", "Registrar", "Ajustar", "Repetições", "Peso (kg)", "Peso (lb)",
-                   "Previsto: %@", "Última: %@", "Próxima: %@", "Descanso", "Descanso acabou", "Próxima série", "Pular",
+      let plan8 = ["Hoje", "Iniciar treino", "Outro treino", "Treino de hoje", "Escolher outro treino",
+                   "Série %lld de %lld", "%lld concluída(s)", "Registrar", "Ajustar", "REPS", "KG", "LB",
+                   "Meta %@", "Última: %@", "Próxima: %@", "Descanso", "Descanso acabou", "Próxima série", "Pular",
                    "Pular exercício", "+30 s", "Anterior", "Próximo", "Até a falha", "Máx. repetições", "Tempo",
-                   "peso corporal", "Carga extra", "Anilhas", "Distância", "Velocidade", "RIR %@", "Aquecimento",
+                   "peso corporal", "Carga extra", "Anilhas", "Distância", "Velocidade", "RiR %@", "Aquecimento",
                    "Superset · %lld de %lld", "Encerrar", "Pausar", "Retomar", "Bloquear", "Encerrar treino",
-                   "Encerrar agora?", "Voltar ao treino", "Não salvar",
+                   "Encerrar o treino?", "Voltar", "Começar", "Não salvar",
                    "As séries registradas são mantidas.", "%lld de %lld séries", "Em andamento", "Treino retomado",
                    "%lld séries ainda não sincronizadas", "%lld séries para revisar no iPhone", "Sincronizado %@",
                    "rotina de %@", "Abra a Freya no iPhone para começar", "Entre na Freya no iPhone",
@@ -233,6 +233,22 @@ struct FormatTests {
       check(PT.t("Série %lld de %lld", 2, 4) == "Série 2 de 4" && EN.t("Série %lld de %lld", 2, 4) == "Set 2 of 4", "Série")
       check(PT.t("Superset · %lld de %lld", 1, 2) == "Superset · 1 de 2", "superset tag")
       check(PT.raw("Descanso acabou", count: nil) == "Descanso acabou", "rest alert text fixed")
+    }
+
+    run("one look on iPhone and Watch (design review 2027-01-01): margin, count, marks") {
+      check(WatchLook.margin(screenWidth: 187) == 8 && WatchLook.margin(screenWidth: 162) == 8, "8 pt on 40–42 mm")
+      check(WatchLook.margin(screenWidth: 198) == 8, "8 pt on 45 mm (198 pt)")
+      check(WatchLook.margin(screenWidth: 205) == 12 && WatchLook.margin(screenWidth: 208) == 12, "12 pt on Ultra and 46 mm")
+      check(WatchLook.count(2, of: 3) == "2/3" && WatchLook.count(6, of: 8) == "6/8", "2/3, as on the iPhone")
+      let five: [DotState] = [.done, .done, .current, .todo, .todo]
+      check(WatchLook.marks(five) == five, "up to 5 sets: a mark per set")
+      let eight: [DotState] = [.done, .done, .done, .done, .done, .current, .todo, .todo]
+      check(WatchLook.marks(eight) == [.current], "more than 5: one crimson mark, the count says the rest")
+      check(WatchLook.marks([]) == [], "warm-up: none")
+      for gone in ["Encerrar agora?", "Voltar ao treino", "Previsto: %@", "RIR %@", "Repetições", "Peso (kg)"] {
+        check(!Set(PT.keys).contains(gone), "old word \(gone) gone from the catalog")
+      }
+      check(EN.t("RiR %@", "2") == "RiR 2" && EN.t("Encerrar o treino?") == "End the workout?", "EN words")
     }
 
     run("rest page elapsed: total minutes, never an hour field (keeps the 40 mm clock visible next to ⋯)") {

@@ -604,7 +604,7 @@ public struct FollowData: Codable, Equatable {
     FollowStop(stopWatch: true, tellPhone: true, keepCommands: true, endedAt: now, json: nil)
   }
 
-  /// "Encerrar agora?" is asked only while sets are left: in the followed day, or the phone's set on screen when it
+  /// "Encerrar o treino?" is asked only while sets are left: in the followed day, or the phone's set on screen when it
   /// isn't done (an exercise added on the phone has no page here).
   public var encerrarAsks: Bool {
     guard let s = current else { return false }
@@ -1063,7 +1063,7 @@ enum FollowView {
     } else {
       v.rest = nil
     }
-    // "Encerrar agora?" stays until it is answered; its set count follows the new `done`.
+    // "Encerrar o treino?" stays until it is answered; its set count follows the new `done`.
     v.phase = old.phase == .endPrompt ? .endPrompt : .active
     v.hold = nil
     v.recovered = false

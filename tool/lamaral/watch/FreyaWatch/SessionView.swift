@@ -114,6 +114,7 @@ struct ControlsPage: View {
             .freyaButton(.destructive)
         }
       }
+      .freyaMargins()
     }
   }
 }
@@ -126,7 +127,8 @@ struct SetDots: View {
     HStack(spacing: 3) {
       ForEach(dots.indices, id: \.self) { i in
         switch dots[i] {
-        case .done: Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.done).font(.footnote)
+        // Diamonds as on the iPhone (E): small green done, larger crimson now, outline to do.
+        case .done: Image(systemName: "diamond.fill").foregroundStyle(Theme.done).font(.footnote)
         case .current: Image(systemName: "diamond.fill").foregroundStyle(Theme.crimsonText).font(.body)
         case .todo: Image(systemName: "diamond").foregroundStyle(Theme.secondary).font(.footnote)
         }
@@ -149,7 +151,7 @@ struct Tag: View {
   }
 }
 
-/// `Série 2 de 4` with the shape dots as ONE accessibility element (`Série 2 de 4, 1 concluída`).
+/// `2/4` with the set marks as ONE accessibility element (`Série 2 de 4, 1 concluída`); more than 5 sets: one mark (E).
 struct SetCounter: View {
   @EnvironmentObject private var m: AppModel
   let s: SessionState
@@ -160,8 +162,8 @@ struct SetCounter: View {
       let done = dots.filter { $0 == .done }.count
       let label = m.L.t("Série %lld de %lld", pos.n, pos.of)
       HStack(spacing: 6) {
-        SetDots(dots: dots)
-        Text(label).font(.body)
+        SetDots(dots: WatchLook.marks(dots))
+        Text(WatchLook.count(pos.n, of: pos.of)).font(.body)
       }
       .accessibilityElement(children: .ignore)
       .accessibilityLabel("\(label), \(m.L.t("%lld concluída(s)", done))")
@@ -231,7 +233,7 @@ struct SetPageView: View {
               Text(m.L.t("Depois: %@", next.exerciseName)).font(.footnote).foregroundStyle(Theme.secondary)
             }
             if !isPlan {
-              Text(m.L.t("Previsto: %@", SetFormat.planned(p, s.units, m.L)))
+              Text(m.L.t("Meta %@", SetFormat.planned(p, s.units, m.L)))
                 .font(.footnote)
                 .foregroundStyle(Theme.secondary)
             }
@@ -239,10 +241,10 @@ struct SetPageView: View {
           // Follow mode hides Registrar while the phone shows no set (FOLLOW-PLAN: no set key, no log button).
           if m.canLog { VStack(spacing: Theme.stackSpacing) {
             if timed && !dim {
-              Button { m.select(index); m.startHold() } label: { Label(m.L.t("Iniciar"), systemImage: "timer") }
+              Button { m.select(index); m.startHold() } label: { IconLabel(systemImage: "play.fill", spoken: m.L.t("Começar")) }
                 .freyaButton()
             } else {
-              Button { m.select(index); m.log(draft) } label: { Label(m.L.t("Registrar"), systemImage: "checkmark") }
+              Button { m.select(index); m.log(draft) } label: { IconLabel(systemImage: "checkmark", spoken: m.L.t("Registrar")) }
                 .freyaButton(dim ? .secondary : .primary)
                 .opacity(dim ? Theme.dimOpacity : 1)
             }
@@ -255,7 +257,9 @@ struct SetPageView: View {
             Text(m.L.t("Treino no iPhone")).font(.footnote).foregroundStyle(Theme.secondary).padding(.top, 4)
           }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
+      .freyaMargins()
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
           Button { menu = true } label: { Image(systemName: "ellipsis").foregroundStyle(.white) }
@@ -265,9 +269,9 @@ struct SetPageView: View {
       }
       .confirmationDialog(p.exerciseName, isPresented: $menu) {
         Button(m.L.t("Pular exercício"), role: .destructive) { m.select(index); m.skipExercise() }
-        // Design review fix 0: ending early without scrolling up to Controles; opens `Encerrar agora?`.
+        // Design review fix 0: ending early without scrolling up to Controles; opens `Encerrar o treino?`.
         Button(m.L.t("Encerrar treino")) { m.askEnd() }
-        Button(m.L.t("Cancelar"), role: .cancel) {}
+        Button(m.L.t("Voltar"), role: .cancel) {}
       }
       .navigationDestination(isPresented: Binding(get: { m.adjustingIndex == index },
                                                   set: { if !$0 { m.adjustingIndex = nil } })) {
@@ -305,7 +309,7 @@ struct RestView: View {
     if let s = m.shown {
       let next = s.pages[rest.nextIndex]
       let pos = SessionEngine.position(s, rest.nextIndex)
-      let setLine = pos.map { m.L.t("série %lld de %lld", $0.n, $0.of) } ?? m.L.t("aquecimento")
+      let setLine = pos.map { WatchLook.count($0.n, of: $0.of) } ?? m.L.t("aquecimento")
       TimelineView(.periodic(from: m.now, by: 1)) { ctx in
         let now = m.demo ? m.now : ctx.date
         let remaining = max(0, rest.endsAt.timeIntervalSince(now))
@@ -325,13 +329,13 @@ struct RestView: View {
                 .frame(maxWidth: 159)
                 .accessibilityLabel(m.L.t("A seguir: %@", next.exerciseName))
               buttons(over: over, pos: pos)
-                .padding(.horizontal, 10)
             }
           }
           .frame(maxWidth: .infinity)
           // Up into the empty part of the band below the clock, so the buttons need no scrolling.
           .padding(.top, -10)
         }
+        .freyaMargins()
         // §4.4.1: the elapsed time sits at the top left in the system band, so the ring and buttons keep their room.
         // Total minutes (`63:00`), redrawn by this view's 1 s tick: with ⋯ at the right, an hour field would push the
         // system clock out of the band on 40 mm.
@@ -359,7 +363,7 @@ struct RestView: View {
       // Outside the 1 s TimelineView, so the dialog isn't rebuilt every tick.
       .confirmationDialog(next.exerciseName, isPresented: $menu) {
         Button(m.L.t("Encerrar treino")) { m.askEnd() }
-        Button(m.L.t("Cancelar"), role: .cancel) {}
+        Button(m.L.t("Voltar"), role: .cancel) {}
       }
     }
   }
@@ -419,6 +423,12 @@ struct RestView: View {
     .accessibilityLabel(title)
   }
 
+  /// `série 2 de 3` for VoiceOver where the ring shows `2/3`.
+  private var setSpoken: String? {
+    guard let s = m.shown else { return nil }
+    return SessionEngine.position(s, rest.nextIndex).map { m.L.t("série %lld de %lld", $0.n, $0.of) }
+  }
+
   private func inner(over: Bool, remaining: TimeInterval, now: Date, label: Bool, set: String?) -> some View {
     VStack(spacing: 0) {
       if label {
@@ -446,6 +456,7 @@ struct RestView: View {
           .font(.system(size: setSize, weight: .semibold))
           .foregroundStyle(dim ? Theme.aodText : Theme.secondaryText)
           .lineLimit(1)
+          .accessibilityLabel(setSpoken ?? set)
       }
     }
     .fixedSize()
@@ -454,23 +465,22 @@ struct RestView: View {
   @ViewBuilder
   private func buttons(over: Bool, pos: (n: Int, of: Int)?) -> some View {
     if over {
-      Button { m.skipRest() } label: {
-        Label(pos.map { m.L.t("Começar série %lld", $0.n) } ?? m.L.t("Começar série"), systemImage: "play.fill")
-      }
-      .buttonStyle(RestButtonStyle(kind: .go))
+      Button { m.skipRest() } label: { IconLabel(systemImage: "play.fill", spoken: m.L.t("Começar")) }
+        .buttonStyle(RestButtonStyle(kind: .go))
     } else {
       HStack(spacing: 6) {
         Button { m.addRest() } label: { Text(m.L.t("+30 s")) }
           .buttonStyle(RestButtonStyle(kind: .secondary))
           .frame(width: 53)
-        Button { m.skipRest() } label: { Label(m.L.t("Pular"), systemImage: "forward.end.fill") }
+        Button { m.skipRest() } label: { IconLabel(systemImage: "forward.fill", spoken: m.L.t("Pular")) }
           .buttonStyle(RestButtonStyle(kind: .primary))
       }
     }
   }
 }
 
-/// The rest screens' 36 pt buttons (§4.4.1): radius 11, 16 pt bold; `go` = green with dark text (sketch 05).
+/// The rest screens' 36 pt buttons (§4.4.1): the iPhone's shape and colors (design review A), 16 pt bold; no glow and
+/// no taller button here, or a long name would push them off a 42 mm screen. `go` = green with dark text.
 struct RestButtonStyle: ButtonStyle {
   var kind: FreyaButtonKind
 
@@ -480,17 +490,11 @@ struct RestButtonStyle: ButtonStyle {
       .lineLimit(1)
       .minimumScaleFactor(0.8)
       .labelStyle(.titleAndIcon)
-      .foregroundStyle(kind == .go ? Theme.goText : .white)
+      .foregroundStyle(FreyaButtonBackground.foreground(kind, dim: false))
       .frame(maxWidth: .infinity, minHeight: 36)
-      .background {
-        RoundedRectangle(cornerRadius: 11)
-          .fill(kind == .go ? Theme.done : (kind == .primary ? Theme.crimson : Theme.fill))
-      }
-      .overlay {
-        if kind == .secondary { RoundedRectangle(cornerRadius: 11).strokeBorder(Theme.outline, lineWidth: 1) }
-      }
+      .background { FreyaButtonBackground(kind: kind, dim: false, glow: false) }
       .opacity(configuration.isPressed ? 0.7 : 1)
-      .contentShape(RoundedRectangle(cornerRadius: 11))
+      .contentShape(RoundedRectangle(cornerRadius: Theme.buttonRadius, style: .continuous))
   }
 }
 
@@ -524,12 +528,13 @@ struct HoldView: View {
         if let target {
           Text(m.L.t("de %@", SessionHeader.clock(target))).font(.footnote).foregroundStyle(Theme.secondary)
         }
-        Button { m.finishHold() } label: { Label(m.L.t("Parar"), systemImage: "stop.fill") }
+        Button { m.finishHold() } label: { IconLabel(systemImage: "stop.fill", spoken: m.L.t("Parar")) }
           .freyaButton()
           .padding(.top, 4)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       }
+      .freyaMargins()
       .task(id: hold.start) {
         guard let target, !m.demo else { return }
         let wait = hold.start.addingTimeInterval(target).timeIntervalSinceNow

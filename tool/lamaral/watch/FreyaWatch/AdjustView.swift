@@ -22,18 +22,22 @@ struct AdjustView: View {
       if dim {
         VStack(alignment: .leading, spacing: 4) {
           SessionHeaderRow(s: s, elapsed: false)
-          if let pos { Text(m.L.t("Série %lld de %lld", pos.n, pos.of)).font(.body) }
+          if let pos {
+            Text(WatchLook.count(pos.n, of: pos.of)).font(.body)
+              .accessibilityLabel(m.L.t("Série %lld de %lld", pos.n, pos.of))
+          }
           SessionHeader.elapsedText(m, s)
             .font(.system(size: 40, weight: .bold, design: .rounded))
             .foregroundStyle(.white.opacity(Theme.dimOpacity))
           Text(m.L.t("Tempo de treino")).font(.footnote).foregroundStyle(Theme.secondary.opacity(Theme.dimOpacity))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Theme.margin)
         .navigationTitle(m.L.t("Ajustar"))
       } else {
       ScrollView {
         VStack(alignment: .leading, spacing: 6) {
-          Text([p.exerciseName, pos.map { m.L.t("Série %lld de %lld", $0.n, $0.of) }].compactMap { $0 }.joined(separator: " · "))
+          Text([p.exerciseName, pos.map { WatchLook.count($0.n, of: $0.of) }].compactMap { $0 }.joined(separator: " · "))
             .font(.footnote)
             .foregroundStyle(Theme.secondary)
             .lineLimit(1)
@@ -46,7 +50,7 @@ struct AdjustView: View {
                                     isContinuous: false, isHapticFeedbackEnabled: true)
               .onTapGesture { focus = f.kind }
           }
-          Text(m.L.t("Previsto: %@", SetFormat.planned(p, s.units, m.L)))
+          Text(m.L.t("Meta %@", SetFormat.planned(p, s.units, m.L)))
             .font(.footnote)
             .foregroundStyle(Theme.secondary)
             .frame(maxWidth: .infinity)
@@ -56,12 +60,13 @@ struct AdjustView: View {
             m.adjustingIndex = nil
             dismiss()
           } label: {
-            Label(m.L.t("Registrar"), systemImage: "checkmark")
+            IconLabel(systemImage: "checkmark", spoken: m.L.t("Registrar"))
           }
           .freyaButton()
           .padding(.top, 2)
         }
       }
+      .freyaMargins()
       .navigationTitle(m.L.t("Ajustar"))
       .onAppear {
         guard !loaded else { return }

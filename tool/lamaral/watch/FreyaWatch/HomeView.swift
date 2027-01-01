@@ -79,7 +79,7 @@ struct DayView: View {
         Button {
           m.start(dayId: day.dayId)
         } label: {
-          Label(m.L.t("Iniciar treino"), systemImage: "play.fill")
+          IconLabel(systemImage: "play.fill", spoken: m.L.t("Começar"))
         }
         .freyaButton()
         .padding(.top, 4)
@@ -91,7 +91,9 @@ struct DayView: View {
             .frame(maxWidth: .infinity)
         }
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
+    .freyaMargins()
     .navigationTitle(title)
     .toolbar {
       if showOther {
@@ -99,7 +101,7 @@ struct DayView: View {
           NavigationLink {
             DayListView()
           } label: {
-            Image(systemName: "list.bullet.rectangle").foregroundStyle(.white)
+            Image(systemName: "arrow.left.arrow.right").foregroundStyle(.white)
           }
           .tint(Theme.fill)
           .accessibilityLabel(m.L.t("Outro treino"))
@@ -161,7 +163,7 @@ struct RestDayView: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 6) {
-        Text(m.L.t("Dia de descanso")).font(.title3.bold())
+        Label(m.L.t("Descanso"), systemImage: "moon.fill").font(.title3.bold())
         if let next, let name = next.dayName {
           let wd = Home.weekday(day: next.date, m.L).map { " · \($0)" } ?? ""
           Text(m.L.t("Próximo: %@", name + wd))
@@ -175,7 +177,7 @@ struct RestDayView: View {
         NavigationLink {
           DayListView()
         } label: {
-          Label(m.L.t("Outro treino"), systemImage: "list.bullet.rectangle")
+          Label(m.L.t("Outro treino"), systemImage: "arrow.left.arrow.right")
         }
         .freyaButton(.secondary)
         .padding(.top, 12)
@@ -187,7 +189,9 @@ struct RestDayView: View {
             .frame(maxWidth: .infinity)
         }
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
+    .freyaMargins()
     .navigationTitle(m.L.t("Hoje"))
   }
 }
@@ -219,6 +223,7 @@ struct MessageView: View {
       }
       .frame(maxWidth: .infinity)
     }
+    .freyaMargins()
     .navigationTitle("Freya")
   }
 }

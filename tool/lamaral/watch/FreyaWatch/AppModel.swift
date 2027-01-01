@@ -283,7 +283,7 @@ final class AppModel: ObservableObject {
   func lock() { if !demo { WKInterfaceDevice.current().enableWaterLock() } }
   func askEnd() {
     if isFollowShown {
-      // "Encerrar agora?" only while sets are left; with none left Encerrar ends at once.
+      // "Encerrar o treino?" only while sets are left; with none left Encerrar ends at once.
       guard follow.encerrarAsks else { return followEncerrar() }
       return mutateFollowView { SessionEngine.askEnd(&$0) }
     }
@@ -294,7 +294,7 @@ final class AppModel: ObservableObject {
     mutate { SessionEngine.resume(&$0) }
   }
 
-  /// `Encerrar` in `Encerrar agora?`.
+  /// `Encerrar` in `Encerrar o treino?`.
   func endWorkout() {
     if isFollowShown { return followEncerrar() }
     guard var s = session, s.phase != .ended else { return }

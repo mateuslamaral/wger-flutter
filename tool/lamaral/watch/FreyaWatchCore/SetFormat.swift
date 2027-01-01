@@ -139,9 +139,9 @@ public enum SetFormat {
     return line(repsLo: v.reps, repsHi: nil, wLo: v.weight, wHi: nil, u, planned: false, L)
   }
 
-  /// `RIR 2`, `RIR 1–2`, `RPE 8` or nil (no target → nothing).
+  /// `RiR 2`, `RiR 1–2`, `RPE 8` or nil (no target → nothing). "RiR" as on the iPhone (design review 2027-01-01, F).
   public static func target(_ p: Page, _ L: Localizer) -> String? {
-    if let s = range(p.rir, p.rirMax, L) { return L.t("RIR %@", s) }
+    if let s = range(p.rir, p.rirMax, L) { return L.t("RiR %@", s) }
     if let rpe = p.rpe { return L.t("RPE %@", L.num(rpe)) }
     return nil
   }
@@ -212,10 +212,10 @@ public struct FieldSpec: Equatable {
 }
 
 public enum Crown {
-  public static let reps = FieldSpec(kind: .reps, label: "Repetições", min: 0, max: 100, step: 1)
+  public static let reps = FieldSpec(kind: .reps, label: "REPS", min: 0, max: 100, step: 1)
   public static let seconds = FieldSpec(kind: .reps, label: "Tempo", min: 0, max: 3600, step: 5)
   public static let minutes = FieldSpec(kind: .reps, label: "Tempo", min: 0, max: 60, step: 0.5)
-  public static let rir = FieldSpec(kind: .rir, label: "RIR", min: 0, max: 5, step: 0.5)
+  public static let rir = FieldSpec(kind: .rir, label: "RiR", min: 0, max: 5, step: 0.5)
 
   public static func repsField(_ k: RepsKind) -> FieldSpec {
     switch k {
@@ -230,9 +230,9 @@ public enum Crown {
   public static func weightField(_ k: WeightKind, plateStep: Double) -> FieldSpec {
     let step = plateStep > 0 ? plateStep : 2.5
     switch k {
-    case .kg: return FieldSpec(kind: .weight, label: "Peso (kg)", min: 0, max: 500, step: step)
+    case .kg: return FieldSpec(kind: .weight, label: "KG", min: 0, max: 500, step: step)
     // The copy's plateStep is the kg plate setting; lb steps by a 2 × 2,5 lb plate pair.
-    case .lb: return FieldSpec(kind: .weight, label: "Peso (lb)", min: 0, max: 500, step: 5)
+    case .lb: return FieldSpec(kind: .weight, label: "LB", min: 0, max: 500, step: 5)
     case .bodyweight: return FieldSpec(kind: .weight, label: "Carga extra", min: 0, max: 500, step: step)
     case .plates: return FieldSpec(kind: .weight, label: "Anilhas", min: 0, max: 50, step: 1)
     case .kmh, .mph: return FieldSpec(kind: .weight, label: "Velocidade", min: 0, max: 50, step: 0.5)
@@ -249,4 +249,18 @@ public enum Crown {
     if p.rir != nil || p.rirMax != nil { out.append(rir) }
     return out
   }
+}
+
+/// One design language on iPhone and Watch (health design/freya/watch-consistency-2027-01-01, items A–F): the parts
+/// of the look that are decisions, not drawing.
+public enum WatchLook {
+  /// One left and right margin for text, cards and buttons (B): 8 pt, 12 pt on the large watches (Ultra 49 mm 205 pt,
+  /// 46 mm 208 pt).
+  public static func margin(screenWidth: Double) -> Double { screenWidth >= 205 ? 12 : 8 }
+
+  /// The set count as on the iPhone (E): `2/3`, not `Série 2 de 3` (VoiceOver keeps the words).
+  public static func count(_ n: Int, of total: Int) -> String { "\(n)/\(total)" }
+
+  /// The set marks (E): one per set; more than 5 sets, only the current one, and the count says the rest.
+  public static func marks(_ dots: [DotState]) -> [DotState] { dots.count > 5 ? dots.filter { $0 == .current } : dots }
 }

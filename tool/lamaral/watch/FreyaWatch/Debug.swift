@@ -230,7 +230,7 @@ struct PreviewScreen: View {
 #Preview("Descanso · pulso abaixado") { PreviewScreen(.aodrest, dim: true) }
 #Preview("Descanso acabou") { PreviewScreen(.restdone) }
 #Preview("Controles") { PreviewScreen(.controls) }
-#Preview("Encerrar agora?") { PreviewScreen(.end) }
+#Preview("Encerrar o treino?") { PreviewScreen(.end) }
 #Preview("Resumo") { PreviewScreen(.summary) }
 #Preview("Por tempo") { PreviewScreen(.hold) }
 #Preview("Peso corporal") { PreviewScreen(.bodyweight) }

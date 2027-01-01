@@ -213,10 +213,10 @@ public enum SessionEngine {
     if let j = nextOpen(s, after: s.index) { s.index = j } else { s.phase = .endPrompt }
   }
 
-  /// Encerrar on the controls page → `Encerrar agora?`.
+  /// Encerrar on the controls page → `Encerrar o treino?`.
   public static func askEnd(_ s: inout SessionState) { if s.phase == .active { s.phase = .endPrompt; s.hold = nil } }
 
-  /// `Voltar ao treino` from `Encerrar agora?`.
+  /// `Voltar` from `Encerrar o treino?`.
   public static func resume(_ s: inout SessionState) { if s.phase == .endPrompt { s.phase = .active } }
 
   // MARK: pause

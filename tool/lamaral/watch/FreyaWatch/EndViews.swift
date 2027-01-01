@@ -1,4 +1,4 @@
-// End flow (plan v5 change #1; board 7, 8): `Encerrar agora?` → summary with `Salvar no Saúde` / `Não salvar`
+// End flow (plan v5 change #1; board 7, 8): `Encerrar o treino?` → summary with `Salvar no Saúde` / `Não salvar`
 // (destructive, confirmed) and the fixed line `As séries registradas são mantidas.` (W-D12). A workout followed from
 // the iPhone shows the summary without the two buttons: ended on either device, it saves by itself.
 import SwiftUI
@@ -8,20 +8,23 @@ struct EndConfirmView: View {
   var body: some View {
     if let s = m.shown {
       let c = SessionEngine.counts(s)
+      // A question: centered (C); "Voltar" first, "Encerrar" last and outlined, it loses something (F).
       ScrollView {
-        VStack(alignment: .leading, spacing: Theme.stackSpacing) {
-          Text(m.L.t("Encerrar agora?")).font(.title3.bold())
+        VStack(spacing: Theme.stackSpacing) {
+          Text(m.L.t("Encerrar o treino?")).font(.title3.bold()).lineLimit(2).minimumScaleFactor(0.8)
           Text(SessionEngine.countText(done: c.done, total: c.total, logged: true, m.L))
             .font(.footnote)
             .foregroundStyle(Theme.secondary)
-          Button { m.endWorkout() } label: { Text(m.L.t("Encerrar")) }
+          Button { m.backToWorkout() } label: { Text(m.L.t("Voltar")) }
             .freyaButton()
             .padding(.top, 4)
-          Button { m.backToWorkout() } label: { Text(m.L.t("Voltar ao treino")) }
-            .freyaButton(.secondary)
+          Button { m.endWorkout() } label: { Text(m.L.t("Encerrar")) }
+            .freyaButton(.destructive)
         }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
       }
-      .navigationTitle(m.L.t("Encerrar"))
+      .freyaMargins()
       .navigationBarBackButtonHidden(true)
     }
   }
@@ -46,7 +49,10 @@ struct SummaryView: View {
             .foregroundStyle(Theme.secondary)
             .fixedSize(horizontal: false, vertical: true)
         }
+        // At the margin, not a narrow block the scroll view centers (B).
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
+      .freyaMargins()
       .navigationTitle(m.L.t("Resumo"))
       .navigationBarBackButtonHidden(true)
     }

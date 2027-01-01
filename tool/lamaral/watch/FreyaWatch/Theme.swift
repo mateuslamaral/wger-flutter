@@ -1,6 +1,7 @@
 // Visual tokens from the approved board (Direction A, v2) and the screens critical review: dark, crimson accent,
 // 19 pt bold button labels, outlined secondary buttons, ≥ 8 pt between stacked buttons, nothing below .footnote.
 import SwiftUI
+import WatchKit
 import os
 
 enum Theme {
@@ -24,12 +25,57 @@ enum Theme {
   static let buttonFont = Font.system(size: 19, weight: .bold)
   static let buttonHeight: CGFloat = 46
   static let stackSpacing: CGFloat = 8
+  // The iPhone's button (design review 2027-01-01, A): crimson gradient, glow only on the main one; secondary dark
+  // with a faint edge; what loses something is outlined in crimson. Radius 18 (the iPhone's 14, rounder for the
+  // Watch's round corners).
+  static let buttonRadius: CGFloat = 18
+  static let primaryTop = Color(red: 229 / 255, green: 30 / 255, blue: 71 / 255)  // #E51E47
+  static let primaryBottom = Color(red: 212 / 255, green: 20 / 255, blue: 60 / 255)  // #D4143C
+  static let secondaryEdge = Color(red: 74 / 255, green: 60 / 255, blue: 64 / 255)  // #4A3C40
+  /// One left and right margin for text, cards and buttons (B).
+  static let margin = CGFloat(WatchLook.margin(screenWidth: Double(WKInterfaceDevice.current().screenBounds.width)))
   /// Always-On: dimmed text keeps ≥ 60 % of the label colour.
   static let dimOpacity = 0.62
 }
 
-/// `go`: the green "Começar série" after a rest (sketch 05).
+/// `go`: the green "Começar" after a rest (sketch 05).
 enum FreyaButtonKind { case primary, secondary, destructive, go }
+
+/// The iPhone's button (A): one shape for every kind; `glow` only on the main one. Always On: black, grey edge.
+struct FreyaButtonBackground: View {
+  let kind: FreyaButtonKind
+  let dim: Bool
+  var glow = true
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: Theme.buttonRadius, style: .continuous)
+    ZStack {
+      if dim {
+        shape.fill(.black)
+        shape.strokeBorder(Theme.outline, lineWidth: 1.5)
+      } else {
+        switch kind {
+        case .primary:
+          shape.fill(LinearGradient(colors: [Theme.primaryTop, Theme.primaryBottom], startPoint: .top, endPoint: .bottom))
+            .shadow(color: glow ? Theme.crimsonText.opacity(0.55) : .clear, radius: 5)
+        case .go:
+          shape.fill(Theme.done).shadow(color: glow ? Theme.done.opacity(0.5) : .clear, radius: 5)
+        case .secondary:
+          shape.fill(Theme.fill)
+          shape.strokeBorder(Theme.secondaryEdge, lineWidth: 1)
+        case .destructive:
+          shape.fill(.black)
+          shape.strokeBorder(Theme.crimsonText, lineWidth: 1.5)
+        }
+      }
+    }
+  }
+
+  static func foreground(_ kind: FreyaButtonKind, dim: Bool) -> Color {
+    if kind == .destructive { return Theme.crimsonText }
+    return kind == .go && !dim ? Theme.goText : .white
+  }
+}
 
 struct FreyaButtonStyle: ButtonStyle {
   var kind: FreyaButtonKind = .primary
@@ -40,21 +86,29 @@ struct FreyaButtonStyle: ButtonStyle {
       .font(Theme.buttonFont)
       .lineLimit(1)
       .minimumScaleFactor(0.8)
-      .foregroundStyle(kind == .destructive ? Theme.crimsonText : (kind == .go && !dim ? .black : .white))
+      .foregroundStyle(FreyaButtonBackground.foreground(kind, dim: dim))
       .frame(maxWidth: .infinity, minHeight: Theme.buttonHeight)
-      .background {
-        Capsule().fill(dim ? .black : (kind == .primary ? Theme.crimson : (kind == .go ? Theme.done : Theme.fill)))
-      }
-      .overlay {
-        if (kind != .primary && kind != .go) || dim { Capsule().strokeBorder(Theme.outline, lineWidth: 1.5) }
-      }
+      .background { FreyaButtonBackground(kind: kind, dim: dim) }
       .opacity(configuration.isPressed ? 0.7 : (dim ? Theme.dimOpacity : 1))
-      .contentShape(Capsule())
+      .contentShape(RoundedRectangle(cornerRadius: Theme.buttonRadius, style: .continuous))
+  }
+}
+
+/// An icon alone where the iPhone has one (D): ✓, ▶▶, ▶, ■. VoiceOver says `spoken`.
+struct IconLabel: View {
+  let systemImage: String
+  let spoken: String
+  var body: some View {
+    Image(systemName: systemImage)
+      .font(.system(size: 22, weight: .bold))
+      .accessibilityLabel(spoken)
   }
 }
 
 extension View {
   func freyaButton(_ kind: FreyaButtonKind = .primary) -> some View { buttonStyle(FreyaButtonStyle(kind: kind)) }
+  /// The one margin (B) on a screen's scroll view.
+  func freyaMargins() -> some View { contentMargins(.horizontal, Theme.margin, for: .scrollContent) }
 }
 
 /// Bundle-backed Localizer for FreyaWatchCore (compiled Localizable.xcstrings, incl. plural variants).
