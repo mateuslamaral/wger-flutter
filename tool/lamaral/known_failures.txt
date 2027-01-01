@@ -145,5 +145,4 @@ test/features/nutrition/screens/nutritional_plans_screen_test.dart::The body wei
 test/features/nutrition/screens/nutritional_plans_screen_test.dart::A weight loss shows as negative in green::expect=Bad state: No element
 test/features/nutrition/screens/nutritional_plans_screen_test.dart::A weight gain shows with a plus in red::expect=Bad state: No element
 test/features/nutrition/screens/nutritional_plans_screen_test.dart::An unchanged weight shows as zero in grey::expect=Bad state: No element
-test/features/nutrition/screens/nutritional_plan_screen_test.dart::Test the widgets on the nutritional plan screen::expect=Found 0 widgets with icon "IconData(U+0E33D)"
 test/features/nutrition/screens/nutritional_plan_screen_test.dart::Logging and meal actions stay enabled when offline::expect=MappedIterable<Element, FloatingActionButton>:[]
