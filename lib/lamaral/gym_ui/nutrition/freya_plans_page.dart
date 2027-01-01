@@ -114,13 +114,19 @@ class _PlanCard extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 6, 12, 14),
       children: [
         FreyaLinkRow(title: plan.getLabel(context), header: true, onTap: open),
-        Wrap(
-          spacing: 18,
-          runSpacing: 6,
-          children: [
-            FreyaPlanDates(plan),
-            FreyaWeightFact(start: plan.startDate, end: plan.endDate),
-          ],
+        // Opens the plan too; for VoiceOver the title is the button
+        GestureDetector(
+          onTap: open,
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          child: Wrap(
+            spacing: 18,
+            runSpacing: 6,
+            children: [
+              FreyaPlanDates(plan),
+              FreyaWeightFact(start: plan.startDate, end: plan.endDate),
+            ],
+          ),
         ),
       ],
     );

@@ -279,11 +279,12 @@ class _FreyaLogMealPageState extends ConsumerState<FreyaLogMealPage> {
             ),
             Row(
               children: [
-                FreyaSquareButton(
-                  icon: Icons.remove_rounded,
-                  tooltip: t.lower(t.portion),
-                  onPressed: () => _set(_percent - _step),
-                ),
+                if (_saved == 0)
+                  FreyaSquareButton(
+                    icon: Icons.remove_rounded,
+                    tooltip: t.lower(t.portion),
+                    onPressed: () => _set(_percent - _step),
+                  ),
                 Expanded(
                   child: Slider.adaptive(
                     min: _min.toDouble(),
@@ -291,14 +292,16 @@ class _FreyaLogMealPageState extends ConsumerState<FreyaLogMealPage> {
                     divisions: (_max - _min) ~/ _step,
                     value: _percent.toDouble(),
                     semanticFormatterCallback: (v) => '${t.portion}: ${v.round()} %',
-                    onChanged: _set,
+                    // Half in the diary: the rest goes in at the same portion
+                    onChanged: _saved > 0 ? null : _set,
                   ),
                 ),
-                FreyaSquareButton(
-                  icon: Icons.add_rounded,
-                  tooltip: t.raise(t.portion),
-                  onPressed: () => _set(_percent + _step),
-                ),
+                if (_saved == 0)
+                  FreyaSquareButton(
+                    icon: Icons.add_rounded,
+                    tooltip: t.raise(t.portion),
+                    onPressed: () => _set(_percent + _step),
+                  ),
               ],
             ),
           ],

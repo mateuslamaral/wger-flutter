@@ -185,7 +185,9 @@ class _FreyaMealCardState extends ConsumerState<FreyaMealCard> {
         ),
         if (planned > 0) ...[
           const SizedBox(height: 10),
-          FreyaGoalBar(value: meal.loggedNutritionalValuesToday.energy / planned),
+          FreyaGoalBar(
+            value: freyaGoalShare(context, meal.loggedNutritionalValuesToday.energy, planned),
+          ),
         ],
         if (_open) ..._inside(context),
       ],

@@ -300,7 +300,7 @@ class _DaysCardState extends State<_DaysCard> {
           if (goal != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 8, right: 28),
-              child: FreyaGoalBar(value: eaten.energy / goal),
+              child: FreyaGoalBar(value: freyaGoalShare(context, eaten.energy, goal)),
             ),
         ],
         if (!_all && days.length > _few)

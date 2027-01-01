@@ -170,6 +170,10 @@ void main() {
     await t.tap(button);
     await t.pumpAndSettle();
     expect(saved, [4]);
+    // The rest goes in at the same portion
+    expect(t.widget<Slider>(find.byType(Slider)).onChanged, isNull);
+    expect(find.byTooltip('Aumentar Porção'), findsNothing);
+    expect(find.byTooltip('Diminuir Porção'), findsNothing);
     full = false;
     await t.pump(const Duration(seconds: 10));
     await t.tap(button);

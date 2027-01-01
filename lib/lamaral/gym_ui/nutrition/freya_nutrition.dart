@@ -172,18 +172,22 @@ class FreyaNutrientRow extends StatelessWidget {
             ),
             if (goal != null) ...[
               const SizedBox(height: 6),
-              // Over only where the numbers say so: 30,2 of 30 reads "30 / 30"
-              FreyaGoalBar(
-                value: value > goal && amount == freyaAmount(context, goal, decimals: decimals)
-                    ? 1
-                    : value / goal,
-              ),
+              FreyaGoalBar(value: freyaGoalShare(context, value, goal, decimals: decimals)),
             ],
           ],
         ),
       ),
     );
   }
+}
+
+/// [value] of [goal], for the bar. Past the goal only where the shown numbers say so: 30,2 of 30 reads "30 / 30", and
+/// the same foods summed in another order may differ in the last digit.
+double freyaGoalShare(BuildContext context, double value, double goal, {int decimals = 0}) {
+  final same =
+      freyaAmount(context, value, decimals: decimals) ==
+      freyaAmount(context, goal, decimals: decimals);
+  return value > goal && same ? 1 : value / goal;
 }
 
 /// How much of a goal: past it, the bar is all full and a gap marks where the goal was.

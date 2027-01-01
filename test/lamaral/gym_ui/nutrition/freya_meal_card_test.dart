@@ -21,11 +21,15 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mockito/mockito.dart';
+import 'package:wger/features/nutrition/models/ingredient.dart';
+import 'package:wger/features/nutrition/models/log.dart';
 import 'package:wger/features/nutrition/models/meal.dart';
+import 'package:wger/features/nutrition/models/meal_item.dart';
 import 'package:wger/features/nutrition/screens/log_meal_screen.dart';
 import 'package:wger/features/nutrition/screens/nutritional_plan_screen.dart';
 import 'package:wger/features/nutrition/widgets/ingredient_dialogs.dart';
 import 'package:wger/lamaral/gym_ui/nutrition/freya_meal_card.dart';
+import 'package:wger/lamaral/gym_ui/nutrition/freya_nutrition.dart';
 
 import '../finders.dart';
 import '../freya_a11y.dart';
@@ -64,6 +68,64 @@ void main() {
     expect(within('Café da manhã', check), findsOneWidget);
     expect(within('Jantar', check), findsNothing);
     expect(within('Fora das refeições', check), findsNothing);
+  });
+
+  testNutri('exactly as planned, summed in another order: the bar is full, not past it', (t) async {
+    final foods = [(pao, 62.0), (ovo, 61.6), (banana, 59.4)];
+    Meal meal(Iterable<(Ingredient, num)> planned, Iterable<(Ingredient, num)> logged) =>
+        nutriMeals().first.copyWith(
+          mealItems: [
+            for (final (food, amount) in planned)
+              MealItem(mealId: cafe, ingredientId: food.id, amount: amount, ingredient: food),
+          ],
+          diaryEntries: [
+            for (final (food, amount) in logged)
+              LogItem(
+                id: 'log-${food.id}',
+                planId: planId,
+                mealId: cafe,
+                ingredientId: food.id,
+                amount: amount,
+                datetime: nutriNow,
+                ingredient: food,
+              ),
+          ],
+        );
+    // The order whose sum comes out larger in its last digit
+    final [a, b, c] = foods;
+    final orders = [
+      [a, b, c],
+      [a, c, b],
+      [b, a, c],
+      [b, c, a],
+      [c, a, b],
+      [c, b, a],
+    ];
+    final over =
+        [
+          for (final x in orders)
+            for (final y in orders) meal(x, y),
+        ].firstWhere(
+          (m) => m.loggedNutritionalValuesToday.energy > m.plannedNutritionalValues.energy,
+        );
+    // Without goals of its own the plan's are what it plans: the same sum for the day, and for each nutrient
+    await pumpNutri(
+      t,
+      NutritionalPlanScreen.routeName,
+      arguments: planId,
+      height: 4000,
+      overrides: (n) => nutriOverrides(
+        n,
+        plans: [nutriPlan(goals: false)],
+        meals: [over.copyWith(diaryEntries: [])],
+        logs: over.diaryEntries,
+      ),
+    );
+    expect(within('Café da manhã', find.byType(FreyaGoalBar)), findsOneWidget);
+    final bars = t.widgetList<FreyaGoalBar>(find.byType(FreyaGoalBar));
+    // The meal, the day in the diary, and the day's nutrients
+    expect(bars.length, greaterThan(3));
+    expect(bars.map((b) => b.value), everyElement(lessThanOrEqualTo(1)));
   });
 
   testNutri('"+" logs the meal and comes back to the plan', (t) async {

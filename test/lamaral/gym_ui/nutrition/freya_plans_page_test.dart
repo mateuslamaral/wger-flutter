@@ -43,6 +43,13 @@ void main() {
     expect(n.pushed.last, (name: NutritionalPlanScreen.routeName, arguments: planId));
   });
 
+  testNutri('the line with its dates opens the plan too', (t) async {
+    final n = await pumpNutri(t, _route);
+    await t.tap(find.text('1 set – 30 nov'));
+    await t.pumpAndSettle();
+    expect(n.pushed.last, (name: NutritionalPlanScreen.routeName, arguments: nutriOldPlan.id));
+  });
+
   testNutri('a plan without a name is called a plan', (t) async {
     await pumpNutri(
       t,
