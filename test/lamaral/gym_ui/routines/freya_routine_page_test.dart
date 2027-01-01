@@ -69,7 +69,7 @@ void main() {
     expect(spoken('14 séries'), findsOneWidget);
     expect(find.text('hoje'), findsOneWidget);
     expect(find.text('amanhã'), findsOneWidget);
-    expect(spoken('sexta-feira'), findsOneWidget);
+    expect(spoken('quinta-feira'), findsOneWidget);
     // Yesterday's has no day to come
     expect(find.textContaining('seg'), findsNothing);
   });
@@ -281,6 +281,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Editar rotina'), findsNothing);
     expect(find.text('Registros de treinos'), findsOneWidget);
+    expect(find.text('Excluir rotina'), findsOneWidget);
   });
 
   testPage('deleting asks first, then leaves the page', (t) async {
@@ -389,7 +390,7 @@ void main() {
       for (final k in ['name', 'description', 'start-date', 'end-date']) field(k),
     ];
     for (final (i, f) in fields.skip(1).indexed) {
-      expect(f.top - fields[i].bottom, greaterThanOrEqualTo(12));
+      expect(f.top - fields[i].bottom, greaterThanOrEqualTo(8));
     }
   });
 

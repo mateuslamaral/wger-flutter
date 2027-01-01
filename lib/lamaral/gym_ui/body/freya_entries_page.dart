@@ -154,6 +154,7 @@ class FreyaEntriesPage extends ConsumerWidget {
             showConfirmDeleteDialog(
               context,
               itemName: category.displayName(context),
+              warning: t.entriesGoToo,
               onConfirm: () => ref.read(measurementProvider.notifier).deleteCategory(category.id!),
               onDeleted: () => Navigator.of(context).pop(),
             ),

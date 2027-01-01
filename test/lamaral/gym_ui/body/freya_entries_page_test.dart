@@ -21,6 +21,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mockito/mockito.dart';
+import 'package:wger/features/account/models/user_profile.dart';
+import 'package:wger/features/account/providers/user_profile_repository.dart';
 import 'package:wger/features/measurements/models/measurement_category.dart';
 import 'package:wger/features/measurements/models/measurement_entry.dart';
 import 'package:wger/features/measurements/screens/measurement_entries_screen.dart';
@@ -28,6 +30,7 @@ import 'package:wger/features/measurements/screens/weight_screen.dart';
 import 'package:wger/features/measurements/widgets/weight_form.dart';
 
 import '../../../../test_data/body_weight.dart';
+import '../../../features/account/widgets/forms_test.mocks.dart' show MockUserProfileRepository;
 import '../finders.dart';
 import '../freya_a11y.dart';
 import 'body_fixture.dart';
@@ -114,7 +117,40 @@ void main() {
     expect(find.text('Não carregou'), findsOneWidget);
     fail = false;
     await t.tap(spoken('Tentar de novo').first);
-    await t.pumpAndSettle();
+    // No time passes: Riverpod tries again by itself a little later
+    await t.pump();
+    await t.pump();
+    await t.pump();
+    expect(find.text('Registrar'), findsOneWidget);
+  });
+
+  testBody('the weight page without the profile can be tried again', (t) async {
+    var fail = true;
+    final profiles = MockUserProfileRepository();
+    when(profiles.watchDrift()).thenAnswer(
+      (_) => fail
+          ? Stream.error(Exception('x'))
+          : Stream.value(UserProfile(id: 1, weightUnitStr: 'kg')),
+    );
+    await pumpBody(
+      t,
+      WeightScreen.routeName,
+      overrides: (b) {
+        final o = bodyOverrides(b);
+        return [
+          for (final x in o)
+            if (!'$x'.startsWith('userProfileProvider')) x,
+          userProfileRepositoryProvider.overrideWithValue(profiles),
+        ];
+      },
+    );
+    expect(find.text('Não carregou'), findsOneWidget);
+    fail = false;
+    await t.tap(spoken('Tentar de novo').first);
+    // No time passes: Riverpod tries again by itself a little later
+    await t.pump();
+    await t.pump();
+    await t.pump();
     expect(find.text('Registrar'), findsOneWidget);
   });
 
@@ -249,6 +285,14 @@ void main() {
     );
   });
 
+  testBody("a group's name and chart are its kind's: it can only be deleted", (t) async {
+    await pumpBody(t, _route, arguments: 'sono');
+    await t.tap(find.byTooltip('Mais'));
+    await t.pumpAndSettle();
+    expect(find.text('Excluir medida'), findsOneWidget);
+    expect(find.text('Editar medida'), findsNothing);
+  });
+
   testBody('deleting the measurement asks, then leaves its page', (t) async {
     final b = await pumpBody(t, _route, arguments: 'cintura');
     when(b.repo.deleteLocalDriftCategory(any)).thenAnswer((_) async {});
@@ -256,6 +300,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('Excluir medida'));
     await t.pumpAndSettle();
+    expect(find.text('Todos os registros dela também são excluídos.'), findsOneWidget);
     await t.tap(find.byKey(const ValueKey('delete-button')));
     await t.pumpAndSettle();
     verify(b.repo.deleteLocalDriftCategory('cintura')).called(1);
@@ -312,7 +357,10 @@ void main() {
     expect(find.text('Não carregou'), findsOneWidget);
     fail = false;
     await t.tap(spoken('Tentar de novo').first);
-    await t.pumpAndSettle();
+    // No time passes: Riverpod tries again by itself a little later
+    await t.pump();
+    await t.pump();
+    await t.pump();
     expect(find.text('Qui, 17 dez'), findsOneWidget);
   });
 

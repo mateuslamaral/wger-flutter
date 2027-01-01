@@ -165,3 +165,19 @@ test/features/measurements/screens/weight_screen_test.dart::Imported entries hav
 test/features/measurements/screens/weight_screen_test.dart::Tests the localization of dates - EN::expect=Found 0 widgets with text "1/1/2021"
 test/features/measurements/screens/weight_screen_test.dart::Tests the localization of dates - DE::expect=Found 0 widgets with text "1.1.2021"
 test/screenshots/screenshots_04_measurements_test.dart::the store scene fills the grid: weight card plus one tile per form::expect=Found 0 widgets with type "CategoriesCard"
+#
+# 90_gym_ui routines (U13): Freya's pages replace upstream's list of routines, routine and exercise, so upstream's tiles,
+# floating button and title bar are gone. The same cases are covered by test/lamaral/gym_ui/routines: the list with its
+# dates in Portuguese and English, a new routine and that it needs the internet (freya_routines_page_test); deleting asks
+# first and works offline, editing needs the internet (freya_routine_page_test; from the routine's menu, which offline
+# leaves "edit" out in place of greying it); the exercise's name as the page's title (freya_exercise_page_test).
+test/features/exercises/screens/exercise_screen_test.dart::shows the exercise it was opened with::expect=Found 0 widgets with type "AppBar" that are ancestors of
+test/features/routines/screens/routine_screen_test.dart::App bar menu: delete works offline, edit needs online::expect=Expected: an object with length of <3>
+test/features/routines/screens/routine_list_screen_test.dart::Test the widgets on the workout plans screen::expect=Found 0 widgets with type "Card"
+test/features/routines/screens/routine_list_screen_test.dart::Test deleting an item using the Delete button::expect=Bad state: No element
+test/features/routines/screens/routine_list_screen_test.dart::Cancelling the delete dialog deletes nothing::expect=Bad state: No element
+test/features/routines/screens/routine_list_screen_test.dart::Delete button stays enabled when offline::expect=Bad state: No element
+test/features/routines/screens/routine_list_screen_test.dart::Creating a routine is blocked when offline::expect=Bad state: No element
+test/features/routines/screens/routine_list_screen_test.dart::Test the form on the workout plan screen::expect=Found 0 widgets with type "FloatingActionButton"
+test/features/routines/screens/routine_list_screen_test.dart::Tests the localization of dates - EN::expect=Found 0 widgets with text "11/1/2024 - 12/1/2024"
+test/features/routines/screens/routine_list_screen_test.dart::Tests the localization of dates - DE::expect=Found 0 widgets with text "1.11.2024 - 1.12.2024"

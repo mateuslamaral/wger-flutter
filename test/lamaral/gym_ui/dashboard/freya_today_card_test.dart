@@ -355,6 +355,13 @@ void main() {
       expect(find.byType(FreyaWeeklySummaryScreen), findsOneWidget);
     });
 
+    testDash('a week without a routine expected nothing: it counts', (tester) async {
+      await seedTrainingDays(tester, {1, 2, 5});
+      await pump(tester, routines: () => StubRoutines(const []));
+      expect(spoken('1 treino nesta semana'), findsOneWidget);
+      expect(find.text('1/0'), findsNothing);
+    });
+
     testDash('a missed day is marked only once synced, without a notice', (tester) async {
       await seedTrainingDays(tester, {1, 5});
       final past = [dashSession(-7, peito)];

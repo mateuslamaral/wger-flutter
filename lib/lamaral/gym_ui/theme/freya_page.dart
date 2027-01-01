@@ -163,5 +163,9 @@ Widget freyaMenu<T>({
 
 /// The fields of one of upstream's forms, with room between them.
 List<Widget> freyaFormGaps(List<Widget> fields) => [
-  for (final field in fields) Padding(padding: const EdgeInsets.only(bottom: 12), child: field),
+  for (final (i, field) in fields.indexed)
+    Padding(
+      padding: EdgeInsets.only(top: i == 0 ? 0 : 8),
+      child: field,
+    ),
 ];

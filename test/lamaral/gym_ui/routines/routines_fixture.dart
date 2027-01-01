@@ -239,16 +239,16 @@ Routine sampleRoutine({
         ]),
         data(0, peito, _peito()),
         data(1, descanso, const []),
-        data(3, pernas, [
+        data(2, pernas, [
           slotOf([planned(bench, 5, weight: 80)]),
         ]),
-        // And once more, a little heavier
+        // The week is fixed: nothing until Monday, then once more, a little heavier
         data(6, costas, [
           slotOf([planned(pushdown, 4, weight: 32.5)]),
         ], iteration: 2),
         data(7, peito, _peito(), iteration: 2),
         data(8, descanso, const [], iteration: 2),
-        data(10, pernas, [
+        data(9, pernas, [
           slotOf([planned(bench, 5, weight: 82.5)]),
         ], iteration: 2),
       ];

@@ -103,6 +103,27 @@ void main() {
     expect(find.textContaining('−4~kg'.replaceAll('~', '\u00A0')), findsOneWidget);
   });
 
+  testBody('the average of what is added up counts whole days, not the last entry of one', (
+    t,
+  ) async {
+    await pumpBody(
+      t,
+      MeasurementEntriesScreen.routeName,
+      arguments: 'passos',
+      overrides: (b) => bodyOverrides(
+        b,
+        entries: {
+          'passos': [
+            bodyEntry('passos', 10000, 1),
+            bodyEntry('passos', 3000, 0),
+            bodyEntry('passos', 2000, 0, hour: 12),
+          ],
+        },
+      ),
+    );
+    expect(find.textContaining('média 7.500', findRichText: true), findsOneWidget);
+  });
+
   testBody('the change keeps to the period, whatever chart was chosen', (t) async {
     await pumpBody(
       t,

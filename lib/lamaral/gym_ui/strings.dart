@@ -449,6 +449,8 @@ class FreyaTexts {
   String get delete => _t('Excluir', 'Delete');
   String get editMeasurement => _t('Editar medida', 'Edit measurement');
   String get deleteMeasurement => _t('Excluir medida', 'Delete measurement');
+  String get entriesGoToo =>
+      _t('Todos os registros dela também são excluídos.', 'All its entries are deleted too.');
   String get imported => _t('De outro app', 'From another app');
   String get calculated => _t('Calculada', 'Calculated');
   String moreFor(String entry) => _t('Mais, $entry', 'More, $entry');

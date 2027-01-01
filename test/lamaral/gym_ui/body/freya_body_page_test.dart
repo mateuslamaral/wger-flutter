@@ -182,7 +182,10 @@ void main() {
     expect(spoken('Medidas, não carregou'), findsOneWidget);
     fail = false;
     await t.tap(spoken('Tentar de novo').first);
-    await t.pumpAndSettle();
+    // No time passes: Riverpod tries again by itself a little later
+    await t.pump();
+    await t.pump();
+    await t.pump();
     expect(find.text('Cintura'), findsOneWidget);
     expect(b.pushed, hasLength(1));
   });
@@ -205,7 +208,10 @@ void main() {
     expect(spoken('Medidas, não carregou'), findsOneWidget);
     fail = false;
     await t.tap(spoken('Tentar de novo').first);
-    await t.pumpAndSettle();
+    // No time passes: Riverpod tries again by itself a little later
+    await t.pump();
+    await t.pump();
+    await t.pump();
     expect(find.textContaining('84', findRichText: true), findsOneWidget);
   });
 
