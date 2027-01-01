@@ -146,3 +146,21 @@ test/features/nutrition/screens/nutritional_plans_screen_test.dart::A weight los
 test/features/nutrition/screens/nutritional_plans_screen_test.dart::A weight gain shows with a plus in red::expect=Bad state: No element
 test/features/nutrition/screens/nutritional_plans_screen_test.dart::An unchanged weight shows as zero in grey::expect=Bad state: No element
 test/features/nutrition/screens/nutritional_plan_screen_test.dart::Logging and meal actions stay enabled when offline::expect=MappedIterable<Element, FloatingActionButton>:[]
+#
+# 90_gym_ui body (U12): Freya's pages replace upstream's overview of measurements, weight and entries, so upstream's tiles,
+# cards, floating button and range selector are gone. The same cases are covered by test/lamaral/gym_ui/body: every
+# measurement with its chart, the profile's unit and "+" (freya_body_page_test); the period and its change
+# (freya_body_test); dates, editing, deleting one, what another app wrote, groups (freya_entries_page_test).
+test/features/measurements/screens/measurement_categories_screen_test.dart::Test the widgets on the measurement category screen::expect=Found 0 widgets with type "MeasurementTile"
+test/features/measurements/screens/measurement_entries_screen_test.dart::Test the widgets on the measurement entries screen::expect=Found 0 widgets with text "23 %"
+test/features/measurements/screens/measurement_entries_screen_test.dart::Tests the localization of dates - EN::expect=Found 0 widgets with text "11/15/2022"
+test/features/measurements/screens/measurement_entries_screen_test.dart::Tests the localization of dates - DE::expect=Found 0 widgets with text "15.11.2022"
+test/features/measurements/screens/measurement_entries_screen_test.dart::switching the range keeps the screen it already drew::expect=Bad state: No element
+test/features/measurements/screens/weight_screen_test.dart::Test the widgets on the body weight screen::expect=Found 0 widgets with type "Card"
+test/features/measurements/screens/weight_screen_test.dart::Weight chart range selector filters the data::expect=Found 0 widgets with type "ChartRangeSelector"
+test/features/measurements/screens/weight_screen_test.dart::Test deleting an item using the Delete button::expect=Found 0 widgets with type "ListTile"
+test/features/measurements/screens/weight_screen_test.dart::Test the form on the body weight screen::expect=Found 0 widgets with type "FloatingActionButton"
+test/features/measurements/screens/weight_screen_test.dart::Converts mixed-unit entries to the profile unit::expect=Found 0 widgets with text "80.01 kg"
+test/features/measurements/screens/weight_screen_test.dart::Imported entries have the edit menu and carry a warning badge::expect=Found 0 widgets with widget matching predicate
+test/features/measurements/screens/weight_screen_test.dart::Tests the localization of dates - EN::expect=Found 0 widgets with text "1/1/2021"
+test/features/measurements/screens/weight_screen_test.dart::Tests the localization of dates - DE::expect=Found 0 widgets with text "1.1.2021"

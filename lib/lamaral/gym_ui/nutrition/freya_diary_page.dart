@@ -29,6 +29,7 @@ import 'package:wger/features/nutrition/providers/nutrition_notifier.dart';
 import 'package:wger/lamaral/gym_ui/dashboard/freya_dash_parts.dart';
 import 'package:wger/lamaral/gym_ui/strings.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_facts.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_page.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 
 import 'freya_meal_card.dart';
@@ -51,7 +52,7 @@ class FreyaDiaryPage extends ConsumerWidget {
     // In the order they were first eaten
     final meals = {for (final m in plan.meals) m.id: freyaMealName(context, m)};
     final groups = groupBy(logs, (LogItem l) => meals.containsKey(l.mealId) ? l.mealId : null);
-    return FreyaNutritionPage(
+    return FreyaPage(
       title: freyaDiaryDay(context, date),
       children: [
         if (eaten == null)

@@ -45,6 +45,9 @@ const _shared = {
 
 /// What a screen's file may spell out, never shown or said: page kinds, date patterns, log messages, a server's name.
 const _notShown = {
+  // The server's keys
+  'body/freya_body.dart': {'WHTR'},
+  'body/freya_entries_page.dart': {'category_id'},
   'dashboard/freya_dash_parts.dart': {'EEE', 'EEEE'},
   'dashboard/freya_calendar_card.dart': {'EEEEE'},
   'dashboard/freya_today_card.dart': {'EEEEE'},

@@ -37,6 +37,7 @@ import 'package:wger/lamaral/gym_ui/dashboard/freya_dash_parts.dart';
 import 'package:wger/lamaral/gym_ui/freya_gym.dart';
 import 'package:wger/lamaral/gym_ui/strings.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_page.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 import 'package:wger/lamaral/gym_ui/toast.dart';
@@ -64,7 +65,7 @@ class FreyaChooseMealPage extends ConsumerWidget {
         arguments: plan.id,
       ),
     );
-    return FreyaNutritionPage(
+    return FreyaPage(
       title: t.logMeal,
       children: [
         if (plan.meals.isEmpty)
@@ -193,7 +194,7 @@ class _FreyaLogMealPageState extends ConsumerState<FreyaLogMealPage> {
     final meal = _portion;
     final name = freyaMealName(context, meal);
     if (meal.mealItems.isEmpty) {
-      return FreyaNutritionPage(
+      return FreyaPage(
         title: name,
         children: [FreyaNoteCard(sign: Icons.restaurant_rounded, title: t.noFood)],
       );
@@ -230,7 +231,7 @@ class _FreyaLogMealPageState extends ConsumerState<FreyaLogMealPage> {
       ),
       child: child,
     );
-    return FreyaNutritionPage(
+    return FreyaPage(
       title: name,
       bottom: FreyaPrimaryButton(
         icon: Icons.check_rounded,

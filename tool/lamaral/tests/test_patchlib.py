@@ -380,6 +380,38 @@ class Arb(Base):
         s2.arb_set("pt_BR", "setOf", "Série {current} de {total}")
         self.assertEqual(s2.results[0].status, "applied")
 
+    def test_arb_add_appends_a_missing_translation(self):
+        en = self.read("lib/l10n/app_en.arb")
+        self.write("lib/l10n/app_en.arb", en.rstrip()[:-1].rstrip() + ',\n  "extra": "{n, plural, one{{n} x} other{{n} xs}}"\n}\n')
+        s = self.session("l10n")
+        s.arb_add("pt_BR", "extra", "{n, plural, one{{n} y} other{{n} ys}}")
+        s.commit()
+        out = self.read("lib/l10n/app_pt_BR.arb")
+        diff = [l for l in difflib.ndiff(ARB_PT.splitlines(), out.splitlines()) if l[:1] in "+-"]
+        self.assertIn('+     "extra": "{n, plural, one{{n} y} other{{n} ys}}"', diff)
+        self.assertEqual(json.loads(out)["extra"], "{n, plural, one{{n} y} other{{n} ys}}")
+        self.assertEqual({k: v for k, v in json.loads(out).items() if k != "extra"}, json.loads(ARB_PT))
+
+    def test_arb_add_leaves_upstreams_translation(self):
+        s = self.session("l10n")
+        s.arb_add("pt_BR", "pause", "Descanso")
+        s.commit()
+        self.assertEqual(s.results[0].status, "superseded")
+        self.assertEqual(self.read("lib/l10n/app_pt_BR.arb"), ARB_PT)
+
+    def test_arb_add_wants_an_english_text_with_the_same_placeholders(self):
+        data = json.loads(ARB_EN)
+        data["extra"] = "{n} x"
+        data["day"] = "{n, plural, =0{today} other{{n} days}}"
+        self.write("lib/l10n/app_en.arb", json.dumps(data))
+        s = self.session("l10n")
+        s.arb_add("pt_BR", "extra", "{m} y")
+        s.arb_add("pt_BR", "nope", "y")
+        s.arb_add("pt_BR", "day", "{n, plural, =0{hoje} other{{n} dias}}")
+        self.assertIn("placeholders", s.results[0].detail)
+        self.assertIn("not in app_en.arb", s.results[1].detail)
+        self.assertEqual(s.results[2].status, "applied")
+
     def test_arb_set_conflict_between_features(self):
         self.patch("10_l10n_fixes", 'arb_set("pt_BR", "pause", "Descanso")\n')
         self.patch("30_reminders", 'arb_set("pt_BR", "pause", "Pausa")\n')

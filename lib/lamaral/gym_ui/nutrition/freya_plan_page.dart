@@ -43,6 +43,7 @@ import 'package:wger/lamaral/gym_ui/freya_gym.dart';
 import 'package:wger/lamaral/gym_ui/strings.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_facts.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_page.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 
@@ -64,7 +65,7 @@ class FreyaPlanPage extends ConsumerWidget {
     final async = ref.watch(nutritionProvider);
     final state = async.value;
     if (state == null) {
-      return FreyaNutritionPage(
+      return FreyaPage(
         title: t.nutrition,
         children: [
           if (async.hasError)
@@ -89,7 +90,7 @@ class FreyaPlanPage extends ConsumerWidget {
               if (!meals.contains(l.mealId)) l,
           ],
         );
-    return FreyaNutritionPage(
+    return FreyaPage(
       title: plan.getLabel(context),
       actions: [_menu(context, ref, plan)],
       children: [

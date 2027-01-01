@@ -103,6 +103,8 @@ class FreyaTexts {
   String get spokenDatePattern => _t("d 'de' MMMM", 'MMMM d');
   String get spokenDateYearPattern => _t("d 'de' MMMM 'de' y", 'MMMM d, y');
   String get spokenDayPattern => _t("EEEE, d 'de' MMMM", 'EEEE, MMMM d');
+  String get spokenDayYearPattern => _t("EEEE, d 'de' MMMM 'de' y", 'EEEE, MMMM d, y');
+  String get dayYearPattern => _t('EEE, d MMM y', 'EEE, MMM d, y');
 
   String get yesterday => _t('ontem', 'yesterday');
   String daysAgo(int n) => _t('há $n dias', '$n days ago');
@@ -420,4 +422,32 @@ class FreyaTexts {
     3 => '3rd',
     _ => '${n}th',
   };
+
+  // --- the body pages ----------------------------------------------------------------------------------------------
+
+  String get body => _t('Corpo', 'Body');
+  String get reorder => _t('Reordenar medidas', 'Reorder measurements');
+  String get logOne => _t('Registrar', 'Log');
+  String get noEntries => _t('Nenhum registro', 'No entries');
+  String get period => _t('Período', 'Period');
+  String get allTime => _t('Tudo', 'All');
+  String get oneMonth => _t('1\u00A0mês', '1\u00A0mo');
+  String get threeMonths => _t('3\u00A0meses', '3\u00A0mo');
+  String get oneYear => _t('1\u00A0ano', '1\u00A0yr');
+  String get spokenOneWeek => _t('7 dias', '7 days');
+  String get spokenOneMonth => _t('1 mês', '1 month');
+  String get spokenThreeMonths => _t('3 meses', '3 months');
+  String get spokenOneYear => _t('1 ano', '1 year');
+  String get values => _t('Valores', 'Values');
+  String get trend => _t('Tendência', 'Trend');
+  String averageOf(int days) => _t('Média $days\u00A0d', '$days\u00A0d avg');
+  String spokenAverageOf(int days) => _t('média de $days dias', '$days-day average');
+  String average(String value) => _t('média $value', 'avg $value');
+  String get edit => _t('Editar', 'Edit');
+  String get delete => _t('Excluir', 'Delete');
+  String get editMeasurement => _t('Editar medida', 'Edit measurement');
+  String get deleteMeasurement => _t('Excluir medida', 'Delete measurement');
+  String get imported => _t('De outro app', 'From another app');
+  String get calculated => _t('Calculada', 'Calculated');
+  String moreFor(String entry) => _t('Mais, $entry', 'More, $entry');
 }

@@ -506,3 +506,7 @@ class FreyaTheme extends StatelessWidget {
     return Theme(data: freyaTheme(brightness), child: child);
   }
 }
+
+/// What a chart's fourth part is drawn in, after the crimson, the green and the grey: a blue, told from all three.
+Color freyaFourthColor(ColorScheme scheme) =>
+    scheme.brightness == Brightness.dark ? const Color(0xFF64D2FF) : const Color(0xFF0071A4);

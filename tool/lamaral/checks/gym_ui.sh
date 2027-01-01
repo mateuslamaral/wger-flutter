@@ -42,6 +42,10 @@ case "$state" in
       screen=lib/features/nutrition/screens/${hook%%:*}_screen.dart
       [ "$(grep -c "final freya = ${hook##*:}(" "$screen")" = 1 ] || fail "U11 ${hook##*:} missing or doubled in $screen"
     done
+    for hook in measurement_categories:freyaBodyPage weight:freyaWeightPage measurement_entries:freyaEntriesPage; do
+      screen=lib/features/measurements/screens/${hook%%:*}_screen.dart
+      [ "$(grep -c "final freya = ${hook##*:}(" "$screen")" = 1 ] || fail "U12 ${hook##*:} missing or doubled in $screen"
+    done
     ;;
   off)
     ! grep -rq 'lamaral:gym_ui' lib/features lib/core || fail "gym_ui=off but upstream files carry gym_ui edits"

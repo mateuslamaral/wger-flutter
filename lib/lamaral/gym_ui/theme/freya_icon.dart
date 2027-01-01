@@ -62,6 +62,7 @@ final freyaAppleIcons = <IconData, (IconData, double)>{
   Icons.settings_outlined: (CupertinoIcons.gear_alt, 1.05),
   Icons.sports_score_rounded: (CupertinoIcons.flag_fill, 0.85),
   Icons.swap_horiz_rounded: (CupertinoIcons.arrow_right_arrow_left, 0.88),
+  Icons.swap_vert_rounded: (CupertinoIcons.arrow_up_arrow_down, 0.88),
   Icons.timer_outlined: (CupertinoIcons.stopwatch, 0.95),
   Icons.tune_rounded: (CupertinoIcons.slider_horizontal_3, 1),
   Icons.undo_rounded: (CupertinoIcons.arrow_uturn_left, 0.92),
@@ -72,6 +73,7 @@ final freyaAppleIcons = <IconData, (IconData, double)>{
 /// Material's, because Apple's set has no good match.
 final freyaKeptIcons = <IconData>{
   Icons.alarm_off,
+  Icons.calculate_outlined,
   Icons.cloud_done_outlined,
   Icons.cloud_off,
   Icons.cloud_off_rounded,
@@ -79,6 +81,7 @@ final freyaKeptIcons = <IconData>{
   Icons.emoji_events_outlined,
   Icons.event_repeat_rounded,
   Icons.history_rounded,
+  Icons.monitor_heart_outlined,
   Icons.monitor_weight_outlined,
   Icons.restaurant_rounded,
   Icons.sentiment_dissatisfied_rounded,

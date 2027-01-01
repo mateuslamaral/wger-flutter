@@ -32,6 +32,7 @@ import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/lamaral/gym_ui/dashboard/freya_dash_parts.dart';
 import 'package:wger/lamaral/gym_ui/strings.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_facts.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_page.dart';
 
 import 'freya_nutrition.dart';
 import 'freya_plan_weight.dart';
@@ -46,7 +47,7 @@ class FreyaPlansPage extends ConsumerWidget {
     void add() => freyaOpenForm(context, i18n.newNutritionalPlan, const PlanForm(), list: true);
     final state = ref.watch(nutritionProvider);
     final plans = state.value?.plans;
-    return FreyaNutritionPage(
+    return FreyaPage(
       title: t.nutrition,
       actions: [
         FreyaBarButton(

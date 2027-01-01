@@ -19,16 +19,11 @@
 // Freya (lamaral fork) — see tool/lamaral and health runbooks/freya-direction-A-PLAN.md
 // What the nutrition pages share: the page itself, a nutrient with its bar, a food with its numbers.
 
-import 'dart:async';
-
 import 'package:clock/clock.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:wger/core/form_screen.dart';
 import 'package:wger/core/formatting/formatting.dart';
-import 'package:wger/core/material.dart';
-import 'package:wger/core/wide_screen_wrapper.dart';
 import 'package:wger/features/nutrition/models/ingredient.dart';
 import 'package:wger/features/nutrition/models/meal.dart';
 import 'package:wger/features/nutrition/models/nutritional_goals.dart';
@@ -59,96 +54,6 @@ Widget? freyaChooseMealPage(Object? plan) =>
 Widget? freyaLogMealPage(Object? arguments) => arguments is LogMealArguments
     ? FreyaLogMealPage(arguments.meal, popTwice: arguments.popTwice)
     : null;
-
-// --- the page --------------------------------------------------------------------------------------------------------
-
-/// A title, its buttons and cards below each other; [bottom] stays in reach of the thumb.
-class FreyaNutritionPage extends StatelessWidget {
-  const FreyaNutritionPage({
-    super.key,
-    required this.title,
-    required this.children,
-    this.actions = const [],
-    this.bottom,
-  });
-
-  final String title;
-  final List<Widget> children;
-  final List<Widget> actions;
-  final Widget? bottom;
-
-  @override
-  Widget build(BuildContext context) {
-    final bottom = this.bottom;
-    return Scaffold(
-      appBar: AppBar(title: Text(title), actions: [...actions, const SizedBox(width: 4)]),
-      body: SafeArea(
-        top: false,
-        bottom: false,
-        child: WidescreenWrapper(
-          child: ListView(
-            padding: EdgeInsets.fromLTRB(
-              16,
-              8,
-              16,
-              bottom == null ? 24 + MediaQuery.paddingOf(context).bottom : 8,
-            ),
-            children: children,
-          ),
-        ),
-      ),
-      // Here a toast stays above it
-      bottomNavigationBar: bottom == null
-          ? null
-          : SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                // A button alone would take all the height it may have
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: MATERIAL_MD_BREAKPOINT),
-                      child: bottom,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-    );
-  }
-}
-
-/// A button of the title bar.
-class FreyaBarButton extends StatelessWidget {
-  const FreyaBarButton({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.onPressed,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) => IconButton(
-    tooltip: label,
-    onPressed: onPressed,
-    icon: FreyaIcon(icon, size: 24, max: 1.3),
-  );
-}
-
-void freyaOpenForm(BuildContext context, String title, Widget form, {bool list = false}) =>
-    unawaited(
-      Navigator.pushNamed(
-        context,
-        FormScreen.routeName,
-        arguments: FormScreenArguments(title, hasListView: list, form),
-      ),
-    );
 
 // --- numbers ---------------------------------------------------------------------------------------------------------
 

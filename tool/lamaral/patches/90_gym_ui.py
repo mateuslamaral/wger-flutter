@@ -516,3 +516,37 @@ for screen, page, before in [
                  "import 'package:wger/lamaral/gym_ui/nutrition/freya_nutrition.dart'; "
                  f"// lamaral:gym_ui:nutrition-import-{name}\n",
                  f'lamaral:gym_ui:nutrition-import-{name}')
+
+# U12 — the body: the overview, the weight and the page behind a measurement are Freya's (lib/lamaral/gym_ui/body);
+# upstream's forms, the picker of a new measurement and the reorder page stay.
+BODY = 'lib/features/measurements/screens/'
+for screen, page, before in [
+    ('measurement_categories', 'freyaBodyPage()',
+     "    final i18n = AppLocalizations.of(context);\n    return Scaffold(\n"),
+    ('weight', 'freyaWeightPage()', "    final i18n = AppLocalizations.of(context);\n    // New entries need"),
+    ('measurement_entries', 'freyaEntriesPage(_categoryId)',
+     "    final categoryValue = ref.watch(measurementCategoryProvider(_categoryId));\n"),
+]:
+    name = screen.replace('_', '-')
+    path = f'{BODY}{screen}_screen.dart'
+    insert_before(path, before,
+                  f"    // lamaral:gym_ui:body-{name}\n"
+                  f"    final freya = {page};\n"
+                  "    if (freya != null) {\n"
+                  "      return freya;\n"
+                  "    }\n\n",
+                  f'lamaral:gym_ui:body-{name}')
+    insert_after(path, L10N,
+                 "import 'package:wger/lamaral/gym_ui/body/freya_body.dart'; "
+                 f"// lamaral:gym_ui:body-import-{name}\n",
+                 f'lamaral:gym_ui:body-import-{name}')
+
+# The fourth part of a group (the time awake in a night) was the error red, next to the crimson of the first.
+COLORS = 'lib/features/measurements/charts/colors.dart'
+replace(COLORS, '  return [scheme.primary, scheme.tertiary, scheme.secondary, scheme.error];\n',
+        '  return [scheme.primary, scheme.tertiary, scheme.secondary, freyaFourthColor(scheme)];'
+        ' // lamaral:gym_ui:body-fourth-color\n',
+        'lamaral:gym_ui:body-fourth-color')
+insert_after(COLORS, "import 'package:wger/features/measurements/charts/series.dart';\n",
+             "import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart'; // lamaral:gym_ui:body-import-colors\n",
+             'lamaral:gym_ui:body-import-colors')

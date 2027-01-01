@@ -2,7 +2,7 @@
 
 ARB edits carry no marker comment; each applied key is recorded in tool/lamaral/.arb_applied.
 """
-from patchlib import arb_set
+from patchlib import arb_add, arb_set
 
 # --- Freya ARB edits (identity port: 6 pt_BR + 2 pt + 10 en = 18) -------------------------------------------------
 ABOUT_PT = ('Freya é a versão da família do wger, um projeto colaborativo de código aberto feito por '
@@ -53,3 +53,94 @@ arb_set('pt_BR', 'workoutNotificationSkipRest', 'Pular', expect='Adiar')
 arb_set('pt_BR', 'workoutNotificationNotLoggedTitle', 'Série não registrada', expect='Conjunto não registrado')
 arb_set('pt_BR', 'workoutNotificationNotLoggedBody', 'Abra o modo academia para continuar o treino',
         expect='Modo academia aberta para continuar o treino')
+
+# --- Texts upstream has only in English -------------------------------------------------------------------------------
+# Body and measurements. Once upstream translates one, its text stays and the patch run names ours for removal.
+for key, text in {
+    'weightChangeLabel': 'Mudança de peso:',
+    'chartTypeDelta': 'Mudança',
+    'chartWeeklyChangeTitle': '{name}, mudança por semana',
+    'chartTrend': 'Linha de tendência',
+    'trendReactive': 'Sensível',
+    'trendBalanced': 'Equilibrada',
+    'trendSluggish': 'Suave',
+    'chartAverageWindow': 'Média de',
+    'chartAverageWindowDays': '{days, plural, one{{days} dia} other{{days} dias}}',
+    'chartTypeDistribution': 'Distribuição',
+    'chartDistributionTitle': '{name}, distribuição',
+    'distributionMedian': 'Mediana',
+    'distributionLatest': 'Última',
+    'distributionEntryCount': '{count, plural, one{{count} registro} other{{count} registros}}',
+    'distributionDayCount': '{count, plural, one{{count} dia} other{{count} dias}}',
+    'relativeDaysAgo': '{count, plural, =0{hoje} =1{ontem} other{há {count} dias}}',
+    'relativeWeeksAgo': '{count, plural, one{há {count} semana} other{há {count} semanas}}',
+    'relativeMonthsAgo': '{count, plural, one{há {count} mês} other{há {count} meses}}',
+    'relativeYearsAgo': '{count, plural, one{há {count} ano} other{há {count} anos}}',
+    'sparkAverage': 'média {value}',
+    'sparkTrendPerWeek': '{value}/semana',
+    'sparkTrendStable': 'estável',
+    'trackNewMetric': 'Nova medida',
+    'whatToTrack': 'O que você quer acompanhar?',
+    'customMeasurement': 'Medida personalizada',
+    'metricAlreadyTracked': 'Já acompanhada',
+    'reorderCategories': 'Reordenar medidas',
+    'metricCustom': 'Personalizada',
+    'metricLeanBodyMass': 'Massa magra',
+    'metricBodyFat': 'Gordura corporal',
+    'metricHeight': 'Altura',
+    'metricBloodPressure': 'Pressão arterial',
+    'metricBloodPressureSystolic': 'Sistólica',
+    'metricBloodPressureDiastolic': 'Diastólica',
+    'metricHeartRate': 'Frequência cardíaca',
+    'metricRestingHeartRate': 'Frequência cardíaca em repouso',
+    'metricBloodOxygen': 'Oxigênio no sangue',
+    'metricSteps': 'Passos',
+    'metricDistance': 'Distância',
+    'metricSleep': 'Sono',
+    'metricSleepTotal': 'Total',
+    'metricSleepLight': 'Leve',
+    'metricSleepDeep': 'Profundo',
+    'metricSleepRem': 'REM',
+    'metricSleepAwake': 'Vigília',
+    'noDataAvailable': 'Sem dados',
+    'partOfGroup': 'Parte do grupo',
+    'noGroup': 'Sem grupo',
+    'enterMaxCharacters': '{max, plural, one{Use no máximo {max} caractere} other{Use no máximo {max} caracteres}}',
+    'increase': 'Aumentar',
+    'decrease': 'Diminuir',
+    'indicatorTrend': 'tendência',
+    'importedEntryOverwriteWarning': 'O app de origem pode desfazer mudanças neste registro',
+    'calculationValuesManual': 'Registrada à mão',
+    'calculationType': 'Cálculo',
+    'calculationUnknown': 'Este cálculo foi criado em uma versão mais nova da Freya e não pode ser mudado aqui.',
+    'calculationParamsIncomplete': 'Falta completar o cálculo',
+    'calculationDuplicate': 'Você já tem {name} com estes ajustes',
+    'calculationLocked': 'O cálculo não pode ser mudado. Exclua a medida para parar de calcular.',
+    'calculationMissingHeight': 'Falta a altura no seu perfil para calcular os valores.',
+    'calculationNoSourceCategory': 'Você ainda não tem outra medida para usar.',
+    'calculationBadge': 'Calculada',
+    'calculationEntryInfo': 'A Freya calcula este valor; ele não pode ser editado',
+    'calculationNameBmi': 'IMC',
+    'calculationNameWhtr': 'Relação cintura-altura',
+    'calculationNameOneRepMax': 'Carga máxima (1RM)',
+    'calculationNameOneRmTotal': 'Soma das cargas máximas (1RM)',
+    'calculationDescriptionBmi': 'Do seu peso e da altura no seu perfil',
+    'calculationDescriptionWhtr': 'De {category} e da altura no seu perfil',
+    'calculationParamCategory': 'Medida usada',
+    'calculationParamMaxReps': 'Máximo de repetições',
+    'calculationParamWindowDays': 'Período em dias',
+    'calculationHelpExercises': 'Entre {min} e {max} exercícios, {count} escolhidos.',
+    'calculationHelpMaxReps': 'De {min} a {max}. Séries com mais repetições não contam.',
+    'calculationHelpWindowDays': 'De {min} a {max}. Até quantos dias atrás uma série conta.',
+}.items():
+    arb_add('pt_BR', key, text)
+# In pt_BR's file, but in English there
+arb_set('pt_BR', 'chartRangeMonths', '{count, plural, one{{count} mês} other{{count} meses}}',
+        expect='{count, plural, one{{count} month} other{{count} months}}')
+arb_set('pt_BR', 'chartRangeYears', '{count, plural, one{{count} ano} other{{count} anos}}',
+        expect='{count, plural, one{{count} year} other{{count} years}}')
+# One word each for what is logged and what it belongs to, as on Freya's body pages
+arb_set('pt_BR', 'newEntry', 'Novo registro', expect='Nova entrada')
+arb_set('pt_BR', 'noMeasurementEntries', 'Você ainda não tem registros', expect='Você não tem entradas de medição')
+arb_set('pt_BR', 'moreMeasurementEntries', 'Adicionar registro', expect='Adicionar nova medição')
+arb_set('pt_BR', 'measurement', 'Medida', expect='Medição')
