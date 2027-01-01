@@ -319,15 +319,28 @@ final class AppModel: ObservableObject {
 
   /// Saves the ended own workout once. A failed save keeps it and asks ("O Saúde não salvou o treino"); without
   /// Health permission it is discarded and said once ("Sem permissão do Saúde"). Sets are kept either way (W-D12).
+  /// As follow mode's end: the save's start is on disk before HealthKit is asked, and the route (`OwnHealth.route`)
+  /// decides: the session is finished; without one (the app stopped after Encerrar) it saves from the recorded start,
+  /// or only closes when a save had started, never saving twice.
   private func saveOwn() {
-    // Never while recovery still waits for HealthKit's session: a save without it would fail and ask.
+    // Never while recovery still waits for HealthKit's session: it runs this once it has decided.
     guard !demo, !ownSaving, !recovering, let s = session, s.phase == .ended, s.healthSaveFailed != true else {
       return
     }
+    let route = OwnHealth.route(s, hasSession: workout.hasSession, recovering: recovering)
+    if route == .wait { return }
+    if route == .clear { return closeOwn() }
     ownSaving = true
+    mutate { $0.healthSaveStarted = true }
+    let end = s.session.end ?? now
     Task {
       data.meta.hrMissing = !workout.sawHeartRate
-      let ok = await workout.finishReporting(save: true, end: s.session.end ?? now)
+      let ok: Bool
+      if route == .healthKit {
+        ok = await workout.finishReporting(save: true, end: end)
+      } else {
+        ok = await workout.saveWithoutSession(start: s.session.start, end: end)
+      }
       ownSaving = false
       if ok { return closeOwn() }
       if workout.sharingDenied {
@@ -336,7 +349,10 @@ final class AppModel: ObservableObject {
         persistFollow()
         return closeOwn()
       }
-      mutate { $0.healthSaveFailed = true }
+      mutate {
+        $0.healthSaveFailed = true
+        $0.healthSaveStarted = nil  // not saved: Tentar de novo saves again
+      }
       tapIfHealthQuestion()
     }
   }

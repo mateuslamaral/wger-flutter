@@ -48,6 +48,9 @@ public struct SessionState: Codable, Equatable {
   /// The watch's own workout, ended: its Health save failed ("O Saúde não salvou o treino", Tentar de novo / Não
   /// salvar). Nil while it saves (Encerrar saves at once, step 5 plan).
   public var healthSaveFailed: Bool?
+  /// The watch's own workout, ended: its Health save started (written before HealthKit is asked, as follow mode's
+  /// `saveStarted`). After a relaunch without the HealthKit session it is never saved again. Nil before.
+  public var healthSaveStarted: Bool?
 
   public var page: Page { pages[index] }
   public var isPaused: Bool { pausedAt != nil }
@@ -371,7 +374,10 @@ public enum Recovery {
       guard let s = freya else { return .endOrphan }
       return s.phase == .ended ? .keepForSummary : .resume
     }
-    guard !system, let s = freya, s.phase != .ended else { return .nothing }
+    guard !system, let s = freya else { return .nothing }
+    // Ended before its save finished: a late recovery gets its grace too, then the save goes on without it
+    // (`OwnHealth.route`).
+    if s.phase == .ended { return afterGrace ? .nothing : .waitGrace }
     return afterGrace ? .restart(at: s.session.start) : .waitGrace
   }
 
@@ -380,6 +386,31 @@ public enum Recovery {
     var r = s
     r.recovered = true
     return r
+  }
+}
+
+/// How the watch's own ended workout reaches Health (the own workout's `FollowEndRoute`).
+public enum OwnHealthRoute: Equatable {
+  /// Finish the HealthKit session.
+  case healthKit
+  /// Recovery may still bring the session back: it runs the save once it has decided.
+  case wait
+  /// No session, never saved: save from the recorded start, without heart rate.
+  case withoutSession
+  /// No session and a save had started (it finished before the app stopped): close, never save again.
+  case clear
+}
+
+/// Follow mode's route (`FollowData.endRoute`) for the watch's own workout.
+public enum OwnHealth {
+  /// With the HealthKit session it is finished; while recovery may still bring it back, nothing yet; without it, saved
+  /// from the recorded start, never once a save had started (it finished before the app stopped).
+  public static func route(_ s: SessionState, hasSession: Bool, recovering: Bool) -> OwnHealthRoute {
+    guard s.phase == .ended else { return .clear }
+    if hasSession { return .healthKit }
+    if recovering { return .wait }
+    if s.healthSaveStarted == true { return .clear }
+    return .withoutSession
   }
 }
 
