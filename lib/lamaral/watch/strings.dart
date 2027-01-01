@@ -318,7 +318,3 @@ String watchLeadsCloseUnsent(bool pt) => _t(
   'Tente de novo, ou feche e registre a série no relógio.',
   'Try again, or close and log the set on the watch.',
 );
-
-String watchLeadsMinus(bool pt, String label) => _t(pt, 'Menos $label', 'Less $label');
-
-String watchLeadsPlus(bool pt, String label) => _t(pt, 'Mais $label', 'More $label');

@@ -38,6 +38,8 @@ import 'package:wger/features/routines/validators.dart';
 import 'package:wger/features/routines/widgets/gym_mode/log_page.dart' show LogsPlatesWidget;
 import 'package:wger/features/routines/widgets/gym_mode/navigation.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
+import 'package:wger/lamaral/gym_ui/freya_rir_picker.dart';
+import 'package:wger/lamaral/gym_ui/freya_stepper_tile.dart';
 import 'package:wger/lamaral/gym_ui/progression/target_card.dart';
 import 'package:wger/lamaral/gym_ui/progression/target_rows.dart';
 import 'package:wger/lamaral/gym_ui/strings.dart';
@@ -61,7 +63,6 @@ class FreyaLogPage extends ConsumerStatefulWidget {
 
 class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
   bool _historyOpen = false;
-  bool _rirOpen = false;
 
   /// A save is in flight: the button is off, so a double tap with gym hands cannot save the same set twice.
   bool _saving = false;
@@ -329,7 +330,7 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
     }
 
     final repUnit = freyaRepUnit(log.repetitionsUnitObj);
-    final reps = _StepperTile(
+    final reps = FreyaStepperTile(
       label: repUnit ?? i18n.repetitions,
       short: repUnit ?? FreyaTexts.repsShort,
       value: log.repetitions,
@@ -338,7 +339,7 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
       unitForSpeech: repUnit ?? t.repetitions,
     );
     final unit = log.weightUnitObj?.name ?? FreyaTexts.kg;
-    final weight = _StepperTile(
+    final weight = FreyaStepperTile(
       label: '${i18n.weight} ($unit)',
       short: unit,
       value: log.weight,
@@ -364,108 +365,13 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
     );
   }
 
-  Widget _rir(BuildContext context, Log log, bool routineUsesRir) {
-    final c = FreyaColors.of(context);
-    final text = Theme.of(context).textTheme;
-    if (!routineUsesRir && log.rir == null && !_rirOpen) {
-      return Align(
-        alignment: Alignment.centerLeft,
-        child: TextButton.icon(
-          onPressed: () => setState(() => _rirOpen = true),
-          icon: const FreyaIcon(Icons.add_rounded),
-          label: Text(FreyaTexts.rir, semanticsLabel: FreyaTexts.of(context).rirSpoken),
-        ),
-      );
-    }
-    // Whole chips 0 1 2 3 4+ plus a "+½" toggle: upstream's half steps (0.5 … 4.5) stay reachable in two taps.
-    final rir = log.rir;
-    final whole = rir == null ? null : math.min(4, rir.floor());
-    final half = rir != null && rir != rir.floor();
+  Widget _rir(BuildContext context, Log log, bool routineUsesRir) => FreyaRirPicker(
+    value: log.rir,
+    planned: routineUsesRir,
     // Through gym mode's form state, as reps and weight are (the watch link listens to it); a copy, so the cleared
     // value (null) is kept, which `copyWith(rir: null)` would drop.
-    void set(num? v) => ref.read(gymLogProvider.notifier).editLog(log.copyWith()..rir = v);
-    // "4" (not upstream's "4+" = 4.5): this chip saves 4; 4.5 is the +½ toggle.
-    String chipText(int v) => '$v';
-    return FreyaChamferCard(
-      padding: const EdgeInsets.fromLTRB(16, 8, 8, 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  FreyaTexts.rir,
-                  semanticsLabel: FreyaTexts.of(context).rirSpoken,
-                  style: text.titleSmall,
-                ),
-              ),
-              Semantics(
-                toggled: half,
-                label: FreyaTexts.of(context).halfMoreSpoken,
-                excludeSemantics: true,
-                child: TextButton(
-                  style: TextButton.styleFrom(
-                    // On: an outlined toggle (the chip below already carries the filled crimson).
-                    foregroundColor: c.progress,
-                    backgroundColor: half ? c.fill : null,
-                    side: half ? BorderSide(color: c.progress, width: 1.5) : null,
-                    minimumSize: const Size(56, 44),
-                  ),
-                  onPressed: whole == null ? null : () => set(half ? whole : whole + 0.5),
-                  // 19 pt bold: large text, so crimson on the fill (4.7-4.9:1) meets 4.5:1 (audit A-009).
-                  child: Text(FreyaTexts.halfMore, style: freyaNumberStyle(freyaButtonTextSize)),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: Row(
-              children: [
-                for (var v = 0; v <= 4; v++) ...[
-                  if (v > 0) const SizedBox(width: 8),
-                  Expanded(
-                    child: Semantics(
-                      selected: whole == v,
-                      button: true,
-                      label: FreyaTexts.of(context).rirOf(v),
-                      excludeSemantics: true,
-                      child: Material(
-                        color: whole == v ? c.progress : c.fill,
-                        shape: freyaChamfer(
-                          c,
-                          cut: freyaCutSmall,
-                          edge: whole == v ? Colors.transparent : c.label.withValues(alpha: 0.06),
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: () => set(whole == v ? null : (half ? v + 0.5 : v)),
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(minHeight: 48),
-                            child: Center(
-                              child: Text(
-                                whole == v && half ? '$v½' : chipText(v),
-                                style: freyaNumberStyle(
-                                  20,
-                                  color: whole == v ? c.onProgress : c.label,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+    onChanged: (v) => ref.read(gymLogProvider.notifier).editLog(log.copyWith()..rir = v),
+  );
 
   /// Whether this exercise's plan was changed in this workout: its sign stays beside the plan.
   bool _changed(GymModeState gym, SetConfigData data) => gym.pages
@@ -605,183 +511,6 @@ class FreyaSetDot extends StatelessWidget {
           color: color,
           borderRadius: const BorderRadius.all(Radius.circular(2)),
           border: color == null ? Border.all(color: c.secondaryLabel, width: 1.5) : null,
-        ),
-      ),
-    );
-  }
-}
-
-/// One hero input: label, the value in the Freya number (tap = keypad), round − / + below.
-class _StepperTile extends StatelessWidget {
-  const _StepperTile({
-    required this.label,
-    required this.short,
-    required this.value,
-    required this.onChanged,
-    required this.step,
-    required this.unitForSpeech,
-  });
-
-  final String label;
-  final String short;
-  final num? value;
-  final ValueChanged<num> onChanged;
-  final num step;
-  final String unitForSpeech;
-
-  num _round(num v) => num.parse(v.toStringAsFixed(2));
-
-  Future<void> _keypad(BuildContext context) async {
-    final ctrl = TextEditingController(
-      // No thousands separator: "1.000" would fail the keypad's own check.
-      text: value == null ? '' : freyaKeypadNum(context, value!),
-    );
-    final m = MaterialLocalizations.of(context);
-    final t = FreyaTexts.of(context);
-    try {
-      final result = await showDialog<num>(
-        context: context,
-        builder: (ctx) {
-          String? error;
-          return StatefulBuilder(
-            builder: (ctx, setDialog) {
-              void submit() {
-                final v = parseFreyaKeypad(ctrl.text);
-                if (v == null) {
-                  setDialog(() => error = t.keypadError(freyaKeypadNum(ctx, Log.MAX_VALUE)));
-                  return;
-                }
-                Navigator.of(ctx).pop(v);
-              }
-
-              return AlertDialog(
-                title: Text(label),
-                content: TextField(
-                  key: const ValueKey('freya-keypad-field'),
-                  controller: ctrl,
-                  autofocus: true,
-                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                  textAlign: TextAlign.center,
-                  style: freyaNumberStyle(34),
-                  decoration: InputDecoration(errorText: error, errorMaxLines: 3),
-                  onSubmitted: (_) => submit(),
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.of(ctx).pop(),
-                    child: Text(m.cancelButtonLabel),
-                  ),
-                  TextButton(onPressed: submit, child: Text(m.okButtonLabel)),
-                ],
-              );
-            },
-          );
-        },
-      );
-      if (result != null) {
-        onChanged(result);
-      }
-    } finally {
-      ctrl.dispose();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = FreyaColors.of(context);
-    final text = Theme.of(context).textTheme;
-    final shown = value == null ? '–' : freyaNum(context, value!);
-    return FreyaChamferCard(
-      padding: const EdgeInsets.fromLTRB(12, 14, 12, 14),
-      child: Column(
-        children: [
-          Text(
-            short.toUpperCase(),
-            semanticsLabel: label,
-            style: text.bodySmall!.copyWith(
-              color: c.secondaryLabel,
-              letterSpacing: 0.6,
-              fontWeight: FontWeight.w600,
-            ),
-            textAlign: TextAlign.center,
-          ),
-          Semantics(
-            button: true,
-            label: FreyaTexts.of(context).tapToType(label, shown, unitForSpeech),
-            excludeSemantics: true,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(12),
-              onTap: () => _keypad(context),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(shown, style: freyaNumberStyle(60, color: c.label)),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              _RoundButton(
-                icon: Icons.remove_rounded,
-                label: FreyaTexts.of(context).lower(label),
-                onTap: value == null
-                    ? null
-                    : () => onChanged(_round((value! - step) < 0 ? 0 : value! - step)),
-              ),
-              _RoundButton(
-                icon: Icons.add_rounded,
-                label: FreyaTexts.of(context).raise(label),
-                onTap: () => onChanged(_round(math.min(Log.MAX_VALUE, (value ?? 0) + step))),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _RoundButton extends StatelessWidget {
-  const _RoundButton({required this.icon, required this.label, required this.onTap});
-
-  final IconData icon;
-  final String label;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = FreyaColors.of(context);
-    // Glyph and tap target grow with the user's text size (V1.1), up to 1.5×.
-    final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.5);
-    return Semantics(
-      button: true,
-      label: label,
-      excludeSemantics: true,
-      child: Material(
-        color: c.fill,
-        shape: RoundedRectangleBorder(
-          borderRadius: const BorderRadius.all(Radius.circular(12)),
-          side: BorderSide(color: c.label.withValues(alpha: 0.08)),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap == null
-              ? null
-              : () {
-                  HapticFeedback.selectionClick();
-                  onTap!();
-                },
-          child: SizedBox.square(
-            dimension: 56 * scale,
-            child: FreyaIcon(icon, size: 28, max: 1.5, color: c.label),
-          ),
         ),
       ),
     );

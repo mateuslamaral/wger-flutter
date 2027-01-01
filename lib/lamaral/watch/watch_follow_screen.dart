@@ -24,16 +24,21 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:wger/core/formatting/formatting.dart';
+import 'package:wger/features/routines/models/slot_entry.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
+import 'package:wger/features/routines/validators.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/lamaral/gym_ui/freya_gym.dart';
 import 'package:wger/lamaral/gym_ui/freya_log_page.dart';
 import 'package:wger/lamaral/gym_ui/freya_rest_page.dart';
+import 'package:wger/lamaral/gym_ui/freya_rir_picker.dart';
+import 'package:wger/lamaral/gym_ui/freya_stepper_tile.dart';
 import 'package:wger/lamaral/gym_ui/strings.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_facts.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 import 'package:wger/lamaral/gym_ui/toast.dart';
@@ -70,7 +75,17 @@ class WatchFollowScreen extends ConsumerStatefulWidget {
 
 /// What the phone's own plan knows about the watch's set (same routine and day): its exercise, the set's keys of
 /// the same slot entry (the diamonds, in order), its planned numbers and its repetition unit (a timed set).
-typedef _PlanSet = ({String? name, List<String> keys, String? target, String? repUnit});
+typedef _PlanSet = ({
+  String? name,
+  List<String> keys,
+  String? target,
+  String? repUnit,
+  bool usesRir,
+  num repStep,
+  num weightStep,
+  String? typeLabel,
+  String comment,
+});
 
 class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with WidgetsBindingObserver {
   Timer? _ask;
@@ -194,21 +209,55 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
 
   Future<void> _menu(WatchFollow f) async {
     final pt = FreyaTexts.of(context).pt;
+    // Gym mode's menu dialog (its card, the close tile, the end button with the flag); its exercise list, swap and
+    // add stay out: the watch picks the set, and the link has no command for them.
     final choice = await showDialog<String>(
       context: context,
-      builder: (ctx) => SimpleDialog(
-        title: Text(FreyaTexts.of(ctx).menu),
-        children: [
-          SimpleDialogOption(
-            onPressed: () => Navigator.of(ctx).pop('pause'),
-            child: Text(f.live.paused ? watchLeadsResume(pt) : watchLeadsPause(pt)),
+      builder: (ctx) {
+        final c = FreyaColors.of(ctx);
+        final t = FreyaTexts.of(ctx);
+        final close = FreyaIconTile(
+          icon: Icons.keyboard_arrow_down_rounded,
+          label: t.close,
+          onPressed: () => Navigator.of(ctx).pop(),
+        );
+        final end = FreyaSecondaryButton(
+          icon: Icons.sports_score_rounded,
+          label: watchLeadsEnd(pt),
+          onPressed: () => Navigator.of(ctx).pop('end'),
+        );
+        return Dialog(
+          insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 40),
+          backgroundColor: c.card,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                FreyaSecondaryButton(
+                  icon: f.live.paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                  label: f.live.paused ? watchLeadsResume(pt) : watchLeadsPause(pt),
+                  onPressed: () => Navigator.of(ctx).pop('pause'),
+                ),
+                const SizedBox(height: 10),
+                if (freyaBigText(ctx)) ...[
+                  end,
+                  const SizedBox(height: 12),
+                  close,
+                ] else
+                  Row(
+                    spacing: 12,
+                    children: [
+                      close,
+                      Expanded(child: end),
+                    ],
+                  ),
+              ],
+            ),
           ),
-          SimpleDialogOption(
-            onPressed: () => Navigator.of(ctx).pop('end'),
-            child: Text(watchLeadsEnd(pt)),
-          ),
-        ],
-      ),
+        );
+      },
     );
     if (!mounted || choice == null) {
       return;
@@ -274,6 +323,12 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
                 ) ??
                 data.textRepr,
       repUnit: data == null ? null : freyaRepUnit(data.repetitionsUnit),
+      usesRir: data?.rir != null,
+      // Gym mode's steps (its log page): the plan's rounding, else 1 and 1.25.
+      repStep: data?.repetitionsRounding ?? 1,
+      weightStep: data?.weightRounding ?? 1.25,
+      typeLabel: data == null || data.type == SlotEntryType.normal ? null : data.type.typeLabel,
+      comment: data?.comment ?? '',
     );
   }
 
@@ -294,8 +349,10 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
     final elapsed = now.difference(start);
     final shown = elapsed.isNegative ? Duration.zero : elapsed;
 
+    // The workout time only where gym mode shows it (its setting).
+    final showTime = ref.watch(gymStateProvider.select((s) => s.showWorkoutDuration));
     final bar = FreyaTopBar(
-      elapsed: _clock(shown),
+      elapsed: showTime ? _clock(shown) : null,
       elapsedLabel: t.elapsed(shown.inMinutes),
       // Out of reach: struck through, as gym mode's sign when the watch isn't with the workout.
       status: f.reachable ? Icons.watch_rounded : Icons.watch_off_outlined,
@@ -343,63 +400,9 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
     final setKey = live.setKey;
     final plan = setKey == null ? null : _planSet(live, setKey);
 
-    if (rest != null && restLeft != null && !restLeft.isNegative) {
-      final i18n = AppLocalizations.of(context);
-      final left = restLeft.inSeconds;
-      final progress = rest.total <= 0 ? 0.0 : (1 - left / rest.total).clamp(0.0, 1.0);
-      final textScale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.5);
-      final screen = MediaQuery.sizeOf(context);
-      final size = _bigText(context)
-          ? math.min(screen.width - 120, screen.height * 0.3)
-          : math.min(300.0 * (1 + (textScale - 1) * 0.35), screen.width - 56);
-      return _page(
-        c,
-        key: 'rest',
-        bar: bar,
-        title: t.rest,
-        children: [
-          ...banners,
-          const SizedBox(height: 12),
-          Center(
-            child: FreyaRestRing(
-              size: size,
-              progress: progress,
-              over: false,
-              time: _clock(Duration(seconds: left)),
-              label: t.restLeft(_clock(Duration(seconds: left))),
-            ),
-          ),
-          const SizedBox(height: 20),
-          if (setKey != null)
-            FreyaUpNextCard(
-              name: live.exercise ?? plan?.name ?? t.workout,
-              setNumber: _setNumber(setKey),
-              sets: [for (final k in plan?.keys ?? const <String>[]) live.done.contains(k)],
-              current: plan?.keys.indexOf(setKey) ?? -1,
-              setText: plan?.target,
-            ),
-        ],
-        button: Row(
-          children: [
-            Expanded(
-              child: FreyaSecondaryButton(
-                onPressed: f.canAct ? _follow.addRest : null,
-                label: i18n.workoutNotificationExtendRest(_restExtension.inSeconds),
-                spoken: t.moreSeconds(_restExtension.inSeconds),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: FreyaPrimaryButton(
-                onPressed: f.canAct ? _follow.skipRest : null,
-                label: t.skipRest,
-                iconOnly: true,
-                icon: Icons.fast_forward_rounded,
-              ),
-            ),
-          ],
-        ),
-      );
+    // The watch keeps its rest until ▶ is tapped there (or here): over, it waits on "Começar", as gym mode's rest page.
+    if (rest != null && restLeft != null) {
+      return _restPage(c, f, rest, restLeft, bar, banners, plan);
     }
 
     // After the last set, or the watch asking "end?": the one thing left is to end it, at once (no second
@@ -423,7 +426,6 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
     }
 
     final lb = _values.weightUnit == 2;
-    final number = NumberFormat.decimalPattern(formatLocale(context).toString());
     final n = _setNumber(setKey);
     final keys = plan?.keys ?? const <String>[];
     final i18n = AppLocalizations.of(context);
@@ -435,80 +437,261 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
       // The watch's exercise (plan §2.8): a swapped exercise or an older copy on the watch is logged to that one.
       title: live.exercise ?? plan?.name ?? t.workout,
       children: [
-        // Which set it is, as gym mode's log page: the diamonds and "3/4" (the total from the phone's plan).
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 20,
-            runSpacing: 8,
-            children: [
-              Semantics(
-                label: keys.isEmpty ? '$n' : i18n.workoutNotificationSetOf(n, keys.length),
-                excludeSemantics: true,
-                child: Row(
-                  key: const ValueKey('watch-follow-set-of'),
-                  mainAxisSize: MainAxisSize.min,
-                  spacing: 8,
-                  children: [
-                    if (keys.length <= 6)
-                      for (final k in keys)
-                        FreyaSetDot(done: live.done.contains(k), current: k == setKey),
-                    Text(
-                      keys.isEmpty ? '$n' : '$n/${keys.length}',
-                      style: freyaNumberStyle(17, color: c.secondaryLabel, weight: FontWeight.w600),
+        // Which set it is, as gym mode's log page: the diamonds and "3/4" (the total from the phone's plan); as its
+        // header, no larger than 1.6x.
+        MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.6,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 20,
+              runSpacing: 8,
+              children: [
+                Semantics(
+                  label: keys.isEmpty ? '$n' : i18n.workoutNotificationSetOf(n, keys.length),
+                  excludeSemantics: true,
+                  child: Row(
+                    key: const ValueKey('watch-follow-set-of'),
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 8,
+                    children: [
+                      if (keys.length <= 6)
+                        for (final k in keys)
+                          FreyaSetDot(done: live.done.contains(k), current: k == setKey),
+                      Text(
+                        keys.isEmpty ? '$n' : '$n/${keys.length}',
+                        style: freyaNumberStyle(
+                          17,
+                          color: c.secondaryLabel,
+                          weight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                // The plan's set and its type ("(DROPSET)"), as gym mode's log page.
+                if (plan?.target case final target?)
+                  Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: target,
+                          semanticsLabel: t.plannedSet(target),
+                          style: freyaNumberStyle(17, color: c.label, weight: FontWeight.w600),
+                        ),
+                        if (plan?.typeLabel case final type?) TextSpan(text: type),
+                      ],
                     ),
-                  ],
-                ),
-              ),
-              if (plan?.target case final target?)
-                Text(
-                  target,
-                  semanticsLabel: t.plannedSet(target),
-                  style: freyaNumberStyle(17, color: c.label, weight: FontWeight.w600),
-                ),
-            ],
+                    style: Theme.of(
+                      context,
+                    ).textTheme.bodyMedium!.copyWith(color: c.secondaryLabel),
+                  ),
+              ],
+            ),
           ),
         ),
+        if (plan != null && plan.comment.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Text(
+              plan.comment,
+              style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: c.secondaryLabel),
+            ),
+          ),
         ...banners,
+        // Gym mode's tiles: tap the number to type it, − / + by the plan's steps.
         _pair(
-          _Stepper(
+          FreyaStepperTile(
             label: repUnit ?? i18n.repetitions,
-            short: (repUnit ?? FreyaTexts.repsShort).toUpperCase(),
-            value: _values.reps == null ? '–' : number.format(_values.reps),
+            short: repUnit ?? FreyaTexts.repsShort,
+            value: _values.reps,
+            step: plan?.repStep ?? 1,
+            unitForSpeech: repUnit ?? t.repetitions,
             enabled: f.canAct,
-            onMinus: () => _edit(_with(reps: math.max(0, (_values.reps ?? 0) - 1))),
-            onPlus: () => _edit(_with(reps: (_values.reps ?? 0) + 1)),
+            onChanged: (v) => _edit(_with(reps: v)),
           ),
-          _Stepper(
-            label: '${t.weight} (${lb ? FreyaTexts.lb : FreyaTexts.kg})',
-            short: (lb ? FreyaTexts.lb : FreyaTexts.kg).toUpperCase(),
-            value: _values.weight == null ? '–' : number.format(_values.weight),
+          FreyaStepperTile(
+            label: '${i18n.weight} (${lb ? FreyaTexts.lb : FreyaTexts.kg})',
+            short: lb ? FreyaTexts.lb : FreyaTexts.kg,
+            value: _values.weight,
+            step: plan?.weightStep ?? 1.25,
+            unitForSpeech: lb ? t.pounds : t.kilos,
             enabled: f.canAct,
-            onMinus: () =>
-                _edit(_with(weight: math.max(0, (_values.weight ?? 0) - (lb ? 5 : 2.5)))),
-            onPlus: () => _edit(_with(weight: (_values.weight ?? 0) + (lb ? 5 : 2.5))),
+            onChanged: (v) => _edit(_with(weight: v)),
           ),
         ),
-        const SizedBox(height: 12),
-        _Stepper(
-          label: FreyaTexts.rir,
-          short: FreyaTexts.rir,
-          value: _values.rir == null ? '–' : number.format(_values.rir),
+        const SizedBox(height: 16),
+        // Gym mode's RiR control (one tap sets, a second clears, +½).
+        FreyaRirPicker(
+          value: _values.rir,
+          planned: plan?.usesRir ?? false,
           enabled: f.canAct,
-          onMinus: () => _edit(_with(rir: math.max(0, (_values.rir ?? 0) - 1))),
-          onPlus: () => _edit(_with(rir: (_values.rir ?? -1) + 1)),
+          onChanged: (v) => _edit(_with(rir: () => v)),
         ),
       ],
       // Gym mode's check button; VoiceOver reads "Registrar série".
       button: FreyaPrimaryButton(
         key: const ValueKey('watch-follow-log'),
-        onPressed: f.canAct && live.canLog ? () => _follow.log(setKey, _values) : null,
+        onPressed: f.canAct && live.canLog ? () => _log(setKey) : null,
         icon: Icons.check_rounded,
         iconOnly: true,
         label: t.saveSet,
       ),
     );
+  }
+
+  /// Gym mode's rest page for the watch's rest: no visible title (the top bar says "Descanso"), the ring over its rune
+  /// pattern at 40 % of the free height, "A seguir" below; +30 s and ▶▶ at 2:3, one above the other with large text;
+  /// over: a green ring and ▶ "Começar série".
+  Widget _restPage(
+    FreyaColors c,
+    WatchFollow f,
+    WatchLinkRest rest,
+    Duration restLeft,
+    Widget bar,
+    List<Widget> banners,
+    _PlanSet? plan,
+  ) {
+    final t = FreyaTexts.of(context);
+    final i18n = AppLocalizations.of(context);
+    final live = f.live;
+    final setKey = live.setKey;
+    final over = restLeft.inSeconds <= 0;
+    final left = over ? 0 : restLeft.inSeconds;
+    final progress = over || rest.total <= 0 ? 1.0 : (1 - left / rest.total).clamp(0.0, 1.0);
+    final time = _clock(Duration(seconds: left));
+    final textScale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.5);
+    final screen = MediaQuery.sizeOf(context);
+    final bigText = _bigText(context);
+    final size = bigText
+        ? math.min(screen.width - 120, screen.height * 0.3)
+        : math.min(300.0 * (1 + (textScale - 1) * 0.35), screen.width - 56);
+    final upNext = setKey == null
+        ? null
+        : FreyaUpNextCard(
+            name: live.exercise ?? plan?.name ?? t.workout,
+            setNumber: _setNumber(setKey),
+            sets: [for (final k in plan?.keys ?? const <String>[]) live.done.contains(k)],
+            current: plan?.keys.indexOf(setKey) ?? -1,
+            setText: plan?.target,
+          );
+    final extend = FreyaSecondaryButton(
+      onPressed: f.canAct ? _follow.addRest : null,
+      label: i18n.workoutNotificationExtendRest(_restExtension.inSeconds),
+      spoken: t.moreSeconds(_restExtension.inSeconds),
+    );
+    final skip = over
+        ? FreyaPrimaryButton(
+            onPressed: f.canAct ? _follow.skipRest : null,
+            label: t.startSet,
+            iconOnly: true,
+            icon: Icons.play_arrow_rounded,
+            color: c.success,
+            foregroundColor: c.onSuccess,
+          )
+        : FreyaPrimaryButton(
+            onPressed: f.canAct ? _follow.skipRest : null,
+            label: t.skipRest,
+            iconOnly: true,
+            icon: Icons.fast_forward_rounded,
+          );
+    return ColoredBox(
+      key: const ValueKey('watch-follow-rest'),
+      color: c.groupedBackground,
+      child: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(header: true, label: t.rest, child: bar),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  const gap = 32.0;
+                  final cards = upNext == null ? 0.0 : 120 * textScale;
+                  // Banners (out of reach, paused, …) come first; the ring then starts below them.
+                  final topGap = banners.isEmpty
+                      ? math.max(12.0, (box.maxHeight - size - gap - cards) * 0.4)
+                      : 12.0;
+                  return FreyaScrollMore(
+                    child: Stack(
+                      children: [
+                        if (banners.isEmpty)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            top: 0,
+                            height: topGap + size + 24,
+                            child: FreyaRunePattern(
+                              focus: Offset(box.maxWidth / 2, topGap + size / 2),
+                              radius: size / 2,
+                            ),
+                          ),
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(20, topGap, 20, 16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              ...banners,
+                              Center(
+                                child: FreyaRestRing(
+                                  size: size,
+                                  progress: progress,
+                                  over: over,
+                                  time: time,
+                                  label: over ? t.restOver : t.restLeft(time),
+                                ),
+                              ),
+                              const SizedBox(height: gap),
+                              ?upNext,
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+            const FreyaToastFloor(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+              child: bigText || over
+                  ? Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        skip,
+                        if (!over) ...[const SizedBox(height: 12), extend],
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        Expanded(flex: 2, child: extend),
+                        const SizedBox(width: 12),
+                        Expanded(flex: 3, child: skip),
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Gym mode's checks before a set is saved (its log page): a wrong number is said, nothing is sent.
+  Future<void> _log(String setKey) async {
+    final error = validateWorkoutLogCrossField(
+      repetitions: _values.reps,
+      weight: _values.weight,
+      i18n: AppLocalizations.of(context),
+    );
+    if (error != null) {
+      showFreyaToast(context, error, worked: false);
+      return;
+    }
+    HapticFeedback.mediumImpact();
+    await _follow.log(setKey, _values);
   }
 
   /// Side by side as on the log page; one above the other with large text.
@@ -523,15 +706,16 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
           ],
         );
 
-  WatchLinkValues _with({num? reps, num? weight, num? rir}) => WatchLinkValues(
+  /// [rir] as a getter, so it can be cleared (null): RiR is optional, reps and weight only step.
+  WatchLinkValues _with({num? reps, num? weight, num? Function()? rir}) => WatchLinkValues(
     reps: reps ?? _values.reps,
     weight: weight ?? _values.weight,
-    rir: rir ?? _values.rir,
+    rir: rir == null ? _values.rir : rir(),
     weightUnit: _values.weightUnit,
   );
 
-  /// The top bar stays; the rest scrolls. The button stays at the bottom, except with large text (it scrolls along,
-  /// as on gym mode's rest page): a small iPhone at 3x has no room for a title, a number and a pinned button.
+  /// The top bar stays; the rest scrolls; the button stays at the bottom, with gym mode's toasts above it (its log
+  /// page). The title is display-sized: past 1.6x it would push the numbers away (gym mode's header).
   Widget _page(
     FreyaColors c, {
     required String key,
@@ -540,8 +724,6 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
     required List<Widget> children,
     required Widget button,
   }) {
-    final bigText = _bigText(context);
-    final pinned = Padding(padding: const EdgeInsets.fromLTRB(20, 8, 20, 16), child: button);
     return ColoredBox(
       key: ValueKey('watch-follow-$key'),
       color: c.groupedBackground,
@@ -553,30 +735,32 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
             Expanded(
               child: SingleChildScrollView(
                 key: PageStorageKey('watch-follow-$key-scroll'),
-                padding: const EdgeInsets.symmetric(horizontal: 20),
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Padding(
-                      padding: const EdgeInsets.only(top: 12, bottom: 12),
-                      child: Semantics(
-                        header: true,
-                        child: Text(
-                          title,
-                          style: Theme.of(
-                            context,
-                          ).textTheme.headlineMedium!.copyWith(fontWeight: FontWeight.w800),
+                      padding: const EdgeInsets.only(top: 8, bottom: 12),
+                      child: MediaQuery.withClampedTextScaling(
+                        maxScaleFactor: 1.6,
+                        child: Semantics(
+                          header: true,
+                          child: Text(
+                            title,
+                            style: Theme.of(
+                              context,
+                            ).textTheme.headlineMedium!.copyWith(fontWeight: FontWeight.w800),
+                          ),
                         ),
                       ),
                     ),
                     ...children,
-                    if (bigText)
-                      Padding(padding: const EdgeInsets.symmetric(vertical: 16), child: button),
                   ],
                 ),
               ),
             ),
-            if (!bigText) pinned,
+            const FreyaToastFloor(),
+            Padding(padding: const EdgeInsets.fromLTRB(20, 8, 20, 16), child: button),
           ],
         ),
       ),
@@ -638,84 +822,6 @@ class _Banner extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// One number in a card, as on gym mode's log page, with − and + (44 pt each): the phone types nothing, so no keyboard
-/// and no locale parsing.
-class _Stepper extends StatelessWidget {
-  const _Stepper({
-    required this.label,
-    required this.short,
-    required this.value,
-    required this.enabled,
-    required this.onMinus,
-    required this.onPlus,
-  });
-
-  /// Read by VoiceOver and in the buttons' names ("Peso (kg)"); [short] is shown as given ("KG", "RiR").
-  final String label;
-  final String short;
-  final String value;
-  final bool enabled;
-  final VoidCallback onMinus;
-  final VoidCallback onPlus;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = FreyaColors.of(context);
-    final text = Theme.of(context).textTheme;
-    final pt = FreyaTexts.of(context).pt;
-    return FreyaChamferCard(
-      padding: const EdgeInsets.fromLTRB(12, 14, 12, 14),
-      child: Column(
-        children: [
-          Semantics(
-            label: label,
-            value: value,
-            excludeSemantics: true,
-            child: Column(
-              children: [
-                Text(
-                  short,
-                  style: text.bodySmall!.copyWith(
-                    color: c.secondaryLabel,
-                    letterSpacing: 0.6,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  textAlign: TextAlign.center,
-                ),
-                SizedBox(
-                  width: double.infinity,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(value, style: freyaNumberStyle(60, color: c.label)),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 6),
-          Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 12,
-            runSpacing: 8,
-            children: [
-              FreyaSquareButton(
-                icon: Icons.remove_rounded,
-                tooltip: watchLeadsMinus(pt, label),
-                onPressed: enabled ? onMinus : null,
-              ),
-              FreyaSquareButton(
-                icon: Icons.add_rounded,
-                tooltip: watchLeadsPlus(pt, label),
-                onPressed: enabled ? onPlus : null,
-              ),
-            ],
-          ),
-        ],
       ),
     );
   }
