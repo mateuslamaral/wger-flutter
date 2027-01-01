@@ -52,6 +52,7 @@ final freyaAppleIcons = <IconData, (IconData, double)>{
   Icons.list_alt_rounded: (CupertinoIcons.list_bullet, 1),
   Icons.menu: (CupertinoIcons.line_horizontal_3, 1),
   Icons.more_horiz_rounded: (CupertinoIcons.ellipsis, 0.95),
+  Icons.photo_outlined: (CupertinoIcons.photo, 1),
   Icons.play_arrow_rounded: (CupertinoIcons.play_fill, 0.75),
   Icons.refresh: (CupertinoIcons.arrow_clockwise, 0.82),
   Icons.refresh_rounded: (CupertinoIcons.arrow_clockwise, 0.82),
@@ -73,6 +74,7 @@ final freyaAppleIcons = <IconData, (IconData, double)>{
 /// Material's, because Apple's set has no good match.
 final freyaKeptIcons = <IconData>{
   Icons.alarm_off,
+  Icons.broken_image_outlined,
   Icons.calculate_outlined,
   Icons.cloud_done_outlined,
   Icons.cloud_off,

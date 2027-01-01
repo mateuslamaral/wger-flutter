@@ -132,6 +132,32 @@ for key, text in {
     'calculationHelpExercises': 'Entre {min} e {max} exercícios, {count} escolhidos.',
     'calculationHelpMaxReps': 'De {min} a {max}. Séries com mais repetições não contam.',
     'calculationHelpWindowDays': 'De {min} a {max}. Até quantos dias atrás uma série conta.',
+    # Settings and About
+    'settingsDataTitle': 'Privacidade e dados',
+    'settingsImageCacheDescription': 'Cache de imagens',
+    'settingsKeepDataOnLogout': 'Manter dados ao sair',
+    'settingsKeepDataOnLogoutDescription': 'Os dados ficam neste aparelho até outra conta entrar.',
+    'settingsVerboseLogging': 'Registros detalhados',
+    'settingsVerboseLoggingDescription': 'Ajuda a entender um problema que não passa.',
+    'aboutViewLicensesTitle': 'Ver licenças',
+    'aboutViewDocsTitle': 'Abrir a documentação',
+    'aboutPrivacyPolicyTitle': 'Termos e política de privacidade',
+    'health': 'Saúde',
+    'healthSync': 'Sincronizar dados de saúde',
+    'healthSyncDescription': 'Traz medidas do corpo do Apple Health ou do Health Connect',
+    'healthSyncSuccess': '{count, plural, one{{count} medida importada} other{{count} medidas importadas}}',
+    'healthSyncPermissionDenied': 'Sem acesso aos dados de saúde',
+    'healthSyncNoData': 'Nenhum dado de saúde encontrado. Veja em {platform} se a Freya pode ler seus dados.',
+    'healthSyncStatus': '{count, plural, =0{Última vez: {time}, nada novo} one{Última vez: {time}, '
+                        '{count} registro novo} other{Última vez: {time}, {count} registros novos}}',
+    'healthSyncSyncing': 'Sincronizando dados de saúde…',
+    'healthSyncNow': 'Sincronizar agora',
+    'healthSyncPermissionMissing': '{platform} não está compartilhando seus dados',
+    'healthSyncGrantAccess': 'Toque para dar acesso de novo',
+    'healthSyncFailed': 'A última sincronização não terminou',
+    'healthConnectInstall': 'Instalar o Health Connect',
+    'healthConnectUpdate': 'Atualizar o Health Connect',
+    'healthConnectRequired': 'O Health Connect é preciso para importar medidas do corpo',
 }.items():
     arb_add('pt_BR', key, text)
 # In pt_BR's file, but in English there
@@ -144,3 +170,22 @@ arb_set('pt_BR', 'newEntry', 'Novo registro', expect='Nova entrada')
 arb_set('pt_BR', 'noMeasurementEntries', 'Você ainda não tem registros', expect='Você não tem entradas de medição')
 arb_set('pt_BR', 'moreMeasurementEntries', 'Adicionar registro', expect='Adicionar nova medição')
 arb_set('pt_BR', 'measurement', 'Medida', expect='Medição')
+arb_set('pt_BR', 'aboutPageTitle', 'Sobre e suporte', expect='Sobre o nós & Suporte')
+arb_set('pt_BR', 'aboutDonateText',
+        'O aplicativo e o serviço são gratuitos, mas desenvolvê-los não é: toma tempo e recursos de voluntários. Sua '
+        'contribuição ajuda a melhorar o aplicativo e a manter o serviço no ar.',
+        expect='Enquanto o aplicativo e serviço é de graça, desenvolvê-lo não é. O desenvolvimento tomar tempo e '
+               'recursos de voluntários. Sua contribuição pode ajudar a tornar o aplicativo melhor e a manter o '
+               'serviço rodando por mais tempo.')
+arb_set('pt_BR', 'webHandoffLinkSubtitle', 'Login social, chave-senha ou SSO', expect='Login social, senha ou SSO')
+arb_set('pt_BR', 'aboutContributeText',
+        'Todo tipo de contribuição é bem-vindo. Se você é desenvolvedor, tradutor ou apaixonado pelo fitness, toda '
+        'ajuda é bem-vinda!',
+        expect='Todos os tipos de contribuidores são bem vindos. Se você é um desenvolvedor, tradutor ou alguém '
+               'apaixonado pelo fitness, toda ajuda é bem vinda!')
+arb_set('pt_BR', 'applicationLogs', 'Registros do aplicativo', expect='Registros de aplicativos')
+arb_set('pt_BR', 'aboutSourceListTitle', 'Ver o código-fonte', expect='Ver o código fonte')
+arb_set('pt_BR', 'aboutTranslationListTitle', 'Traduzir o aplicativo', expect='Traduzir a aplicação')
+arb_set('pt_BR', 'selectAvailablePlates', 'Anilhas disponíveis', expect='Selecione os pesos disponíveis')
+arb_set('pt_BR', 'useMetric', 'Unidades métricas', expect='Use unidades métricas para peso corporal')
+arb_set('pt_BR', 'systemMode', 'Padrão do sistema', expect='Configurações do sistema')

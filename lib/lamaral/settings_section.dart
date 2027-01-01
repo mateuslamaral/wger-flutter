@@ -38,9 +38,12 @@ class FreyaSettingsSection extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         ListTile(
-          title: Text(
-            freyaSettingsSectionTitle,
-            style: Theme.of(context).textTheme.headlineSmall,
+          title: Semantics(
+            header: true,
+            child: Text(
+              freyaSettingsSectionTitle,
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
           ),
         ),
         ...tiles,

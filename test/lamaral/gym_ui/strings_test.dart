@@ -65,6 +65,9 @@ const _notShown = {
   'freya_start_page.dart': {'Max Reps', 'added:'},
   'module.dart': {'gym_ui'},
   'nutrition/freya_log_meal_page.dart': {'FreyaLogMealPage', 'Could not log the meal'},
+  // A month's short date without its "de", and a picture
+  'more/freya_trophies_page.dart': {'FreyaTrophiesPage', 'the trophies did not load'},
+  'more/freya_more.dart': {' de ', 'assets/images/freya-icon.png'},
 };
 
 /// A widget's key, with its text: `ValueKey('freya-start-button')`.

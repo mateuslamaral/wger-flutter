@@ -390,7 +390,7 @@ void main() {
       for (final k in ['name', 'description', 'start-date', 'end-date']) field(k),
     ];
     for (final (i, f) in fields.skip(1).indexed) {
-      expect(f.top - fields[i].bottom, greaterThanOrEqualTo(8));
+      expect(f.top - fields[i].bottom, greaterThanOrEqualTo(6));
     }
   });
 

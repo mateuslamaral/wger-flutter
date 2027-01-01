@@ -27,6 +27,7 @@ import 'package:wger/features/measurements/screens/measurement_entries_screen.da
 import 'package:wger/features/measurements/screens/weight_screen.dart';
 import 'package:wger/features/measurements/widgets/charts/spark_charts.dart';
 import 'package:wger/features/measurements/widgets/forms/group_entry.dart';
+import 'package:wger/features/measurements/widgets/helpers.dart' show MeasurementChartArea;
 
 import '../../../../test_data/body_weight.dart';
 import '../finders.dart';
@@ -164,6 +165,15 @@ void main() {
     expect(find.text('Sem dados'), findsOneWidget);
     // One can't be reordered
     expect(find.byTooltip('Reordenar medidas'), findsNothing);
+  });
+
+  testBody('the small lines make room for large text', (t) async {
+    await pumpBody(t, _route);
+    expect(find.byType(MeasurementChartArea<Widget>), findsWidgets);
+    await t.pumpWidget(const SizedBox());
+    await pumpBody(t, _route, textScale: 2);
+    expect(find.text('Cintura'), findsOneWidget);
+    expect(find.byType(MeasurementChartArea<Widget>), findsNothing);
   });
 
   testBody('a list that did not load can be tried again', (t) async {

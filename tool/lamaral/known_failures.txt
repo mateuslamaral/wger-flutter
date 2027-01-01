@@ -181,3 +181,9 @@ test/features/routines/screens/routine_list_screen_test.dart::Creating a routine
 test/features/routines/screens/routine_list_screen_test.dart::Test the form on the workout plan screen::expect=Found 0 widgets with type "FloatingActionButton"
 test/features/routines/screens/routine_list_screen_test.dart::Tests the localization of dates - EN::expect=Found 0 widgets with text "11/1/2024 - 12/1/2024"
 test/features/routines/screens/routine_list_screen_test.dart::Tests the localization of dates - DE::expect=Found 0 widgets with text "1.11.2024 - 1.12.2024"
+#
+# 90_gym_ui settings, photos and trophies (U14): Freya's page replaces upstream's gallery, so its floating button is gone.
+# The "+" that opens the form, and that it is off without the internet, are covered by
+# test/lamaral/gym_ui/more/freya_photos_page_test.dart.
+test/features/gallery/screens/gallery_screen_test.dart::Add button opens the image form when online::expect=Bad state: No element
+test/features/gallery/screens/gallery_screen_test.dart::Add button is disabled when offline::expect=Bad state: No element

@@ -482,4 +482,20 @@ class FreyaTexts {
   String get otherMuscles => _t('Secundários', 'Secondary');
   String get notes => _t('Notas', 'Notes');
   String get variations => _t('Variações', 'Variations');
+
+  // --- settings, photos and trophies -------------------------------------------------------------------------------
+
+  String get privacyAndData => _t('Privacidade e dados', 'Privacy and data');
+  String get clearImages => _t('Limpar imagens', 'Clear images');
+  String get appearance => _t('Aparência', 'Appearance');
+  String get photos => _t('Fotos', 'Photos');
+  String get photo => _t('Foto', 'Photo');
+  String get newPhoto => _t('Nova foto', 'New photo');
+  String get editPhoto => _t('Editar foto', 'Edit photo');
+  String get deletePhoto => _t('Excluir foto', 'Delete photo');
+  String get noPhotos => _t('Nenhuma foto', 'No photos');
+  String nOf(int n, int of) => _t('$n de $of', '$n of $of');
+  String get trophiesWon => _t('Ganhos', 'Won');
+  String get trophiesOpen => _t('A ganhar', 'To win');
+  String trophyWonOn(String day) => _t('ganho em $day', 'won on $day');
 }
