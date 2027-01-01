@@ -22,6 +22,7 @@
 import 'dart:async';
 
 import 'package:clock/clock.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:wger/core/form_screen.dart';
@@ -29,11 +30,13 @@ import 'package:wger/core/formatting/formatting.dart';
 import 'package:wger/core/material.dart';
 import 'package:wger/core/wide_screen_wrapper.dart';
 import 'package:wger/features/nutrition/models/ingredient.dart';
+import 'package:wger/features/nutrition/models/meal.dart';
 import 'package:wger/features/nutrition/models/nutritional_goals.dart';
 import 'package:wger/features/nutrition/models/nutritional_plan.dart';
 import 'package:wger/features/nutrition/models/nutritional_values.dart';
 import 'package:wger/features/nutrition/screens/log_meal_screen.dart';
 import 'package:wger/features/nutrition/screens/nutritional_diary_screen.dart';
+import 'package:wger/features/nutrition/widgets/helpers.dart';
 import 'package:wger/lamaral/gym_ui/dashboard/freya_dash_parts.dart';
 import 'package:wger/lamaral/gym_ui/freya_gym.dart';
 import 'package:wger/lamaral/gym_ui/strings.dart';
@@ -167,6 +170,16 @@ String freyaPlanDay(BuildContext context, DateTime day) {
   return day.year == clock.now().year ? short : '$short ${day.year}';
 }
 
+/// "Ter, 29 dez", with the year unless it is this one; [spoken]: in full.
+String freyaDiaryDay(BuildContext context, DateTime day, {bool spoken = false}) {
+  final text = spoken ? freyaSpokenDate(context, day) : freyaLongDate(context, day);
+  return day.year == clock.now().year ? text : '$text ${day.year}';
+}
+
+/// A meal may have no name.
+String freyaMealName(BuildContext context, Meal meal) =>
+    meal.name.trim().isEmpty ? FreyaTexts.of(context).meal : meal.name;
+
 typedef FreyaNutrient = ({String label, double value, double? goal, String unit, int decimals});
 
 /// Energy, protein, carbohydrates, fat and fibre with their goals. A goal of 0 is no goal.
@@ -254,7 +267,12 @@ class FreyaNutrientRow extends StatelessWidget {
             ),
             if (goal != null) ...[
               const SizedBox(height: 6),
-              FreyaGoalBar(value: value / goal),
+              // Over only where the numbers say so: 30,2 of 30 reads "30 / 30"
+              FreyaGoalBar(
+                value: value > goal && amount == freyaAmount(context, goal, decimals: decimals)
+                    ? 1
+                    : value / goal,
+              ),
             ],
           ],
         ),
@@ -306,8 +324,7 @@ class _GoalBarPainter extends CustomPainter {
       ..save()
       ..clipRRect(bar(size.width))
       ..drawRRect(bar(size.width * (value > 1 ? 1 : value)), Paint()..color = color);
-    // Less than half a percent over shows as the goal itself
-    if (value > 1.005) {
+    if (value > 1) {
       final x = size.width / value;
       canvas
         ..drawRect(Rect.fromLTWH(x - 3, 0, 6, size.height), Paint()..color = track)
@@ -388,46 +405,66 @@ class FreyaFoodRow extends StatelessWidget {
       FreyaTexts.kcal(freyaAmount(context, values.energy)),
       style: text.titleSmall,
     );
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        children: [
-          Expanded(
-            child: MergeSemantics(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (big)
-                    name
-                  else
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.baseline,
-                      textBaseline: TextBaseline.alphabetic,
-                      children: [
-                        Expanded(child: name),
-                        const SizedBox(width: 12),
-                        energy,
-                      ],
-                    ),
-                  const SizedBox(height: 2),
-                  Wrap(
-                    spacing: 12,
+    return Row(
+      children: [
+        Expanded(
+          child: _FoodDetails(
+            food: food,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (big)
+                  name
+                else
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
                     children: [
-                      if (time != null) Text(time!, style: quiet),
-                      Text(portion, style: quiet),
-                      if (big) energy,
-                      FreyaMacros(values),
+                      Expanded(child: name),
+                      const SizedBox(width: 12),
+                      energy,
                     ],
                   ),
-                  if (comment?.isNotEmpty ?? false) Text(comment!, style: quiet),
-                ],
-              ),
+                const SizedBox(height: 2),
+                Wrap(
+                  spacing: 12,
+                  children: [
+                    if (time != null) Text(time!, style: quiet),
+                    Text(portion, style: quiet),
+                    if (big) energy,
+                    FreyaMacros(values),
+                  ],
+                ),
+                if (comment?.isNotEmpty ?? false) Text(comment!, style: quiet),
+              ],
             ),
           ),
-          if (trailing != null) ...[const SizedBox(width: 4), trailing!],
-        ],
-      ),
+        ),
+        if (trailing != null) ...[const SizedBox(width: 4), trailing!],
+      ],
     );
+  }
+}
+
+/// A tap on a food opens all about it, as its picture does in upstream.
+class _FoodDetails extends ConsumerWidget {
+  const _FoodDetails({required this.food, required this.child});
+
+  final Ingredient? food;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final food = this.food;
+    final row = Padding(padding: const EdgeInsets.symmetric(vertical: 6), child: child);
+    return food == null
+        ? MergeSemantics(child: row)
+        : MergeSemantics(
+            child: Semantics(
+              button: true,
+              child: InkWell(onTap: () => showIngredientDetails(context, ref, food), child: row),
+            ),
+          );
   }
 }
 

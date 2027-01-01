@@ -49,9 +49,10 @@ class FreyaDiaryPage extends ConsumerWidget {
     final eaten = plan.getValuesForDate(date);
     final goals = plan.nutritionalGoals;
     // In the order they were first eaten
-    final groups = groupBy(logs, (LogItem l) => l.mealId);
+    final meals = {for (final m in plan.meals) m.id: freyaMealName(context, m)};
+    final groups = groupBy(logs, (LogItem l) => meals.containsKey(l.mealId) ? l.mealId : null);
     return FreyaNutritionPage(
-      title: freyaLongDate(context, date),
+      title: freyaDiaryDay(context, date),
       children: [
         if (eaten == null)
           FreyaNoteCard(sign: Icons.restaurant_rounded, title: t.nothingLogged)
@@ -65,10 +66,7 @@ class FreyaDiaryPage extends ConsumerWidget {
             ],
           ),
         for (final MapEntry(key: mealId, value: entries) in groups.entries)
-          _GroupCard(
-            plan.meals.firstWhereOrNull((m) => m.id == mealId)?.name ?? t.outsideMeals,
-            entries,
-          ),
+          _GroupCard(meals[mealId] ?? t.outsideMeals, entries),
       ],
     );
   }

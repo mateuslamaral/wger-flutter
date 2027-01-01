@@ -80,6 +80,24 @@ void main() {
     expect(freyaPlanDay(context, DateTime(year - 1, 3, 9)), '9 mar ${year - 1}');
   });
 
+  testWidgets('a goal met but for the decimals is met, not passed', (t) async {
+    Future<double> bar(double value) async {
+      final row = FreyaNutrientRow((
+        label: 'Fibra',
+        value: value,
+        goal: 30,
+        unit: 'g',
+        decimals: 0,
+      ));
+      await pumpApp(t, Theme(data: freyaTheme(Brightness.dark), child: row));
+      return t.widget<FreyaGoalBar>(find.byType(FreyaGoalBar)).value;
+    }
+
+    expect(await bar(30.4), 1);
+    expect(await bar(30.6), greaterThan(1));
+    expect(await bar(29.6), lessThan(1));
+  });
+
   group('the bar', () {
     Future<void> bar(WidgetTester t, double value) => pumpApp(
       t,

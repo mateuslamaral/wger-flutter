@@ -106,6 +106,34 @@ void main() {
     await t.pump(const Duration(seconds: 5));
   });
 
+  testNutri('an entry that a sync takes away while the question is open', (t) async {
+    final logs = StreamController<List<LogItem>>();
+    addTearDown(logs.close);
+    logs.add(nutriLogs());
+    final n = await open(t, logs: logs.stream);
+    await t.tap(find.byTooltip('Excluir Ovo mexido'));
+    await t.pumpAndSettle();
+    logs.add([nutriLogs().first]);
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('delete-button')));
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    expect(find.byType(AlertDialog), findsNothing);
+    verify(n.repo.deleteLogLocalDrift('2-29-7')).called(1);
+  });
+
+  testNutri('entries of a deleted meal stand with those of no meal', (t) async {
+    await pumpNutri(
+      t,
+      _route,
+      arguments: NutritionalDiaryArguments(nutriPlan(), DateTime(2026, 12, 29)),
+      height: 4000,
+      overrides: (n) => nutriOverrides(n, meals: [nutriMeals().first]),
+    );
+    expect(find.text('Fora das refeições'), findsOneWidget);
+    expect(find.text('640\u00A0kcal'), findsOneWidget);
+  });
+
   testNutri('a day without entries says so', (t) async {
     await open(t, list: []);
     expect(find.text('Nada registrado'), findsOneWidget);

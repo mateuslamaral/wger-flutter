@@ -95,7 +95,7 @@ class FreyaMealTitle extends StatelessWidget {
       children: [
         Row(
           children: [
-            Flexible(child: Text(meal.name, style: text.titleMedium)),
+            Flexible(child: Text(freyaMealName(context, meal), style: text.titleMedium)),
             if (meal.isRealMeal && meal.diaryEntriesToday.isNotEmpty) ...[
               const SizedBox(width: 8),
               FreyaIcon(
@@ -151,7 +151,7 @@ class _FreyaMealCardState extends ConsumerState<FreyaMealCard> {
     final t = FreyaTexts.of(context);
     final planned = meal.plannedNutritionalValues.energy;
     return FreyaDashCard(
-      padding: const EdgeInsets.fromLTRB(16, 12, 12, 14),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
       children: [
         Row(
           children: [
@@ -165,11 +165,12 @@ class _FreyaMealCardState extends ConsumerState<FreyaMealCard> {
                 child: FreyaMealTitle(meal),
               ),
             ),
-            if (meal.isRealMeal) ...[
+            // While the plan is edited a "+" would read as adding to it
+            if (meal.isRealMeal && !_edit) ...[
               const SizedBox(width: 12),
               FreyaSquareButton(
                 icon: Icons.add_rounded,
-                tooltip: t.log(meal.name),
+                tooltip: t.log(freyaMealName(context, meal)),
                 onPressed: () => unawaited(
                   Navigator.pushNamed(
                     context,
@@ -183,10 +184,7 @@ class _FreyaMealCardState extends ConsumerState<FreyaMealCard> {
         ),
         if (planned > 0) ...[
           const SizedBox(height: 10),
-          Padding(
-            padding: const EdgeInsets.only(right: 4),
-            child: FreyaGoalBar(value: meal.loggedNutritionalValuesToday.energy / planned),
-          ),
+          FreyaGoalBar(value: meal.loggedNutritionalValuesToday.energy / planned),
         ],
         if (_open) ..._inside(context),
       ],
@@ -206,6 +204,11 @@ class _FreyaMealCardState extends ConsumerState<FreyaMealCard> {
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Text(t.noFood, style: text.bodyMedium!.copyWith(color: c.secondaryLabel)),
+          )
+        else
+          Padding(
+            padding: const EdgeInsets.only(top: 2, bottom: 6),
+            child: FreyaMacros(meal.plannedNutritionalValues),
           ),
         for (final item in meal.mealItems)
           FreyaFoodRow(
@@ -233,7 +236,7 @@ class _FreyaMealCardState extends ConsumerState<FreyaMealCard> {
             padding: const EdgeInsets.only(top: 6),
             child: FreyaSquareButton(
               icon: _edit ? Icons.check_rounded : Icons.edit_rounded,
-              tooltip: _edit ? t.done : t.editNamed(meal.name),
+              tooltip: _edit ? t.done : t.editNamed(freyaMealName(context, meal)),
               onPressed: () => setState(() => _edit = !_edit),
             ),
           ),
@@ -243,13 +246,14 @@ class _FreyaMealCardState extends ConsumerState<FreyaMealCard> {
 
   Widget _bin(MealItem item) {
     final name = item.ingredient?.name ?? '…';
+    final nutrition = ref.read(nutritionProvider.notifier);
     return FreyaBinButton(
       label: FreyaTexts.of(context).deleteNamed(name),
       onPressed: () => unawaited(
         showConfirmDeleteDialog(
           context,
           itemName: name,
-          onConfirm: () => ref.read(nutritionProvider.notifier).deleteMealItem(item),
+          onConfirm: () => nutrition.deleteMealItem(item),
         ),
       ),
     );
@@ -257,6 +261,8 @@ class _FreyaMealCardState extends ConsumerState<FreyaMealCard> {
 
   List<Widget> _editRows(BuildContext context) {
     final t = FreyaTexts.of(context);
+    // Taken now: with the question still open, a sync may take the card away
+    final nutrition = ref.read(nutritionProvider.notifier);
     Widget row(IconData icon, String label, VoidCallback onTap) => Semantics(
       container: true,
       button: true,
@@ -294,8 +300,8 @@ class _FreyaMealCardState extends ConsumerState<FreyaMealCard> {
         () => unawaited(
           showConfirmDeleteDialog(
             context,
-            itemName: meal.name,
-            onConfirm: () => ref.read(nutritionProvider.notifier).deleteMeal(meal),
+            itemName: freyaMealName(context, meal),
+            onConfirm: () => nutrition.deleteMeal(meal),
           ),
         ),
       ),
@@ -314,6 +320,7 @@ class FreyaLogRow extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final name = log.ingredient?.name ?? '…';
+    final nutrition = ref.read(nutritionProvider.notifier);
     return FreyaFoodRow(
       food: log.ingredient,
       portion: freyaPortion(context, log.amount, log.weightUnitObj?.name),
@@ -327,7 +334,7 @@ class FreyaLogRow extends ConsumerWidget {
                 showConfirmDeleteDialog(
                   context,
                   itemName: name,
-                  onConfirm: () => ref.read(nutritionProvider.notifier).deleteLog(log.id!),
+                  onConfirm: () => nutrition.deleteLog(log.id!),
                 ),
               ),
             )

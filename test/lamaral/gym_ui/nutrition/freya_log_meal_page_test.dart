@@ -156,6 +156,29 @@ void main() {
     await t.pump(const Duration(seconds: 10));
   });
 
+  testNutri('a save that fails halfway: trying again logs only the rest', (t) async {
+    final n = await open(t);
+    final saved = <int>[];
+    var full = true;
+    when(n.repo.addLogLocalDrift(any)).thenAnswer((i) async {
+      final log = i.positionalArguments[0] as LogItem;
+      if (full && saved.length == 1) {
+        throw StateError('disk full');
+      }
+      saved.add(log.ingredientId);
+    });
+    await t.tap(button);
+    await t.pumpAndSettle();
+    expect(saved, [4]);
+    full = false;
+    await t.pump(const Duration(seconds: 10));
+    await t.tap(button);
+    await t.pumpAndSettle();
+    expect(saved, [4, 5, 6]);
+    expect(find.text('home'), findsOneWidget);
+    await t.pump(const Duration(seconds: 5));
+  });
+
   testNutri('a meal without foods has nothing to log', (t) async {
     await open(t, meal: nutriMeals().first.copyWith(mealItems: []));
     expect(find.text('Sem alimentos'), findsOneWidget);

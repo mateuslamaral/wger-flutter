@@ -193,6 +193,7 @@ List<Override> nutriOverrides(
   List<NutritionalPlan>? plans,
   Stream<List<NutritionalPlan>> Function()? plansFrom,
   List<Meal>? meals,
+  Stream<List<Meal>>? mealsFrom,
   List<LogItem>? logs,
   Stream<List<LogItem>>? logsFrom,
   List<num> weights = const [79.2, 79.5, 79.6, 79.9, 80.1, 80.3],
@@ -201,7 +202,9 @@ List<Override> nutriOverrides(
   when(
     n.repo.watchAllDrift(),
   ).thenAnswer((_) => plansFrom?.call() ?? Stream.value(plans ?? [nutriPlan(), nutriOldPlan]));
-  when(n.repo.watchAllMealsHydrated()).thenAnswer((_) => Stream.value(meals ?? nutriMeals()));
+  when(
+    n.repo.watchAllMealsHydrated(),
+  ).thenAnswer((_) => mealsFrom ?? Stream.value(meals ?? nutriMeals()));
   when(
     n.repo.watchAllLogsHydrated(),
   ).thenAnswer((_) => logsFrom ?? Stream.value(logs ?? nutriLogs()));

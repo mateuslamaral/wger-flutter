@@ -347,7 +347,7 @@ class FreyaTexts {
     '$protein g of protein, $carbs g of carbs, $fat g of fat',
   );
   String get sevenDayAverage => _t('média de 7 dias', '7-day average');
-  String get sevenDays => _t('7 dias', '7 days');
+  String get sevenDays => _t('Média 7 dias', '7-day avg');
   String get todayTab => _t('Hoje', 'Today');
   String get logMeal => _t('Registrar refeição', 'Log meal');
   String get logFood => _t('Registrar alimento', 'Log food');

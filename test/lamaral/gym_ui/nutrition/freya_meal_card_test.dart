@@ -16,11 +16,15 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mockito/mockito.dart';
+import 'package:wger/features/nutrition/models/meal.dart';
 import 'package:wger/features/nutrition/screens/log_meal_screen.dart';
 import 'package:wger/features/nutrition/screens/nutritional_plan_screen.dart';
+import 'package:wger/features/nutrition/widgets/ingredient_dialogs.dart';
 import 'package:wger/lamaral/gym_ui/nutrition/freya_meal_card.dart';
 
 import '../finders.dart';
@@ -128,6 +132,71 @@ void main() {
     await t.pumpAndSettle();
     verify(n.repo.deleteMealLocalDrift(jantar)).called(1);
     await t.pump(const Duration(seconds: 5));
+  });
+
+  for (final what in ['Excluir Filé de tilápia assado', 'Excluir refeição']) {
+    testNutri('$what: a sync takes it away while the question is open', (t) async {
+      final meals = StreamController<List<Meal>>();
+      addTearDown(meals.close);
+      meals.add(nutriMeals());
+      final n = await pumpNutri(
+        t,
+        NutritionalPlanScreen.routeName,
+        arguments: planId,
+        height: 4000,
+        overrides: (n) => nutriOverrides(n, mealsFrom: meals.stream),
+      );
+      await t.tap(find.text('Jantar'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Editar Jantar'));
+      await t.pumpAndSettle();
+      await t.tap(what == 'Excluir refeição' ? find.text(what) : find.byTooltip(what));
+      await t.pumpAndSettle();
+      meals.add(nutriMeals()..removeLast());
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('delete-button')));
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      expect(find.byType(AlertDialog), findsNothing);
+      if (what == 'Excluir refeição') {
+        verify(n.repo.deleteMealLocalDrift(jantar)).called(1);
+      } else {
+        verify(n.repo.deleteMealItemLocalDrift('jantar-9')).called(1);
+      }
+    });
+  }
+
+  testNutri('while the plan is edited, no "+" that logs', (t) async {
+    await open(t, unfold: ['Jantar']);
+    expect(find.byTooltip('Registrar Jantar'), findsOneWidget);
+    await t.tap(find.byTooltip('Editar Jantar'));
+    await t.pumpAndSettle();
+    expect(find.byTooltip('Registrar Jantar'), findsNothing);
+  });
+
+  testNutri('unfolded, the meal has its sum, and a food opens all about it', (t) async {
+    await open(t, unfold: ['Jantar']);
+    expect(spoken('54 g de proteína, 45 g de carboidratos, 6 g de gordura'), findsOneWidget);
+    await t.tap(find.text('Filé de tilápia assado'));
+    await t.pumpAndSettle();
+    expect(find.byType(IngredientDetailsDialog), findsOneWidget);
+  });
+
+  testNutri('a meal without a name is called a meal', (t) async {
+    final n = await open(
+      t,
+      meals: [
+        for (final m in nutriMeals())
+          if (m.id == jantar) m.copyWith(name: '') else m,
+      ],
+    );
+    await t.tap(find.byTooltip('Registrar Refeição'));
+    await t.pumpAndSettle();
+    expect(n.pushed.last.name, LogMealScreen.routeName);
+    expect(
+      find.descendant(of: find.byType(AppBar), matching: find.text('Refeição')),
+      findsOneWidget,
+    );
   });
 
   testNutri('a meal still without foods says so, and has no bar', (t) async {

@@ -105,9 +105,8 @@ class FreyaPlanWeightCard extends ConsumerWidget {
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
       children: [
         FreyaLinkRow(
-          title: '',
+          title: t.weight,
           icon: Icons.monitor_weight_outlined,
-          titleLabel: t.weight,
           note: weight.change,
           noteLabel: t.weightChange(weight.change),
           noteStyle: Theme.of(context).textTheme.titleMedium,

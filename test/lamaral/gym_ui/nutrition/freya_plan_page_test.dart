@@ -53,7 +53,7 @@ void main() {
     await open(t);
     expect(spoken('1.070 de 2.400~kcal'), findsWidgets);
     expect(spoken('88 de 160~g'), findsOneWidget);
-    await t.tap(find.text('7 dias'));
+    await t.tap(find.text('Média 7 dias'));
     await t.pumpAndSettle();
     expect(spoken('2.234 de 2.400~kcal'), findsOneWidget);
     expect(spoken('88 de 160~g'), findsNothing);
@@ -177,6 +177,24 @@ void main() {
   testNutri('what was eaten outside the meals has a card', (t) async {
     await open(t);
     expect(find.text('Fora das refeições'), findsOneWidget);
+  });
+
+  testNutri('what was logged for a deleted meal is there too', (t) async {
+    await open(
+      t,
+      overrides: (n) => nutriOverrides(n, meals: nutriMeals()..removeWhere((m) => m.id == almoco)),
+    );
+    // The banana's 98 and the lunch's 542
+    expect(find.text('640\u00A0kcal'), findsOneWidget);
+  });
+
+  testNutri('days of another year say which', (t) async {
+    final last = nutriLogs().first.copyWith(id: 'old', datetime: DateTime(2025, 12, 28, 8));
+    final n = await open(t, overrides: (n) => nutriOverrides(n, logs: [nutriLogs().first, last]));
+    await t.tap(find.text('Dom, 28 dez 2025'));
+    await t.pumpAndSettle();
+    expect(n.pushed.last.name, NutritionalDiaryScreen.routeName);
+    expect(find.text('Dom, 28 dez 2025'), findsOneWidget);
   });
 
   testNutri('with nothing eaten outside the meals there is no such card', (t) async {

@@ -79,7 +79,16 @@ class FreyaPlanPage extends ConsumerWidget {
     if (plan == null) {
       return objectGoneRedirect(context);
     }
-    final others = plan.pseudoMealOthers(t.outsideMeals);
+    // Also what was logged for a meal that is no longer there
+    final meals = {for (final m in plan.meals) m.id};
+    final others = plan
+        .pseudoMealOthers(t.outsideMeals)
+        .copyWith(
+          diaryEntries: [
+            for (final l in plan.diaryEntries)
+              if (!meals.contains(l.mealId)) l,
+          ],
+        );
     return FreyaNutritionPage(
       title: plan.getLabel(context),
       actions: [_menu(context, ref, plan)],
@@ -199,7 +208,10 @@ class _EatenCardState extends State<_EatenCard> {
             ButtonSegment(value: false, label: Text(t.todayTab)),
             ButtonSegment(
               value: true,
-              label: Text(t.sevenDays, semanticsLabel: t.sevenDayAverage),
+              label: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(t.sevenDays, semanticsLabel: t.sevenDayAverage),
+              ),
             ),
           ],
           selected: {_week},
@@ -265,8 +277,8 @@ class _DaysCardState extends State<_DaysCard> {
         const SizedBox(height: 8),
         for (final MapEntry(key: day, value: eaten) in _all ? days : days.take(_few)) ...[
           FreyaLinkRow(
-            title: day == today ? freyaCapital(t.today) : freyaLongDate(context, day),
-            titleLabel: day == today ? null : freyaSpokenDate(context, day),
+            title: day == today ? freyaCapital(t.today) : freyaDiaryDay(context, day),
+            titleLabel: day == today ? null : freyaDiaryDay(context, day, spoken: true),
             style: Theme.of(context).textTheme.bodyLarge,
             note: FreyaTexts.kcal(freyaAmount(context, eaten.energy)),
             noteLabel: goal == null

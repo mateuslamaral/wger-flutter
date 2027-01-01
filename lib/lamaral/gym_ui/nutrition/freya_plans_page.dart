@@ -141,10 +141,10 @@ class FreyaPlanDates extends StatelessWidget {
       end == null ? t.sinceDate(from) : '$from – ${freyaPlanDay(context, end)}',
       icon: Icons.edit_calendar_rounded,
       label: end == null
-          ? t.sinceDate(freyaSpokenDate(context, plan.startDate))
+          ? t.sinceDate(freyaDiaryDay(context, plan.startDate, spoken: true))
           : t.fromTo(
-              freyaSpokenDate(context, plan.startDate),
-              freyaSpokenDate(context, end),
+              freyaDiaryDay(context, plan.startDate, spoken: true),
+              freyaDiaryDay(context, end, spoken: true),
             ),
     );
   }

@@ -137,6 +137,9 @@ class _FreyaLogMealPageState extends ConsumerState<FreyaLogMealPage> {
 
   int _percent = 100;
   bool _saving = false;
+
+  /// How many foods are in the diary already: after a failure only the rest is tried again.
+  int _saved = 0;
   DateTime _date = clock.now();
   TimeOfDay _time = TimeOfDay.fromDateTime(clock.now());
 
@@ -158,12 +161,12 @@ class _FreyaLogMealPageState extends ConsumerState<FreyaLogMealPage> {
     final navigator = Navigator.of(context);
     final said = AppLocalizations.of(context).mealLogged;
     try {
-      await ref
-          .read(nutritionProvider.notifier)
-          .logMealToDiary(
-            meal,
-            DateTime(_date.year, _date.month, _date.day, _time.hour, _time.minute),
-          );
+      final nutrition = ref.read(nutritionProvider.notifier);
+      final at = DateTime(_date.year, _date.month, _date.day, _time.hour, _time.minute);
+      for (final item in meal.mealItems.skip(_saved)) {
+        await nutrition.logMealToDiary(meal.copyWith(mealItems: [item]), at);
+        _saved++;
+      }
     } catch (e, s) {
       _logger.warning('Could not log the meal', e, s);
       if (mounted) {
@@ -188,9 +191,10 @@ class _FreyaLogMealPageState extends ConsumerState<FreyaLogMealPage> {
     final c = FreyaColors.of(context);
     final text = Theme.of(context).textTheme;
     final meal = _portion;
+    final name = freyaMealName(context, meal);
     if (meal.mealItems.isEmpty) {
       return FreyaNutritionPage(
-        title: meal.name,
+        title: name,
         children: [FreyaNoteCard(sign: Icons.restaurant_rounded, title: t.noFood)],
       );
     }
@@ -209,12 +213,29 @@ class _FreyaLogMealPageState extends ConsumerState<FreyaLogMealPage> {
       labelText: t.time,
       onChanged: (time) => _time = time,
     );
+    final theme = Theme.of(context);
+    // The label inside the field: here it lies on the page, where half in and half out looks broken
+    final border = UnderlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: BorderSide.none,
+    );
+    Widget field(Widget child) => Theme(
+      data: theme.copyWith(
+        inputDecorationTheme: theme.inputDecorationTheme.copyWith(
+          border: border,
+          enabledBorder: border,
+          focusedBorder: border,
+          contentPadding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+        ),
+      ),
+      child: child,
+    );
     return FreyaNutritionPage(
-      title: meal.name,
+      title: name,
       bottom: FreyaPrimaryButton(
         icon: Icons.check_rounded,
         label: t.logIt,
-        spoken: t.log(meal.name),
+        spoken: t.log(name),
         onPressed: _saving || !meal.mealItems.every(_fits) ? null : () => unawaited(_save(meal)),
       ),
       children: [
@@ -304,15 +325,15 @@ class _FreyaLogMealPageState extends ConsumerState<FreyaLogMealPage> {
         ),
         const SizedBox(height: 6),
         if (freyaBigText(context)) ...[
-          date,
+          field(date),
           const SizedBox(height: 10),
-          time,
+          field(time),
         ] else
           Row(
             children: [
-              Expanded(child: date),
+              Expanded(child: field(date)),
               const SizedBox(width: 10),
-              Expanded(child: time),
+              Expanded(child: field(time)),
             ],
           ),
         const SizedBox(height: 12),
