@@ -37,8 +37,8 @@ class FreyaPastLogsCard extends StatefulWidget {
   /// This exercise's sets in this routine, newest first.
   final List<Log> logs;
 
-  /// A tapped set: its numbers go into the set on screen.
-  final void Function(Log log) onCopy;
+  /// A tapped set: its numbers go into the set on screen. Null: the sets can't be tapped.
+  final void Function(Log log)? onCopy;
 
   @override
   State<FreyaPastLogsCard> createState() => _FreyaPastLogsCardState();
@@ -127,11 +127,17 @@ class _FreyaPastLogsCardState extends State<FreyaPastLogsCard> {
                       ),
                   ],
                 ),
-                onTap: () {
-                  widget.onCopy(l);
-                  ScaffoldMessenger.of(context).hideCurrentSnackBar();
-                  showFreyaToast(context, AppLocalizations.of(context).dataCopied, worked: true);
-                },
+                onTap: widget.onCopy == null
+                    ? null
+                    : () {
+                        widget.onCopy!(l);
+                        ScaffoldMessenger.of(context).hideCurrentSnackBar();
+                        showFreyaToast(
+                          context,
+                          AppLocalizations.of(context).dataCopied,
+                          worked: true,
+                        );
+                      },
               ),
             ],
         ],

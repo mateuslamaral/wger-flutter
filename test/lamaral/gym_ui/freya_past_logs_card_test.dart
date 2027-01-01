@@ -42,12 +42,13 @@ void main() {
     List<Log> logs, {
     Locale locale = const Locale('pt', 'BR'),
     Size? size,
+    bool copies = true,
   }) => pumpApp(
     t,
     Scaffold(
       body: ListView(
         padding: const EdgeInsets.all(16),
-        children: [FreyaPastLogsCard(logs: logs, onCopy: copied.add)],
+        children: [FreyaPastLogsCard(logs: logs, onCopy: copies ? copied.add : null)],
       ),
     ),
     locale: locale,
@@ -86,5 +87,17 @@ void main() {
     expect(copied, [old]);
     expect(find.textContaining('Dados copiados'), findsOneWidget);
     await t.pump(const Duration(seconds: 5));
+  });
+
+  testWidgets('no onCopy (the numbers locked): opens, a tap copies nothing and says nothing', (
+    t,
+  ) async {
+    await pump(t, [log('old', 10, 62.5)], size: const Size(390, 844), copies: false);
+    await t.tap(freyaIcon(Icons.history_rounded));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('freya-past-log-old')));
+    await t.pump();
+    expect(find.textContaining('Dados copiados'), findsNothing);
+    expect(t.widget<ListTile>(find.byKey(const ValueKey('freya-past-log-old'))).onTap, isNull);
   });
 }
