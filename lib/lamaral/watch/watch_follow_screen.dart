@@ -18,7 +18,8 @@
 
 // Freya (lamaral fork) — step 5 (tool/lamaral/watch/STEP5-PLAN.md §4): gym mode while the phone follows a workout
 // started on the watch. It shows the watch's `live` and sends the phone's taps as numbered commands; it writes
-// nothing, alerts nothing (no vibration, notification or Live Activity: the watch has the workout and its alarm).
+// nothing and raises no alert (no notification or Live Activity: the watch has the workout and its alarm). Like gym
+// mode, which vibrates once its set is saved, it vibrates once the watch has logged the set (applied, not just sent).
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -28,17 +29,23 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:wger/features/exercises/models/exercise.dart';
 import 'package:wger/features/routines/models/slot_entry.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
+import 'package:wger/features/routines/providers/plate_weights.dart';
+import 'package:wger/features/routines/providers/workout_logs_notifier.dart';
 import 'package:wger/features/routines/validators.dart';
+import 'package:wger/features/routines/widgets/gym_mode/log_page.dart' show LogsPlatesWidget;
 import 'package:wger/l10n/generated/app_localizations.dart';
 import 'package:wger/lamaral/gym_ui/freya_gym.dart';
 import 'package:wger/lamaral/gym_ui/freya_log_page.dart';
+import 'package:wger/lamaral/gym_ui/freya_past_logs_card.dart';
 import 'package:wger/lamaral/gym_ui/freya_rest_page.dart';
 import 'package:wger/lamaral/gym_ui/freya_rir_picker.dart';
 import 'package:wger/lamaral/gym_ui/freya_stepper_tile.dart';
 import 'package:wger/lamaral/gym_ui/strings.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_facts.dart';
+import 'package:wger/lamaral/gym_ui/theme/freya_icon.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 import 'package:wger/lamaral/gym_ui/toast.dart';
@@ -85,6 +92,7 @@ typedef _PlanSet = ({
   num weightStep,
   String? typeLabel,
   String comment,
+  Exercise? exercise,
 });
 
 class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with WidgetsBindingObserver {
@@ -168,6 +176,15 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
     if (!_edited && draft != null) {
       _values = draft;
     }
+  }
+
+  /// An edit for the set [setKey] was on screen for (the keypad waits for OK): dropped when the watch has moved on to
+  /// another set meanwhile, or the page is gone, so a number never lands in the wrong set.
+  void _editFor(String setKey, WatchLinkValues Function() next) {
+    if (!mounted || _seededFor != setKey) {
+      return;
+    }
+    _edit(next());
   }
 
   void _edit(WatchLinkValues v) {
@@ -329,6 +346,7 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
       weightStep: data?.weightRounding ?? 1.25,
       typeLabel: data == null || data.type == SlotEntryType.normal ? null : data.type.typeLabel,
       comment: data?.comment ?? '',
+      exercise: data?.exercise,
     );
   }
 
@@ -430,6 +448,11 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
     final keys = plan?.keys ?? const <String>[];
     final i18n = AppLocalizations.of(context);
     final repUnit = plan?.repUnit;
+    // The plan's exercise, when it is the one the watch shows (the names match; a swap on the watch shows another).
+    final planned = plan?.exercise;
+    final own = planned != null && live.exercise != null && live.exercise == plan?.name
+        ? planned
+        : null;
     return _page(
       c,
       key: 'set',
@@ -441,64 +464,73 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
         // header, no larger than 1.6x.
         MediaQuery.withClampedTextScaling(
           maxScaleFactor: 1.6,
-          child: Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 20,
-              runSpacing: 8,
-              children: [
-                Semantics(
-                  label: keys.isEmpty ? '$n' : i18n.workoutNotificationSetOf(n, keys.length),
-                  excludeSemantics: true,
-                  child: Row(
-                    key: const ValueKey('watch-follow-set-of'),
-                    mainAxisSize: MainAxisSize.min,
-                    spacing: 8,
-                    children: [
-                      if (keys.length <= 6)
-                        for (final k in keys)
-                          FreyaSetDot(done: live.done.contains(k), current: k == setKey),
-                      Text(
-                        keys.isEmpty ? '$n' : '$n/${keys.length}',
-                        style: freyaNumberStyle(
-                          17,
-                          color: c.secondaryLabel,
-                          weight: FontWeight.w600,
-                        ),
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 20,
+            runSpacing: 8,
+            children: [
+              Semantics(
+                label: keys.isEmpty ? '$n' : i18n.workoutNotificationSetOf(n, keys.length),
+                excludeSemantics: true,
+                child: Row(
+                  key: const ValueKey('watch-follow-set-of'),
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 8,
+                  children: [
+                    if (keys.length <= 6)
+                      for (final k in keys)
+                        FreyaSetDot(done: live.done.contains(k), current: k == setKey),
+                    Text(
+                      keys.isEmpty ? '$n' : '$n/${keys.length}',
+                      style: freyaNumberStyle(
+                        17,
+                        color: c.secondaryLabel,
+                        weight: FontWeight.w600,
                       ),
+                    ),
+                  ],
+                ),
+              ),
+              // The plan's set and its type ("(DROPSET)"), as gym mode's log page.
+              if (plan?.target case final target?)
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: target,
+                        semanticsLabel: t.plannedSet(target),
+                        style: freyaNumberStyle(17, color: c.label, weight: FontWeight.w600),
+                      ),
+                      if (plan?.typeLabel case final type?) TextSpan(text: type),
                     ],
                   ),
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodyMedium!.copyWith(color: c.secondaryLabel),
                 ),
-                // The plan's set and its type ("(DROPSET)"), as gym mode's log page.
-                if (plan?.target case final target?)
-                  Text.rich(
-                    TextSpan(
-                      children: [
-                        TextSpan(
-                          text: target,
-                          semanticsLabel: t.plannedSet(target),
-                          style: freyaNumberStyle(17, color: c.label, weight: FontWeight.w600),
-                        ),
-                        if (plan?.typeLabel case final type?) TextSpan(text: type),
-                      ],
-                    ),
-                    style: Theme.of(
-                      context,
-                    ).textTheme.bodyMedium!.copyWith(color: c.secondaryLabel),
-                  ),
-              ],
-            ),
+            ],
           ),
         ),
-        if (plan != null && plan.comment.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 10),
+        // Gym mode's header spacing (its log page): 4 before the comment, 10 before the plates, 24 before the numbers.
+        if (plan != null && plan.comment.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.6,
             child: Text(
               plan.comment,
               style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: c.secondaryLabel),
             ),
           ),
+        ],
+        if (own != null && own.showPlateCalculator) ...[
+          const SizedBox(height: 10),
+          // In gym mode's header, no larger than 1.6x
+          MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.6,
+            child: Align(alignment: AlignmentDirectional.centerStart, child: _plates(c)),
+          ),
+        ],
+        const SizedBox(height: 24),
         ...banners,
         // Gym mode's tiles: tap the number to type it, − / + by the plan's steps.
         _pair(
@@ -509,7 +541,7 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
             step: plan?.repStep ?? 1,
             unitForSpeech: repUnit ?? t.repetitions,
             enabled: f.canAct,
-            onChanged: (v) => _edit(_with(reps: v)),
+            onChanged: (v) => _editFor(setKey, () => _with(reps: v)),
           ),
           FreyaStepperTile(
             label: '${i18n.weight} (${lb ? FreyaTexts.lb : FreyaTexts.kg})',
@@ -518,17 +550,24 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
             step: plan?.weightStep ?? 1.25,
             unitForSpeech: lb ? t.pounds : t.kilos,
             enabled: f.canAct,
-            onChanged: (v) => _edit(_with(weight: v)),
+            onChanged: (v) => _editFor(setKey, () => _with(weight: v)),
           ),
         ),
         const SizedBox(height: 16),
         // Gym mode's RiR control (one tap sets, a second clears, +½).
         FreyaRirPicker(
+          // A new set starts closed ("+ RiR"), also when no rest comes between
+          key: ValueKey('watch-follow-rir-$setKey'),
           value: _values.rir,
           planned: plan?.usesRir ?? false,
           enabled: f.canAct,
-          onChanged: (v) => _edit(_with(rir: () => v)),
+          onChanged: (v) => _editFor(setKey, () => _with(rir: () => v)),
         ),
+        // Gym mode's "Última vez", for the plan's exercise only: after a swap on the watch it would be another's.
+        if (own != null) ...[
+          const SizedBox(height: 16),
+          _pastLogs(live, setKey, own),
+        ],
       ],
       // Gym mode's check button; VoiceOver reads "Registrar série".
       button: FreyaPrimaryButton(
@@ -690,8 +729,59 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
       showFreyaToast(context, error, worked: false);
       return;
     }
-    HapticFeedback.mediumImpact();
-    await _follow.log(setKey, _values);
+    // As gym mode, which vibrates once the set is saved: once the watch has logged it, not for "não registrada" or
+    // "não enviado".
+    if (await _follow.log(setKey, _values) == WatchSettle.applied) {
+      HapticFeedback.mediumImpact();
+    }
+  }
+
+  /// Gym mode's plates button (its log page): the plates for the weight on screen.
+  Widget _plates(FreyaColors c) => ActionChip(
+    tooltip: FreyaTexts.of(context).plates,
+    label: FreyaIcon(Icons.album_outlined, size: 20, color: c.label),
+    onPressed: () {
+      final w = _values.weight;
+      if (w != null) {
+        ref.read(plateCalculatorProvider.notifier).setWeight(w);
+      }
+      showModalBottomSheet<void>(
+        context: context,
+        builder: (ctx) => const SafeArea(
+          child: Padding(padding: EdgeInsets.all(24), child: LogsPlatesWidget()),
+        ),
+      );
+    },
+  );
+
+  /// Gym mode's "Última vez" for [exercise] in the watch's routine; a tapped set fills the numbers of the set on
+  /// screen. Its weight only in the watch's unit: the watch refuses a set in another one.
+  Widget _pastLogs(WatchLinkLive live, String setKey, Exercise exercise) {
+    final s = ref.watch(gymStateProvider);
+    final past = ref.watch(
+      pastExerciseLogsProvider(
+        routineId: live.routineId,
+        exerciseId: exercise.id,
+        weeksBack: s.logScopeWeeks,
+        distinct: s.showDistinctLogs,
+      ),
+    );
+    final logs = [...?past.value]..sort((a, b) => b.date.compareTo(a.date));
+    if (logs.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    return FreyaPastLogsCard(
+      logs: logs,
+      onCopy: (l) => _editFor(
+        setKey,
+        () => WatchLinkValues(
+          reps: l.repetitions,
+          weight: l.weightUnitId == _values.weightUnit ? l.weight : _values.weight,
+          rir: l.rir,
+          weightUnit: _values.weightUnit,
+        ),
+      ),
+    );
   }
 
   /// Side by side as on the log page; one above the other with large text.
@@ -740,7 +830,7 @@ class _WatchFollowScreenState extends ConsumerState<WatchFollowScreen> with Widg
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Padding(
-                      padding: const EdgeInsets.only(top: 8, bottom: 12),
+                      padding: const EdgeInsets.only(bottom: 12),
                       child: MediaQuery.withClampedTextScaling(
                         maxScaleFactor: 1.6,
                         child: Semantics(

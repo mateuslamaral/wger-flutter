@@ -21,7 +21,6 @@
 
 import 'dart:math' as math;
 
-import 'package:clock/clock.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -38,6 +37,7 @@ import 'package:wger/features/routines/validators.dart';
 import 'package:wger/features/routines/widgets/gym_mode/log_page.dart' show LogsPlatesWidget;
 import 'package:wger/features/routines/widgets/gym_mode/navigation.dart';
 import 'package:wger/l10n/generated/app_localizations.dart';
+import 'package:wger/lamaral/gym_ui/freya_past_logs_card.dart';
 import 'package:wger/lamaral/gym_ui/freya_rir_picker.dart';
 import 'package:wger/lamaral/gym_ui/freya_stepper_tile.dart';
 import 'package:wger/lamaral/gym_ui/progression/target_card.dart';
@@ -48,7 +48,6 @@ import 'package:wger/lamaral/gym_ui/theme/freya_theme.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 import 'package:wger/lamaral/gym_ui/toast.dart';
 
-import 'dashboard/freya_dash_parts.dart';
 import 'freya_gym.dart';
 
 class FreyaLogPage extends ConsumerStatefulWidget {
@@ -62,8 +61,6 @@ class FreyaLogPage extends ConsumerStatefulWidget {
 }
 
 class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
-  bool _historyOpen = false;
-
   /// A save is in flight: the button is off, so a double tap with gym hands cannot save the same set twice.
   bool _saving = false;
 
@@ -227,7 +224,11 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
                 const SizedBox(height: 24),
                 form,
                 const SizedBox(height: 16),
-                if (logs.isNotEmpty) _history(context, logs),
+                if (logs.isNotEmpty)
+                  FreyaPastLogsCard(
+                    logs: logs,
+                    onCopy: ref.read(gymLogProvider.notifier).copyValuesFrom,
+                  ),
               ],
             ),
           ),
@@ -384,110 +385,6 @@ class _FreyaLogPageState extends ConsumerState<FreyaLogPage> {
       )
       .map((p) => ref.watch(freyaTargetRowsProvider(p.key.replaceFirst('log:', 'timer:'))).value)
       .any((rows) => rows?.whereType<FreyaTakenRow>().isNotEmpty ?? false);
-
-  Widget _history(BuildContext context, List<Log> logs) {
-    final t = FreyaTexts.of(context);
-    final c = FreyaColors.of(context);
-    final text = Theme.of(context).textTheme;
-    // "Última vez" = the last earlier workout: today's sets are the ones being logged now.
-    final today = DateUtils.dateOnly(clock.now());
-    final earlier = logs.where((l) => DateUtils.dateOnly(l.date).isBefore(today)).toList();
-    if (logs.isEmpty) {
-      return const SizedBox.shrink();
-    }
-    final last = earlier.isEmpty ? null : earlier.first;
-    final when = last == null ? t.today : freyaShortAgo(context, last.date);
-    final whenSpoken = last == null ? t.today : freyaAgo(context, last.date);
-    return FreyaChamferCard(
-      padding: EdgeInsets.zero,
-      cut: freyaCutSmall,
-      child: Column(
-        children: [
-          InkWell(
-            onTap: () => setState(() => _historyOpen = !_historyOpen),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              child: Row(
-                children: [
-                  FreyaIcon(
-                    Icons.history_rounded,
-                    semanticLabel: last == null ? t.lastSet : t.lastTimeTitle,
-                    color: c.secondaryLabel,
-                    size: 22,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    // Only today's sets so far: the last of them, and the list stays so a set can be copied.
-                    child: Text.rich(
-                      TextSpan(
-                        children: [
-                          TextSpan(
-                            text: _logText(context, last ?? logs.first),
-                            style: freyaNumberStyle(text.bodyLarge!.fontSize!, color: c.label),
-                          ),
-                          TextSpan(
-                            text: ' · $when',
-                            semanticsLabel: ', $whenSpoken',
-                            style: TextStyle(color: c.secondaryLabel),
-                          ),
-                        ],
-                      ),
-                      style: text.bodyLarge,
-                    ),
-                  ),
-                  FreyaIcon(
-                    _historyOpen ? Icons.expand_less_rounded : Icons.expand_more_rounded,
-                    color: c.secondaryLabel,
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (_historyOpen)
-            for (final l in logs) ...[
-              Divider(indent: 16, color: c.separator),
-              ListTile(
-                key: ValueKey('freya-past-log-${l.id}'),
-                // Side by side while there is room, else the date below
-                title: Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 12,
-                  children: [
-                    Text(_logText(context, l)),
-                    if (!DateUtils.isSameDay(l.date, clock.now()))
-                      Text(
-                        freyaShortAgo(context, l.date),
-                        semanticsLabel: freyaAgo(context, l.date),
-                        style: text.bodyMedium!.copyWith(color: c.secondaryLabel),
-                      ),
-                  ],
-                ),
-                onTap: () {
-                  ref.read(gymLogProvider.notifier).copyValuesFrom(l);
-                  ScaffoldMessenger.of(context).hideCurrentSnackBar();
-                  showFreyaToast(context, AppLocalizations.of(context).dataCopied, worked: true);
-                },
-              ),
-            ],
-        ],
-      ),
-    );
-  }
-}
-
-/// "10 × 60 kg (1,5 RiR)": a past log the pt_BR way (upstream's repText prints "1.5").
-String _logText(BuildContext context, Log l) {
-  final set =
-      freyaSetText(
-        context,
-        l.repetitions,
-        l.weight,
-        l.weightUnitObj?.name,
-        repUnit: freyaRepUnit(l.repetitionsUnitObj),
-      ) ??
-      '–';
-  return l.rir == null ? set : '$set (${freyaNum(context, l.rir!)}\u00A0${FreyaTexts.rir})';
 }
 
 class FreyaSetDot extends StatelessWidget {

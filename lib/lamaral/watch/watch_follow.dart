@@ -186,7 +186,8 @@ class WatchFollowNotifier extends Notifier<WatchFollow?> {
     }
   }
 
-  Future<void> log(String setKey, WatchLinkValues values) => _command(
+  /// What the watch made of it ([WatchSettle.applied]: logged there), or null when nothing was sent.
+  Future<WatchSettle?> log(String setKey, WatchLinkValues values) => _command(
     (seq, live) => WatchLinkCommand.log(
       owner: live.owner,
       sessionId: live.sessionId,
@@ -288,10 +289,12 @@ class WatchFollowNotifier extends Notifier<WatchFollow?> {
     );
   }
 
-  Future<void> _command(WatchLinkCommand Function(int seq, WatchLinkLive live) build) async {
+  Future<WatchSettle?> _command(
+    WatchLinkCommand Function(int seq, WatchLinkLive live) build,
+  ) async {
     final f = state;
     if (f == null || !f.canAct) {
-      return;
+      return null;
     }
     final c = build(nextWatchSeq(f.live, lastSent: _lastSent), f.live);
     _lastSent = c.seq;
@@ -299,22 +302,24 @@ class WatchFollowNotifier extends Notifier<WatchFollow?> {
       _log = c;
     }
     state = f.copyWith(sending: true, notice: () => null);
-    await _settle(c);
+    return _settle(c);
   }
 
-  Future<void> _settle(WatchLinkCommand c) async {
+  Future<WatchSettle?> _settle(WatchLinkCommand c) async {
     final reply = await _send(encodeWatchLink(c));
     final f = state;
     if (f == null || f.live.sessionId != c.sessionId) {
-      return;
+      return null;
     }
     final m = reply == null ? null : parseWatchLink(reply).message;
-    switch (settleWatchCommand(c, reply)) {
+    final settle = settleWatchCommand(c, reply);
+    switch (settle) {
       case WatchSettle.applied:
         final live = m! as WatchLinkLive;
         final settled = _settleByLive(f, live);
         if (live.phase == WatchLinkPhase.ended) {
-          return _end(settled.copyWith(sending: false, unsent: () => null), live);
+          _end(settled.copyWith(sending: false, unsent: () => null), live);
+          return settle;
         }
         state = settled.copyWith(
           live: _newer(f.live, live),
@@ -346,6 +351,7 @@ class WatchFollowNotifier extends Notifier<WatchFollow?> {
           notice: () => WatchFollowNotice.notSent,
         );
     }
+    return settle;
   }
 
   void _end(WatchFollow f, WatchLinkLive? last) {

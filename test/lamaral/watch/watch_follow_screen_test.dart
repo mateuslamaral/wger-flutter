@@ -6,12 +6,14 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:wger/features/routines/models/day.dart';
 import 'package:wger/features/routines/models/day_data.dart';
+import 'package:wger/features/routines/models/log.dart';
 import 'package:wger/features/routines/models/repetition_unit.dart';
 import 'package:wger/features/routines/models/slot_data.dart';
 import 'package:wger/features/routines/models/slot_entry.dart';
@@ -19,9 +21,13 @@ import 'package:wger/features/routines/notifications/workout_notification_contro
     show gymModeVisibleProvider;
 import 'package:wger/features/routines/providers/gym_state.dart';
 import 'package:wger/features/routines/providers/gym_state_notifier.dart';
+import 'package:wger/features/routines/providers/plate_weights.dart';
+import 'package:wger/features/routines/providers/workout_logs_notifier.dart';
+import 'package:wger/features/routines/widgets/gym_mode/log_page.dart' show LogsPlatesWidget;
 import 'package:wger/lamaral/gym_ui/freya_log_page.dart';
 import 'package:wger/lamaral/gym_ui/freya_rest_page.dart';
 import 'package:wger/lamaral/gym_ui/freya_rir_picker.dart';
+import 'package:wger/lamaral/gym_ui/freya_stepper_tile.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_facts.dart';
 import 'package:wger/lamaral/gym_ui/theme/freya_widgets.dart';
 import 'package:wger/lamaral/watch/channel.dart';
@@ -51,6 +57,7 @@ WatchLinkLive _live({
   WatchLinkValues? draft = const WatchLinkValues(reps: 8, weight: 60, rir: 2, weightUnit: 1),
   int routineId = 1,
   int dayId = 11,
+  String? exercise = 'Supino reto',
 }) => WatchLinkLive(
   owner: _owner,
   sessionId: _sid,
@@ -68,7 +75,7 @@ WatchLinkLive _live({
   unsent: 0,
   workoutStart: DateTime.now().subtract(const Duration(minutes: 12)).millisecondsSinceEpoch,
   sentAt: DateTime.now().millisecondsSinceEpoch,
-  exercise: 'Supino reto',
+  exercise: exercise,
 );
 
 /// The phone's own gym mode on the watch's routine day: slot entry 1 with [sets] sets (the plan's total).
@@ -161,8 +168,9 @@ void main() {
       if (m['kind'] == 'cmd') m,
   ];
 
-  ProviderContainer container() => ProviderContainer.test(
+  ProviderContainer container([List<Override> extra = const []]) => ProviderContainer.test(
     overrides: [
+      ...extra,
       freyaLinkUiProvider.overrideWithValue((leaveGymMode: () => ui.add('leave'))),
       // Signed in as the followed workout's owner: the link keeps following.
       freyaLinkAccountProvider.overrideWithValue(
@@ -180,10 +188,11 @@ void main() {
     double textScale = 1,
     void Function(ProviderContainer c)? before,
     bool route = false,
+    List<Override> overrides = const [],
   }) async {
     tester.platformDispatcher.textScaleFactorTestValue = textScale;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    final c = container();
+    final c = container(overrides);
     // Gym mode as the follower finds it: initialized on the watch's routine day (the plan's diamonds)
     (before ?? _phonePlan)(c);
     // The follower stands in gym mode's pages: gym mode shows.
@@ -331,7 +340,10 @@ void main() {
     );
 
     testWidgets('a new set starts from its own draft, the chips closed again', (tester) async {
-      reply = (m) => encodeWatchLink(_live(lastSeq: m['kind'] == 'cmd' ? m['seq']! as int : 3));
+      // Every answer without RiR: the chips are open only because "RiR" was tapped
+      reply = (_) => encodeWatchLink(
+        _live(draft: const WatchLinkValues(reps: 8, weight: 60, rir: null, weightUnit: 1)),
+      );
       await pump(
         tester,
         live: _live(draft: const WatchLinkValues(reps: 8, weight: 60, rir: null, weightUnit: 1)),
@@ -512,6 +524,257 @@ void main() {
       expect(MediaQuery.textScalerOf(tester.element(find.text('8'))).scale(1), 3);
     });
   });
+
+  group(
+    "review of 53035058: gym mode's spacing, the set a number belongs to, the haptic, plates and Última vez",
+    () {
+      const bench = 'Bench press';
+      final benchId = getTestExercises().first.id;
+      String? appliesBench(Map<String, Object?> m) => encodeWatchLink(
+        _live(lastSeq: m['kind'] == 'cmd' ? m['seq']! as int : 3, exercise: bench),
+      );
+
+      List<Object?> haptics(WidgetTester tester) {
+        final calls = <Object?>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (
+          call,
+        ) async {
+          if (call.method == 'HapticFeedback.vibrate') {
+            calls.add(call.arguments);
+          }
+          return null;
+        });
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            SystemChannels.platform,
+            null,
+          ),
+        );
+        return calls;
+      }
+
+      testWidgets(
+        "gym mode's header spacing: the title at the top, 4 before the comment, 24 before the numbers",
+        (
+          tester,
+        ) async {
+          await pump(tester, before: (c) => _phonePlan(c, comment: 'Pegada aberta'));
+          final scroll = tester.getRect(find.byType(SingleChildScrollView));
+          final title = tester.getRect(find.text('Supino reto'));
+          final line = tester.getRect(
+            find.ancestor(
+              of: find.byKey(const ValueKey('watch-follow-set-of')),
+              matching: find.byType(Wrap),
+            ),
+          );
+          final comment = tester.getRect(find.text('Pegada aberta'));
+          final tiles = tester.getRect(find.byType(FreyaStepperTile).first);
+          // gym mode's list: 4 on top, the title, 12, the set line
+          expect(title.top - scroll.top, 4);
+          expect(line.top - title.bottom, 12);
+          expect(comment.top - line.bottom, 4);
+          expect(tiles.top - comment.bottom, 24);
+        },
+      );
+
+      for (final (locale, size, scale) in [
+        (_pt, const Size(390, 844), 1.0),
+        (_en, const Size(320, 568), 2.0),
+      ]) {
+        final what = '${locale.languageCode} ${size.width.toInt()} ${scale}x';
+
+        testWidgets('$what: a number typed while the watch moves on stays out of the next set', (
+          tester,
+        ) async {
+          reply = applies;
+          await pump(tester, locale: locale, size: size, textScale: scale);
+          await tester.tap(
+            spoken(RegExp(locale == _pt ? r'^Repetições: 8 ' : r'^Repetitions: 8 ')),
+          );
+          await tester.pumpAndSettle();
+          await tester.enterText(find.byKey(const ValueKey('freya-keypad-field')), '12');
+          // The watch logs set 3 itself and shows set 4 (its next status answer), the keypad still open
+          reply = (m) => encodeWatchLink(
+            _live(
+              lastSeq: m['kind'] == 'cmd' ? m['seq']! as int : 3,
+              setKey: '1:4',
+              done: const ['1:1', '1:2', '1:3'],
+              draft: const WatchLinkValues(reps: 5, weight: 60, rir: 2, weightUnit: 1),
+            ),
+          );
+          await tester.pump(watchFollowAskEvery);
+          await tester.pump();
+          await tester.tap(find.text('OK'));
+          await tester.pumpAndSettle();
+          expect(find.text('12'), findsNothing);
+          expect(find.text('5'), findsOneWidget, reason: "set 4 keeps the watch's draft");
+          await tester.ensureVisible(find.byKey(const ValueKey('watch-follow-log')));
+          await tester.tap(find.byKey(const ValueKey('watch-follow-log')));
+          await tester.pump();
+          expect(commands().single['setKey'], '1:4');
+          expect((commands().single['values']! as Map)['reps'], 5);
+        });
+
+        testWidgets(
+          "$what: the plates and Última vez for the plan's exercise; a past set fills the numbers",
+          (
+            tester,
+          ) async {
+            reply = appliesBench;
+            final past = Log(
+              exerciseId: benchId,
+              routineId: 1,
+              repetitions: 10,
+              weight: 62.5,
+              rir: 1.5,
+              date: DateTime.now().subtract(const Duration(days: 3)),
+            )..id = 'past';
+            await pump(
+              tester,
+              live: _live(exercise: bench),
+              locale: locale,
+              size: size,
+              textScale: scale,
+              overrides: [
+                pastExerciseLogsProvider(
+                  routineId: 1,
+                  exerciseId: benchId,
+                ).overrideWith((ref) => Stream.value([past])),
+              ],
+            );
+            await tester.pumpAndSettle();
+            expect(freyaIcon(Icons.album_outlined), findsOneWidget);
+            await tester.ensureVisible(freyaIcon(Icons.history_rounded));
+            await tester.tap(freyaIcon(Icons.history_rounded));
+            await tester.pumpAndSettle();
+            await tester.ensureVisible(find.byKey(const ValueKey('freya-past-log-past')));
+            await tester.tap(find.byKey(const ValueKey('freya-past-log-past')));
+            await tester.pump();
+            await tester.ensureVisible(find.byKey(const ValueKey('watch-follow-log')));
+            await tester.tap(find.byKey(const ValueKey('watch-follow-log')));
+            await tester.pump();
+            expect(commands().single['values'], {
+              'reps': 10,
+              'weight': 62.5,
+              'rir': 1.5,
+              'weightUnit': 1,
+            });
+            await tester.pump(const Duration(seconds: 5));
+          },
+        );
+      }
+
+      testWidgets(
+        'a past set in pounds: its reps and RiR, the weight stays (the watch takes only its unit)',
+        (
+          tester,
+        ) async {
+          reply = appliesBench;
+          final past = Log(
+            exerciseId: benchId,
+            routineId: 1,
+            repetitions: 10,
+            weight: 140,
+            weightUnitId: 2,
+            rir: 1,
+            date: DateTime.now().subtract(const Duration(days: 3)),
+          )..id = 'lb';
+          await pump(
+            tester,
+            live: _live(exercise: bench),
+            overrides: [
+              pastExerciseLogsProvider(
+                routineId: 1,
+                exerciseId: benchId,
+              ).overrideWith((ref) => Stream.value([past])),
+            ],
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(freyaIcon(Icons.history_rounded));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const ValueKey('freya-past-log-lb')));
+          await tester.pump();
+          await tester.tap(find.byKey(const ValueKey('watch-follow-log')));
+          await tester.pump();
+          expect(commands().single['values'], {
+            'reps': 10,
+            'weight': 60,
+            'rir': 1,
+            'weightUnit': 1,
+          });
+          await tester.pump(const Duration(seconds: 5));
+        },
+      );
+
+      testWidgets(
+        'another exercise on the watch (a swap): no plates, no Última vez of the planned one',
+        (tester) async {
+          final past = Log(exerciseId: benchId, routineId: 1, repetitions: 10, weight: 62.5)
+            ..id = 'past';
+          await pump(
+            tester,
+            overrides: [
+              pastExerciseLogsProvider(
+                routineId: 1,
+                exerciseId: benchId,
+              ).overrideWith((ref) => Stream.value([past])),
+            ],
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('Supino reto'), findsOneWidget);
+          expect(freyaIcon(Icons.album_outlined), findsNothing);
+          expect(freyaIcon(Icons.history_rounded), findsNothing);
+        },
+      );
+
+      testWidgets("3x text: the plates button stops at 1.6x, in gym mode's header", (tester) async {
+        reply = appliesBench;
+        await pump(
+          tester,
+          live: _live(exercise: bench),
+          size: const Size(320, 568),
+          textScale: 3,
+        );
+        expect(
+          MediaQuery.textScalerOf(tester.element(freyaIcon(Icons.album_outlined))).scale(1),
+          1.6,
+        );
+      });
+
+      testWidgets('the plates show the weight on screen', (tester) async {
+        reply = appliesBench;
+        final c = await pump(tester, live: _live(exercise: bench));
+        await tester.tap(freyaIcon(Icons.album_outlined));
+        await tester.pumpAndSettle();
+        expect(find.byType(LogsPlatesWidget), findsOneWidget);
+        expect(c.read(plateCalculatorProvider).totalWeight, 60);
+      });
+
+      for (final (what, answer) in [
+        (
+          'the watch refuses it ("não registrada")',
+          (Map<String, Object?> m) => encodeWatchLink(_live()),
+        ),
+        (
+          'no answer ("não enviado")',
+          (Map<String, Object?> m) => m['kind'] == 'cmd' ? null : encodeWatchLink(_live()),
+        ),
+      ]) {
+        testWidgets('no vibration when $what: gym mode vibrates once the set is saved', (
+          tester,
+        ) async {
+          final calls = haptics(tester);
+          reply = answer;
+          await pump(tester);
+          await tester.tap(find.byKey(const ValueKey('watch-follow-log')));
+          await tester.pump();
+          await tester.pump(watchFollowAnswerWithin);
+          expect(commands(), hasLength(1));
+          expect(calls, isEmpty);
+        });
+      }
+    },
+  );
 
   testWidgets('asked at once, not only after the first 3 s', (tester) async {
     await pump(tester);
